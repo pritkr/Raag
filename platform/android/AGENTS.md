@@ -1,18 +1,24 @@
 # AGENTS.md — `platform/android/` (Android Host & Build)
 
-Targets Android API 26+ (`targetSdk = 35`, `arm64-v8a`), pairing Pure Rust `libresonance.so` with Kotlin shims where NSH `=0.6.1` lacks Android background/keystore/WebView APIs.
+Targets Android API 26+ (`compileSdk = 35`, `targetSdk = 35`, `arm64-v8a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.7.0` lacks Android platform APIs.
 
-- **Toolchain:** `.cargo/config.toml` sets NDK 28.2 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` (no `gradlew` in repo). `build.gradle.kts` reads `jniLibs` from `../../target/android-jniLibs`.
-- **Kotlin Shims:**
-  - `MainActivity.kt` — Probes `KeystoreBridge`, starts `PlaybackForegroundService`.
-  - `PlaybackForegroundService.kt` — Media3 ExoPlayer + `MediaSessionService`, `AudioFocus`, `ACTION_AUDIO_BECOMING_NOISY`, and `configureGoogleSignInWebView` (`; wv` / `Version/X.Y` UA stripping).
+- **Toolchain & Layout:** `.cargo/config.toml` configures NDK 28.2 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` (no `gradlew`). `build.gradle.kts` reads `jniLibs` from `../../target/android-jniLibs` and pins Media3 `1.5.1`.
+- **Kotlin Shims (`src/main/kotlin/dev/resonance/ytmusic/`):**
+  - `MainActivity.kt` — Edge-to-edge insets, predictive back, `KeystoreBridge` probe, `PlaybackForegroundService` binding.
+  - `ResonanceNativeBridge.kt` — `@Keep` R8-safe bidirectional JNI facade; command/state opcodes must stay 1:1 with `platform/android.rs`.
+  - `PlaybackForegroundService.kt` — Media3 ExoPlayer + `MediaLibraryService`/`MediaSessionService`, `AudioFocus`, `ACTION_AUDIO_BECOMING_NOISY`, and DSP audio sink wiring.
+  - `ResonanceDspAudioProcessor.kt` — Zero-copy Media3 `BaseAudioProcessor` forwarding direct PCM `ByteBuffer`s into Rust `DspPipeline`.
+  - `AndroidAutoBrowseTree.kt` — Car-safe 2-level Media3 browse tree (`tab_home`, `tab_downloads`, `tab_library`, `tab_queue`; explicit `isBrowsable`/`isPlayable`; declared via `res/xml/automotive_app_desc.xml`).
   - `KeystoreBridge.kt` — `AndroidKeyStore` + `AES/GCM/NoPadding` 256-bit secret storage.
-- **Security Gates (`tests/phase4_hardening_and_qa.rs`):** Never set `usesCleartextTraffic="true"` in `AndroidManifest.xml`; keep `res/xml/network_security_config.xml` cleartext restricted to `127.0.0.1` only; keep `RECEIVER_NOT_EXPORTED` and `FOREGROUND_SERVICE_MEDIA_PLAYBACK`.
-- **Build & Install:**
+  - `WebViewSignInActivity.kt` — Ephemeral Google Sign-In WebView (`; wv` / `Version/X.Y` UA stripping, cookie capture to Rust, immediate wipe/destroy).
+  - `BotGuardAttestationBridge.kt` — Hidden ephemeral WebView for zero-setup PO-token attestation (strictly `*.youtube.com`/`*.google.com`/`*.gstatic.com`, no disk persistence/logging).
+  - `SafFolderPicker.kt` — Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) persistable read-only folder picker for local music.
+- **Security & Contract Gates (`tests/phase4_hardening_and_qa.rs`, `tests/st4_android_jni_contract_test.rs`, `tests/w1e_android_jni_contract_test.rs`, `tests/lt3_auto_casting_test.rs`):** Keep `usesCleartextTraffic="false"` in `AndroidManifest.xml`, cleartext restricted to `127.0.0.1` in `res/xml/network_security_config.xml`, `RECEIVER_NOT_EXPORTED`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `.nomedia` in downloads dir, and 1:1 JNI opcodes.
+- **Build, Shrink & Install:**
   ```sh
   cargo build --target aarch64-linux-android --release --lib && \
   mkdir -p target/android-jniLibs/arm64-v8a && \
   cp target/aarch64-linux-android/release/libresonance.so target/android-jniLibs/arm64-v8a/libresonance.so && \
   gradle -p platform/android assembleDebug
   ```
-  (Or `nsh package --target android --abi arm64-v8a`.) Install with `adb install -r platform/android/build/outputs/apk/debug/resonance-android-debug.apk`.
+  (Or `nsh package --target android --abi arm64-v8a`, optionally `python3 scripts/shrink-android-apk.py` for DEFLATE `.so` compression + `zipalign`/`apksigner`.) Install via `adb install -r platform/android/build/outputs/apk/debug/resonance-android-debug.apk`.

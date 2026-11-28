@@ -1,11 +1,20 @@
-# AGENTS.md — `crates/` (`contract` & `core`)
+# AGENTS.md — `crates/` (`contract`, `core`, `room-relay`)
 
-- **`crates/contract/` (Frozen Seam):** Trait boundaries (`MusicProvider`, `AudioBackend`, `AuthStore`, `CacheStore`, `LyricsProvider`, `SponsorBlockProvider`), domain types, `PlayerState`, `EventBus`, errors. Keep trait changes synced with mocks in `tests/`.
-- **InnerTube & `ClientMatrix` (`crates/core/src/innertube/`):**
-  - `HybridMusicProvider` (`providers/hybrid.rs`, plus `HybridMusicProvider::from_delegates`) splits `BrowseDelegate` from `PlaybackResolver` (`provider_adapter.rs`) behind a single SWR cache layer.
-  - Use `config/client_matrix.json` (`ClientMatrix`, `AuthMode`, `PoTokenPolicy`) — no hard-coded fallback chains. `ANDROID_VR` is `AnonymousOnly` and `IOS` drops browser cookies.
-  - Format priority (`formats.rs`): Android Opus-first (`774/141/251/140/139`), Desktop AAC-first (`141/774/140/251/139`), iOS AAC-only (WebM Opus excluded).
-  - Probe harness: `cargo run --bin client_probe`.
-- **EJS Solver (`crates/core/src/solver/`):** `rquickjs` (`0.12.0`) worker with 10s interrupt watchdog, `assets/ejs/solver_manifest.json`, SHA-256 verified hot-updates (`install_ejs_bundle_update`), and `(player_id, raw_n)` memoization.
-- **Proxy, Cache & Playback:** `LoopbackProxy` (`127.0.0.1`) serves streams over 256 KB `ChunkCache`, cancels stale generations with `409`, and re-resolves mid-stream `403`s. `PlaybackController::tick_position` pre-resolves the next track at `>= 50%`.
-- **Verify:** `cargo test --test core_unit_and_snapshots --test proxy_and_fault_injection --test stage2_and_stage3_verification --test architecture_gates_v2`
+- **`crates/contract/` (Frozen Seam):** Core traits (`MusicProvider`, `AudioBackend`, `AuthStore`, `CacheStore`, `OfflineStore`, `LyricsProvider`, `SponsorBlockProvider`, `PoTokenProvider`), domain/error types, `PlayerState` FSM, `EventBus`, and extension contracts (`audio_ext`, `casting`, `catalog_ext`, `desktop_auth`, `local_media`, `mutations`, `potoken`, `rooms`, `settings`, `storage`, `updater`). Keep trait changes synced with mocks in `tests/`.
+- **`crates/core/src/` Subsystems:**
+  - `innertube/` — Data-driven `ClientMatrix` (`config/client_matrix.json`, circuit breaker), `AuthMode` isolation (`ANDROID_VR` `AnonymousOnly`, `IOS` drops cookies), decoder-driven `formats.rs` (Android Opus-first `774/141/251/140/139`, Desktop AAC-first `141/774/140/251/139`, iOS AAC-only), modular endpoint `parser/`, `MutationWorker` (`SAPISIDHASH` likes/playlist CRUD), `AccountProfileProbe`, and Ed25519-verified `RemoteConfigSyncService`.
+  - `providers/` — `HybridMusicProvider` (splits `BrowseDelegate` via `ytmapi-rs` / `rustypipe` / InnerTube from `PlaybackResolver` behind SWR cache + circuit breaker) and `AtrReporter`/`AtrTracker` watchtime reporting.
+  - `solver/` — Sandboxed EJS `n`-param/`sig` solver (`rquickjs` `0.9` + optional Desktop Deno sidecar), 10s watchdog, `assets/ejs/solver_manifest.json` SHA-256 verification, HTTPS/allowlisted `PlayerScriptFetcher`, and L1/SQLite L2 `EjsMemoCache`.
+  - `potoken/` — Failover `ChainedPoTokenProvider` + TTL `CachingPoTokenProvider`: `bgutil` HTTP sidecar, embedded WebView BotGuard (`AttestationOrchestrator`), `rustypipe-botguard` CLI, and QuickJS VM fallback.
+  - `cache/` & `storage/` — 3-tier atomic cache: 256 KB `ChunkCache`, SQLite WAL `SqliteCacheStore` (`db/` transient, state, and offline repos), and 2-level `ArtworkCache`; OS paths/bootstrap in `storage/`.
+  - `proxy/` — `LoopbackProxy` (`127.0.0.1`): HTTP 206 byte ranges, dual-buffer pre-warm slots (`buffer.rs`), single-flight `ChunkCoalescer`, offline-disk bypass, `/local/<id>` route (`local_route.rs`), `/artwork` proxy, monotonic `?gen=` `409` cancellation, mid-stream `403` re-resolution, and IP-pinned/bearer-token `LanCastRelay` (`lan_relay.rs`).
+  - `playback/` — Pure `PlaybackFsm` (`fsm.rs`), `QueueManager`, `PrefetchCoordinator` (50% pre-resolve, 75% 4-chunk pre-warm), and Tokio `PlaybackController`.
+  - `pcm_engine/` & `audio_dsp/` — Native PCM decoder, slew resampler, dual-slot mixer (`pcm_engine/`) + lock-free `SpscRingBuffer`, ReplayGain loudness, 10-band biquad EQ, RMS silence skipper, equal-power `GaplessSplicer`, and WSOLA time-stretcher (`audio_dsp/`).
+  - `offline/` & `local_media/` — Durable `OfflineVault` (`.part` resumable `DownloadManager`, `QuotaEvaluator`, ref-counted collection pins, `lofty` tagger) isolated from LRU cache; `LocalMediaStore` + `lofty` folder scanner (`local:<sha256>` IDs, sidecar `.lrc`).
+  - `auth_flows/` — `AuthSignInOrchestrator`, RFC 8628 `TvOAuthClient`, and WebView cookie validator (`SAPISID` + HttpOnly `SID`).
+  - `rooms/` — Host-authoritative Listen Together `RoomController` (WS primary + HTTP Long-Poll fallback, NTP `ClockSyncFilter`, `ThreeZoneDriftController`, zero audio proxying).
+  - `casting/` — `CastManager` + mDNS/SSDP `CastDiscoveryService` with Chromecast CastV2 TLS/protobuf, DLNA/UPnP DIDL-Lite, and AirPlay transports.
+  - `lyrics/`, `lyrics_enrich.rs`, `sponsorblock/` — Synced lyrics cascade (YTM -> LRCLIB -> Better Lyrics), offline romanization/translation, and `music_offtopic` auto-skip.
+  - `updater/`, `integrations.rs`, `palette.rs`, `artwork_gen.rs`, `fixture.rs`, `walking_skeleton.rs` — Ed25519 manifest/SHA-256 downloader/installer; background ListenBrainz/Last.fm/Discord IPC/Stream Deck (`127.0.0.1:28491`); WCAG AA ambient palette extraction; monogram art; deterministic `--fixture` dataset.
+- **`crates/room-relay/` (`resonance-room-relay` binary):** Self-hostable zero-DB in-RAM Listen Together relay (`RESONANCE_RELAY_ADDR`, default `0.0.0.0:8787`), WS (`/v1/rooms/:code/ws`) + HTTP Long-Poll (`/poll`, `/cmd`, `/vote-skip`, `/kick`, `/reaction`), 256-bit `host_secret`, 32 peers/room, 60 msg/min limit, 45s host promotion, 30m idle eviction.
+- **Verify:** `cargo test --test core_unit_and_snapshots --test proxy_and_fault_injection --test architecture_gates_v2 --test architecture_v3_verification`
