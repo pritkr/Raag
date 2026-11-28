@@ -16,7 +16,7 @@ use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, color_control, color_control_fg, color_liked,
     color_on_cover, color_player_accent, cover_gradient_pair, frosted_bar_surface, glass_hairline,
     glass_specular_hairline, is_desktop_panel_visible, motion, pill_glass_hover,
-    pill_glass_surface,
+    pill_glass_surface, sidebar_active_surface,
 };
 
 fn btn_transition_ms() -> f32 {
@@ -112,7 +112,8 @@ pub fn desktop_player_bar() -> impl IntoElement {
     let is_disliked = store::is_current_disliked;
     let is_shuffle = move || store::player_snapshot().queue.shuffle;
     let is_lyrics_open = move || {
-        store::active_tab() == AppTab::Lyrics
+        store::active_tab() == AppTab::NowPlaying
+            || store::active_tab() == AppTab::Lyrics
             || (store::desktop_side_panel_open()
                 && store::desktop_side_panel() == DesktopSidePanel::Lyrics)
     };
@@ -153,13 +154,13 @@ pub fn desktop_player_bar() -> impl IntoElement {
                         })
                         .step(500.0)
                         .accessibility_label("Desktop Playback Seek Bar")
-                        .track_class("w-full h-1.5 justify-start")
+                        .track_class("w-full h-1 justify-start")
                         .indicator_class("w-full h-0.5 bg-muted")
                         .range_class("h-0.5")
                         .range_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })
-                        .thumb_class("size-2 rounded-full")
+                        .thumb_class("size-0 rounded-full")
                         .thumb_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })
@@ -612,14 +613,22 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                     )
                             },
                         ))
+                        // Compact Speaker button toggling floating glass Volume Popover (ytm-rs parity)
                         .child(
                             button()
-                                .accessibility_label("Player Bar Mute")
+                                .test_id("player-volume-btn")
+                                .selected(store::volume_popover_open)
+                                .accessibility_label("Volume Control")
                                 .w(px(32.0))
                                 .h(px(32.0))
+                                .flex_col()
                                 .items_center()
                                 .justify_center()
+                                .gap_0p5()
                                 .rounded_full()
+                                .style_when(store::volume_popover_open, |s| {
+                                    s.bg(sidebar_active_surface)
+                                })
                                 .transition()
                                 .duration(btn_transition_ms)
                                 .ease_out()
@@ -628,7 +637,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
-                                .on_press(store::toggle_mute)
+                                .on_press(store::toggle_volume_popover)
                                 .child(reactive_icon(
                                     move || {
                                         if store::player_snapshot().volume <= 0.01 {
@@ -638,13 +647,16 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                         }
                                     },
                                     16.0,
-                                    move || theme().foreground,
-                                )),
+                                    move || {
+                                        if store::volume_popover_open() {
+                                            theme().foreground
+                                        } else {
+                                            theme().muted_foreground
+                                        }
+                                    },
+                                ))
+                                .child(active_state_dot(store::volume_popover_open)),
                         )
-                        .child(volume_slider(
-                            || f64::from(store::player_snapshot().volume),
-                            store::set_volume,
-                        ))
                         // Cast / Audio Output Device button
                         .child(
                             button()
@@ -681,7 +693,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .justify_center()
                                 .gap_0p5()
                                 .rounded_full()
-                                .style_when(is_lyrics_open, |s| s.bg(pill_glass_surface))
+                                .style_when(is_lyrics_open, |s| s.bg(sidebar_active_surface))
                                 .transition()
                                 .duration(btn_transition_ms)
                                 .ease_out()
@@ -691,11 +703,10 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
                                 .on_press(|| {
-                                    if is_desktop_panel_visible()
-                                        && store::active_tab() != AppTab::NowPlaying
-                                    {
-                                        trigger_panel_layout_animation();
-                                        store::toggle_desktop_side_panel(DesktopSidePanel::Lyrics);
+                                    if store::active_tab() == AppTab::NowPlaying {
+                                        store::go_back();
+                                    } else if is_desktop_panel_visible() {
+                                        store::set_tab(AppTab::NowPlaying);
                                     } else {
                                         store::set_tab(AppTab::Lyrics);
                                     }
@@ -722,7 +733,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .justify_center()
                                 .gap_0p5()
                                 .rounded_full()
-                                .style_when(is_queue_open, |s| s.bg(pill_glass_surface))
+                                .style_when(is_queue_open, |s| s.bg(sidebar_active_surface))
                                 .transition()
                                 .duration(btn_transition_ms)
                                 .ease_out()

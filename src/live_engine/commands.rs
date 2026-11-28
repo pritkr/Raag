@@ -74,6 +74,7 @@ impl AppEngine {
             | EngineCommand::ClearCaches
             | EngineCommand::PersistSettings { .. }
             | EngineCommand::SetAtrSync(_)
+            | EngineCommand::SyncIntegrations(_)
             | EngineCommand::SetLike { .. }
             | EngineCommand::EditPlaylist { .. }
             | EngineCommand::CreatePlaylist { .. }
@@ -735,6 +736,39 @@ impl AppEngine {
             }
             EngineCommand::SetAtrSync(enabled) => {
                 self.atr_enabled.store(enabled, Ordering::SeqCst);
+            }
+            EngineCommand::SyncIntegrations(cfg) => {
+                let enable_bridge = cfg.stream_deck_enabled;
+                self.integrations.update_config(cfg);
+
+                // Manage localhost-only Stream Deck HTTP bridge (127.0.0.1:28491).
+                if let Ok(mut guard) = self.stream_deck_stop.lock() {
+                    if !enable_bridge {
+                        if let Some(stop_tx) = guard.take() {
+                            let _ = stop_tx.send(true);
+                        }
+                    } else if guard.is_none() {
+                        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+                        *guard = Some(stop_tx);
+                        let controller = self.controller.clone();
+                        let integrations = self.integrations.clone();
+                        self.rt.spawn(async move {
+                            run_stream_deck_bridge(controller, integrations, stop_rx).await;
+                        });
+                    }
+                }
+
+                // Immediately push Now Playing state so newly enabled Discord RPC / ListenBrainz / Last.fm reflects the active track.
+                let controller = self.controller.clone();
+                let integrations = self.integrations.clone();
+                self.rt.spawn(async move {
+                    let snap = controller.snapshot().await;
+                    if let Some(track) = snap.current_track {
+                        integrations
+                            .notify_now_playing(&track, snap.position_ms, snap.state.is_playing())
+                            .await;
+                    }
+                });
             }
             EngineCommand::SetLike { video_id, action } => {
                 self.enqueue_mutation(MutationCommand::SetLike { video_id, action });
@@ -1410,5 +1444,91 @@ async fn fetch_and_send_related(
             video_id,
             tracks: related,
         });
+    }
+}
+
+/// Localhost-only HTTP bridge (`127.0.0.1:28491`) for Elgato Stream Deck & local media controllers.
+async fn run_stream_deck_bridge(
+    controller: Arc<PlaybackController>,
+    integrations: Arc<resonance_core::integrations::IntegrationsService>,
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let Ok(listener) = TcpListener::bind("127.0.0.1:28491").await else {
+        log::warn!("Stream Deck bridge could not bind 127.0.0.1:28491 (port already in use)");
+        return;
+    };
+
+    loop {
+        tokio::select! {
+            _ = stop_rx.changed() => {
+                if *stop_rx.borrow() {
+                    break;
+                }
+            }
+            accept = listener.accept() => {
+                let Ok((mut stream, _addr)) = accept else {
+                    continue;
+                };
+                let ctrl = controller.clone();
+                let svc = integrations.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let n = match stream.read(&mut buf).await {
+                        Ok(n) if n > 0 => n,
+                        _ => return,
+                    };
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let mut parts = first_line.split_whitespace();
+                    let method = parts.next().unwrap_or("GET");
+                    let path = parts.next().unwrap_or("/");
+
+                    let (status_line, body) = match (method, path) {
+                        ("POST", "/play-pause") => {
+                            let _ = ctrl.toggle_play_pause().await;
+                            ("HTTP/1.1 200 OK", serde_json::json!({"ok": true, "action": "play-pause"}).to_string())
+                        }
+                        ("POST", "/next") => {
+                            let _ = ctrl.next().await;
+                            ("HTTP/1.1 200 OK", serde_json::json!({"ok": true, "action": "next"}).to_string())
+                        }
+                        ("POST", "/previous") => {
+                            let _ = ctrl.previous().await;
+                            ("HTTP/1.1 200 OK", serde_json::json!({"ok": true, "action": "previous"}).to_string())
+                        }
+                        ("GET", "/status") | ("GET", "/") => {
+                            let snap = ctrl.snapshot().await;
+                            let status = svc.status_snapshot();
+                            let track_json = snap.current_track.as_ref().map(|t| serde_json::json!({
+                                "id": t.id,
+                                "title": t.title,
+                                "artist": t.artist_display(),
+                                "duration_ms": t.duration_ms,
+                            }));
+                            ("HTTP/1.1 200 OK", serde_json::json!({
+                                "playing": snap.state.is_playing(),
+                                "position_ms": snap.position_ms,
+                                "duration_ms": snap.duration_ms,
+                                "volume": snap.volume,
+                                "track": track_json,
+                                "integrations": status,
+                            }).to_string())
+                        }
+                        _ => {
+                            ("HTTP/1.1 404 Not Found", serde_json::json!({"error": "unknown endpoint"}).to_string())
+                        }
+                    };
+
+                    let response = format!(
+                        "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                });
+            }
+        }
     }
 }

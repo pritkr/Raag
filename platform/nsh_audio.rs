@@ -240,8 +240,8 @@ pub fn mount_nsh_audio_driver() {
                 }
                 AudioEvent::Failed { error, message }
                     // Headless test harnesses without an audio backend emit Unavailable;
-                    // keep UI state clean unless a real audio backend failed.
-                    if error != AudioError::Unavailable =>
+                    // in live mode report all failures so silent/broken backends surface errors.
+                    if !fixture_mode || error != AudioError::Unavailable =>
                 {
                     Some(AudioTelemetry::Failed {
                         generation,

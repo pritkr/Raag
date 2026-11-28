@@ -15,7 +15,7 @@ use resonance_core::rooms::{RoomStateSnapshot, RoomTransportKind, generate_room_
 use crate::live_engine::{self, EngineCommand};
 
 use super::rooms_slice::RoomsSlice;
-use super::settings_slice::{AudioDspCapability, SettingsSlice, ThemeChoice};
+use super::settings_slice::{AppearancePreset, AudioDspCapability, SettingsSlice, ThemeChoice};
 use super::ui_slice::{AppTab, DesktopSidePanel, NowPlayingTab};
 use super::updater_slice::UpdaterSlice;
 use super::{
@@ -155,10 +155,26 @@ pub fn toggle_miniplayer() {
         now_open = u.miniplayer_open;
     });
     if now_open {
-        set_status_banner("Miniplayer mode enabled");
+        set_status_banner("Miniplayer opened");
     } else {
-        set_status_banner("Returned to full player");
+        set_status_banner("Miniplayer closed");
     }
+}
+
+pub fn set_miniplayer_open(open: bool) {
+    ui_signal().update(|u| u.miniplayer_open = open);
+}
+
+pub fn volume_popover_open() -> bool {
+    ui_signal().with(|u| u.volume_popover_open)
+}
+
+pub fn toggle_volume_popover() {
+    ui_signal().update(|u| u.toggle_volume_popover());
+}
+
+pub fn set_volume_popover_open(open: bool) {
+    ui_signal().update(|u| u.volume_popover_open = open);
 }
 
 pub fn status_banner() -> Option<String> {
@@ -420,6 +436,48 @@ pub fn set_theme_choice(choice: ThemeChoice) {
     persist_settings_now(true);
 }
 
+pub fn dynamic_background() -> bool {
+    settings_signal().with(|s| s.dynamic_background)
+}
+
+pub fn set_dynamic_background(enabled: bool) {
+    settings_signal().update(|s| s.dynamic_background = enabled);
+    persist_settings_now(true);
+    set_status_banner(if enabled {
+        "Dynamic background enabled"
+    } else {
+        "Simple solid theme enabled (dynamic background off)"
+    });
+}
+
+pub fn apply_simple_scheme(choice: ThemeChoice) {
+    settings_signal().update(|s| {
+        s.theme_choice = choice;
+        s.dynamic_background = false;
+    });
+    apply_nsh_appearance(choice);
+    persist_settings_now(true);
+    let label = match choice {
+        ThemeChoice::Light => "Simple Light theme enabled",
+        ThemeChoice::Dark => "Simple Dark theme enabled",
+        ThemeChoice::System => "Simple System theme enabled",
+    };
+    set_status_banner(label);
+}
+
+pub fn appearance_preset() -> AppearancePreset {
+    settings_signal().with(|s| s.appearance_preset)
+}
+
+pub fn set_appearance_preset(preset: AppearancePreset) {
+    settings_signal().update(|s| {
+        s.appearance_preset = preset;
+        s.dynamic_background = true;
+    });
+    persist_settings_now(true);
+    set_status_banner(format!("Theme applied: {}", preset.label()));
+}
+
 pub fn reduced_motion() -> bool {
     settings_signal().with(|s| s.reduced_motion)
 }
@@ -427,6 +485,134 @@ pub fn reduced_motion() -> bool {
 pub fn set_reduced_motion(enabled: bool) {
     settings_signal().update(|s| s.reduced_motion = enabled);
     persist_settings_now(true);
+}
+
+pub fn set_crossfade_ms(ms: u32) {
+    let clamped = ms.min(12_000);
+    settings_signal().update(|s| s.set_crossfade_ms(clamped));
+    dispatch_current_dsp();
+    persist_settings_now(true);
+}
+
+pub fn set_smart_shuffle(enabled: bool) {
+    settings_signal().update(|s| s.smart_shuffle = enabled);
+    set_status_banner(if enabled {
+        "Smart shuffle enabled"
+    } else {
+        "Smart shuffle disabled"
+    });
+}
+
+pub fn set_gapless_playback(enabled: bool) {
+    settings_signal().update(|s| s.gapless_playback = enabled);
+    set_status_banner(if enabled {
+        "Gapless playback enabled"
+    } else {
+        "Gapless playback disabled"
+    });
+}
+
+pub fn set_crossfade_on_skip(enabled: bool) {
+    settings_signal().update(|s| s.crossfade_on_skip = enabled);
+}
+
+pub fn set_startup_screen(screen: String) {
+    settings_signal().update(|s| s.startup_screen = screen.clone());
+    set_status_banner(format!("Startup screen set to {screen}"));
+}
+
+pub fn set_close_to_tray(enabled: bool) {
+    settings_signal().update(|s| s.close_to_tray = enabled);
+}
+
+pub fn set_lyrics_romanization(enabled: bool) {
+    settings_signal().update(|s| s.lyrics_romanization = enabled);
+}
+
+pub fn set_lyrics_translation(enabled: bool) {
+    settings_signal().update(|s| s.lyrics_translation = enabled);
+}
+
+pub fn set_lyrics_target_lang(lang: String) {
+    settings_signal().update(|s| s.lyrics_target_lang = lang);
+}
+
+pub fn set_lyrics_style(style: String) {
+    settings_signal().update(|s| s.lyrics_style = style);
+}
+
+pub fn set_lyrics_text_size_pct(pct: u16) {
+    settings_signal().update(|s| s.lyrics_text_size_pct = pct.clamp(75, 160));
+}
+
+pub fn set_lyrics_line_weight(weight: String) {
+    settings_signal().update(|s| s.lyrics_line_weight = weight);
+}
+
+pub fn set_lyrics_blur_inactive(enabled: bool) {
+    settings_signal().update(|s| s.lyrics_blur_inactive = enabled);
+}
+
+pub fn lyrics_blur_inactive() -> bool {
+    settings_signal().with(|s| s.lyrics_blur_inactive)
+}
+
+fn dispatch_current_integrations() {
+    if !is_fixture_mode() {
+        let cfg = settings_signal().with(|s| resonance_core::integrations::IntegrationsConfig {
+            stream_deck_enabled: s.stream_deck_enabled,
+            lastfm_connected: s.lastfm_connected,
+            listenbrainz_connected: s.listenbrainz_connected,
+            listenbrainz_token: s.listenbrainz_token.clone(),
+            discord_rpc_enabled: s.discord_rpc_enabled,
+        });
+        live_engine::dispatch(EngineCommand::SyncIntegrations(cfg));
+    }
+}
+
+pub fn set_stream_deck_enabled(enabled: bool) {
+    settings_signal().update(|s| s.stream_deck_enabled = enabled);
+    dispatch_current_integrations();
+    set_status_banner(if enabled {
+        "Stream Deck local bridge listening on http://127.0.0.1:28491"
+    } else {
+        "Stream Deck bridge disabled"
+    });
+}
+
+pub fn set_lastfm_connected(connected: bool) {
+    settings_signal().update(|s| s.lastfm_connected = connected);
+    dispatch_current_integrations();
+    set_status_banner(if connected {
+        "Connected Last.fm scrobbling"
+    } else {
+        "Disconnected Last.fm"
+    });
+}
+
+pub fn set_listenbrainz_token(token: String) {
+    settings_signal().update(|s| s.listenbrainz_token = token);
+    dispatch_current_integrations();
+}
+
+pub fn set_listenbrainz_connected(connected: bool) {
+    settings_signal().update(|s| s.listenbrainz_connected = connected);
+    dispatch_current_integrations();
+    set_status_banner(if connected {
+        "ListenBrainz scrobbling enabled"
+    } else {
+        "ListenBrainz disconnected"
+    });
+}
+
+pub fn set_discord_rpc_enabled(enabled: bool) {
+    settings_signal().update(|s| s.discord_rpc_enabled = enabled);
+    dispatch_current_integrations();
+    set_status_banner(if enabled {
+        "Discord Rich Presence enabled"
+    } else {
+        "Discord Rich Presence disabled"
+    });
 }
 
 pub fn auth_info() -> (bool, Option<String>) {

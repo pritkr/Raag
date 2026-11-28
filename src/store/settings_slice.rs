@@ -11,9 +11,68 @@ use super::playback_slice::PlaybackSlice;
 
 pub type ThemeChoice = PersistedTheme;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AppearancePreset {
+    #[default]
+    RaagAmbient,
+    AppleMusic,
+    AppleTify,
+    BetterYtm,
+    Burn,
+    Clarity,
+}
+
+impl AppearancePreset {
+    pub fn all() -> &'static [Self] {
+        &[
+            Self::RaagAmbient,
+            Self::AppleMusic,
+            Self::AppleTify,
+            Self::BetterYtm,
+            Self::Burn,
+            Self::Clarity,
+        ]
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::RaagAmbient => "raag-ambient",
+            Self::AppleMusic => "apple-music",
+            Self::AppleTify => "appletify",
+            Self::BetterYtm => "better-ytm",
+            Self::Burn => "burn",
+            Self::Clarity => "clarity",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RaagAmbient => "Raag Ambient",
+            Self::AppleMusic => "Apple Music",
+            Self::AppleTify => "AppleTify",
+            Self::BetterYtm => "Better-YTM",
+            Self::Burn => "Burn",
+            Self::Clarity => "Clarity",
+        }
+    }
+
+    pub fn tagline(self) -> &'static str {
+        match self {
+            Self::RaagAmbient => "Dynamic artwork aurora glass",
+            Self::AppleMusic => "Lush vibrant satin bloom",
+            Self::AppleTify => "Deep charcoal & emerald glow",
+            Self::BetterYtm => "Crisp obsidian contrast",
+            Self::Burn => "Warm ember sunset atmosphere",
+            Self::Clarity => "Airy frost & soft tint",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SettingsSlice {
     pub theme_choice: ThemeChoice,
+    pub appearance_preset: AppearancePreset,
+    pub dynamic_background: bool,
     pub reduced_motion: bool,
     pub signed_in: bool,
     pub account_name: Option<String>,
@@ -37,6 +96,23 @@ pub struct SettingsSlice {
     pub offline_quality: OfflineQualityPreference,
     pub keep_liked_songs_offline: bool,
     pub atr_watchtime_sync: bool,
+    pub smart_shuffle: bool,
+    pub gapless_playback: bool,
+    pub crossfade_on_skip: bool,
+    pub startup_screen: String,
+    pub close_to_tray: bool,
+    pub lyrics_romanization: bool,
+    pub lyrics_translation: bool,
+    pub lyrics_target_lang: String,
+    pub lyrics_style: String,
+    pub lyrics_text_size_pct: u16,
+    pub lyrics_line_weight: String,
+    pub lyrics_blur_inactive: bool,
+    pub stream_deck_enabled: bool,
+    pub lastfm_connected: bool,
+    pub listenbrainz_connected: bool,
+    pub listenbrainz_token: String,
+    pub discord_rpc_enabled: bool,
 }
 
 impl Default for SettingsSlice {
@@ -50,6 +126,8 @@ impl SettingsSlice {
         let defaults = SettingsV1::default();
         Self {
             theme_choice: ThemeChoice::System,
+            appearance_preset: AppearancePreset::RaagAmbient,
+            dynamic_background: defaults.dynamic_background,
             reduced_motion: false,
             signed_in: false,
             account_name: None,
@@ -118,6 +196,23 @@ impl SettingsSlice {
             offline_quality: defaults.offline_quality,
             keep_liked_songs_offline: defaults.keep_liked_songs_offline,
             atr_watchtime_sync: defaults.atr_watchtime_sync,
+            smart_shuffle: false,
+            gapless_playback: true,
+            crossfade_on_skip: false,
+            startup_screen: "Home".to_owned(),
+            close_to_tray: true,
+            lyrics_romanization: false,
+            lyrics_translation: false,
+            lyrics_target_lang: "English".to_owned(),
+            lyrics_style: "Default".to_owned(),
+            lyrics_text_size_pct: 100,
+            lyrics_line_weight: "Semibold".to_owned(),
+            lyrics_blur_inactive: true,
+            stream_deck_enabled: false,
+            lastfm_connected: false,
+            listenbrainz_connected: false,
+            listenbrainz_token: String::new(),
+            discord_rpc_enabled: false,
         }
     }
 
@@ -127,6 +222,7 @@ impl SettingsSlice {
         playback: &mut PlaybackSlice,
     ) {
         self.theme_choice = persisted.theme;
+        self.dynamic_background = persisted.dynamic_background;
         self.reduced_motion = persisted.reduced_motion;
         self.dsp_config.loudness_normalization = persisted.loudness_normalization;
         self.dsp_config.silence_skip_enabled = persisted.silence_skip_enabled;
@@ -152,6 +248,7 @@ impl SettingsSlice {
     pub fn to_persisted_settings(&self, playback: &PlaybackSlice) -> SettingsV1 {
         let mut settings = SettingsV1::default();
         settings.theme = self.theme_choice;
+        settings.dynamic_background = self.dynamic_background;
         settings.reduced_motion = self.reduced_motion;
         settings.sponsorblock_enabled = playback.player.sponsorblock_enabled;
         settings.loudness_normalization = self.dsp_config.loudness_normalization;
@@ -318,6 +415,10 @@ impl SettingsSlice {
         };
         self.dsp_config.crossfade_ms = next;
         next
+    }
+
+    pub fn set_crossfade_ms(&mut self, ms: u32) {
+        self.dsp_config.crossfade_ms = ms.min(12_000);
     }
 }
 

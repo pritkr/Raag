@@ -82,20 +82,55 @@ fn top_header_bar(desktop: bool) -> impl IntoElement {
         MOBILE_MIN_TOUCH_TARGET
     };
 
+    if desktop {
+        return view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(svg_icon_button(
+                IconKind::ChevronDown,
+                20.0,
+                btn_box,
+                "Collapse Now Playing",
+                true,
+                move || theme().foreground,
+                store::go_back,
+            ))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(svg_icon_button(
+                        IconKind::MoreHorizontal,
+                        17.0,
+                        btn_box,
+                        "Track Actions",
+                        true,
+                        move || theme().foreground,
+                        || {
+                            if let Some(track) = store::player_snapshot().current_track {
+                                store::open_track_sheet(track, None);
+                            }
+                        },
+                    )),
+            );
+    }
+
     view()
         .w_full()
         .flex_row()
         .items_center()
         .justify_between()
         .gap_3()
-        .when(!desktop, |v| {
-            v.px_3()
-                .py_2()
-                .rounded(radius_card)
-                .bg(frosted_card_surface)
-                .border_1()
-                .border_color(glass_hairline)
-        })
+        .px_3()
+        .py_2()
+        .rounded(radius_card)
+        .bg(frosted_card_surface)
+        .border_1()
+        .border_color(glass_hairline)
         .child(
             view()
                 .flex_row()
@@ -1043,367 +1078,499 @@ fn now_playing_tab_bar() -> impl IntoElement {
         )
 }
 
-fn now_playing_up_next_body() -> impl IntoElement {
+/// Clean desktop left-column track title + artist caption directly under focal artwork
+/// (matching `07_now_playing_01_expanded.png` & `11_dynamic_background_ui_video.mp4`).
+fn desktop_track_info() -> impl IntoElement {
     view()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_2p5()
-        .child(setting_switch(
-            "Autoplay similar songs",
-            || store::player_snapshot().queue.autoplay_radio,
-            store::set_autoplay_radio,
-        ))
+        .w(px(380.0))
+        .gap_1()
         .child(
-            virtual_list(store::queue_len, move |at| {
-                let track = computed(move || store::queue_track_at(at.index()));
-                let active =
-                    move || store::player_snapshot().queue.current_index == Some(at.index());
-                button()
-                    .w_full()
-                    .min_h(px(52.0))
-                    .px_2p5()
-                    .py_1p5()
-                    .rounded(radius_card)
-                    .style_when(active, |s| s.bg(sidebar_active_surface))
-                    .hover(|s| s.bg(pill_glass_hover))
-                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                    .on_press(move || store::jump_queue(at.index()))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_2p5()
-                            .w_full()
-                            .min_w(px(0.0))
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .gap_0p5()
-                                    .child(
-                                        text(move || {
-                                            track.with(|t| {
-                                                SharedString::from(
-                                                    t.as_ref()
-                                                        .map(|x| x.title.clone())
-                                                        .unwrap_or_default(),
-                                                )
-                                            })
-                                        })
-                                        .number_of_lines(1)
-                                        .text_sm()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || {
-                                            if active() {
-                                                color_player_accent()
-                                            } else {
-                                                theme().foreground
-                                            }
-                                        }),
-                                    )
-                                    .child(
-                                        text(move || {
-                                            track.with(|t| {
-                                                SharedString::from(
-                                                    t.as_ref()
-                                                        .map(|x| x.artist_display())
-                                                        .unwrap_or_default(),
-                                                )
-                                            })
-                                        })
-                                        .number_of_lines(1)
-                                        .text_xs()
-                                        .text_color(move || theme().muted_foreground),
-                                    ),
-                            )
-                            .child(
-                                text(move || {
-                                    track.with(|t| {
-                                        SharedString::from(
-                                            t.as_ref()
-                                                .map(|x| format_duration_ms(x.duration_ms))
-                                                .unwrap_or_default(),
-                                        )
-                                    })
-                                })
-                                .text_xs()
-                                .tabular_nums()
-                                .text_color(move || theme().muted_foreground),
-                            ),
-                    )
-            })
-            .keys(store::queue_ids)
-            .estimated_item_size(px(54.0))
-            .flex_1(),
-        )
-}
-
-/// Large expressive synced karaoke lyrics rendered directly over the ambient canvas
-/// (matching `07_now_playing_01_expanded.png` and `_04_lyrics.png` — zero heavy card border).
-fn now_playing_lyrics_body() -> impl IntoElement {
-    let has_lyrics = move || store::current_lyrics().is_some_and(|d| !d.lines.is_empty());
-
-    view()
-        .flex_1()
-        .min_h(px(0.0))
-        .gap_3()
-        .child(
-            when(has_lyrics, || {
-                virtual_list(
-                    || store::current_lyrics().map(|d| d.lines.len()).unwrap_or(0),
-                    move |at| {
-                        let line = computed(move || {
-                            store::current_lyrics().and_then(|d| d.lines.get(at.index()).cloned())
-                        });
-                        let is_active = move || {
-                            let pos = store::player_snapshot().position_ms;
-                            store::current_lyrics().and_then(|d| d.active_line_index(pos))
-                                == Some(at.index())
-                        };
-
-                        button()
-                            .w_full()
-                            .min_h(px(52.0))
-                            .px_2()
-                            .py_3()
-                            .rounded(radius_card)
-                            .hover(|s| s.bg(pill_glass_surface))
-                            .active(|s| s.opacity(0.85))
-                            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                            .on_press(move || {
-                                if let Some(l) = line.get_untracked()
-                                    && l.end_ms > 0
-                                {
-                                    store::seek_ms(l.start_ms);
-                                }
-                            })
-                            .child(
-                                text(move || {
-                                    line.with(|l| {
-                                        SharedString::from(
-                                            l.as_ref().map(|x| x.text.clone()).unwrap_or_default(),
-                                        )
-                                    })
-                                })
-                                .style_when(is_active, |s| s.text_3xl())
-                                .style_when(move || !is_active(), |s| s.text_2xl())
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(move || {
-                                    if is_active() {
-                                        color_lyric_active()
-                                    } else {
-                                        color_lyric_inactive()
-                                    }
-                                }),
-                            )
-                    },
+            text(move || {
+                SharedString::from(
+                    store::player_snapshot()
+                        .current_track
+                        .map(|t| t.title)
+                        .unwrap_or_default(),
                 )
-                .keys(|| {
-                    store::current_lyrics()
-                        .map(|d| {
-                            (0..d.lines.len())
-                                .map(|i| SharedString::from(format!("np-lyric-{i}")))
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                })
-                .estimated_item_size(px(72.0))
-                .flex_1()
             })
-            .otherwise(|| {
-                view().flex_1().items_center().justify_center().p_6().child(
-                    text("Lyrics will appear here when available for the active track.")
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().muted_foreground),
-                )
-            }),
+            .test_id("now-playing-title")
+            .number_of_lines(2)
+            .text_size(px(22.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(move || theme().foreground),
         )
         .child(
             view()
-                .w_full()
                 .flex_row()
                 .items_center()
-                .justify_between()
-                .gap_3()
-                .px_2()
+                .gap_2()
+                .min_w(px(0.0))
+                .child(when(
+                    || {
+                        store::player_snapshot()
+                            .current_track
+                            .is_some_and(|t| t.is_explicit)
+                    },
+                    || {
+                        view()
+                            .px_1p5()
+                            .rounded(px(4.0))
+                            .bg(move || theme().muted)
+                            .child(
+                                text("E")
+                                    .test_id("now-playing-explicit")
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                    },
+                ))
                 .child(
                     text(move || {
-                        let label = match store::current_lyrics() {
-                            Some(doc)
-                                if !doc.lines.is_empty()
-                                    && doc.sync_kind != LyricSyncKind::Plain =>
-                            {
-                                format!("Synced lyrics • {}", doc.provider)
-                            }
-                            Some(doc) if !doc.lines.is_empty() => {
-                                format!("Lyrics • {}", doc.provider)
-                            }
-                            _ => "Lyrics unavailable".into(),
-                        };
-                        SharedString::from(label)
+                        SharedString::from(
+                            store::player_snapshot()
+                                .current_track
+                                .map(|t| t.artist_display())
+                                .unwrap_or_default(),
+                        )
                     })
-                    .text_xs()
+                    .flex_1()
+                    .number_of_lines(1)
+                    .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || theme().muted_foreground),
-                )
-                .child(sponsorblock_badge()),
+                ),
         )
 }
 
-fn now_playing_related_body() -> impl IntoElement {
-    scroll().flex_1().min_h(px(0.0)).child(dynamic(|| {
-        let items = store::related_tracks();
-        if items.is_empty() {
-            return view()
-                .p_6()
-                .gap_2()
-                .items_center()
-                .justify_center()
-                .child(
-                    text("You might also like")
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text("Similar songs and recommendations appear here as tracks play.")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .into_element();
-        }
-        view()
-            .gap_1p5()
-            .child(
-                text("You might also like")
-                    .px_2()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().muted_foreground),
-            )
-            .children(items.into_iter().map(|t| {
-                let t_play = t.clone();
-                let t_next = t.clone();
-                let mono = t.fallback_monogram();
-                let art_url = t.artwork_url.clone();
-                let title = t.title.clone();
-                let artist = t.artist_display();
-                let dur = format_duration_ms(t.duration_ms);
+/// Large expressive character-by-character synced karaoke lyrics rendered directly over the
+/// animated ambient canvas (matching `07_now_playing_01_expanded.png`, `_04_lyrics.png`, and video):
+/// - Active line sweeps highlight progress smoothly across characters/syllables in real time
+/// - Vertical focal auto-centering keeps the active line in the visual sweet spot
+/// - Inactive lines use soft depth-of-field blur (outside virtual lists) & sharpen on hover
+/// - Live Settings -> Lyrics wiring for Romanization, Translation, Style, Text size & Line weight
+/// - Instrumental breaks render an expressive `♪` glyph
+fn now_playing_lyrics_body() -> impl IntoElement {
+    let autoscroll_paused = signal(false);
+
+    view()
+        .relative()
+        .flex_1()
+        .min_h(px(0.0))
+        .gap_3()
+        .child(when(
+            move || autoscroll_paused.get(),
+            move || {
                 view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1p5()
-                    .rounded(radius_card)
-                    .hover(|s| s.bg(pill_glass_hover))
+                    .absolute()
+                    .top_2()
+                    .right_2()
+                    .z_index(10)
                     .child(
                         button()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                            .flex_row()
-                            .items_center()
-                            .gap_2p5()
-                            .rounded(move || theme().radius)
-                            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                            .on_press(move || store::play_track(t_play.clone()))
-                            .child(artwork_box(art_url, mono, 42.0, 6.0))
+                            .test_id("lyrics-resume-autoscroll")
+                            .accessibility_label("Resume autoscroll")
+                            .px_3p5()
+                            .py_1p5()
+                            .rounded(radius_pill)
+                            .bg(frosted_card_surface)
+                            .border_1()
+                            .border_color(glass_hairline)
+                            .hover(|s| s.bg(pill_glass_hover))
+                            .active(|s| s.scale(np_press_scale))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
+                            .on_press(move || autoscroll_paused.set(false))
                             .child(
-                                view()
-                                    .flex_1()
-                                    .min_w(px(0.0))
-                                    .gap_0p5()
-                                    .child(
-                                        text(title)
-                                            .number_of_lines(1)
-                                            .text_sm()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().foreground),
-                                    )
-                                    .child(
-                                        text(format!("{artist} • {dur}"))
-                                            .number_of_lines(1)
-                                            .text_xs()
-                                            .tabular_nums()
-                                            .text_color(move || theme().muted_foreground),
-                                    ),
+                                text("Resume autoscroll")
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().foreground),
                             ),
                     )
-                    .child(svg_icon_button(
-                        IconKind::Plus,
-                        15.0,
-                        MOBILE_MIN_TOUCH_TARGET,
-                        "Play Next",
-                        true,
-                        move || theme().muted_foreground,
-                        move || store::play_next(t_next.clone()),
-                    ))
-            }))
-            .into_element()
-    }))
+            },
+        ))
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .child(dynamic(move || {
+                    let Some(doc) = store::current_lyrics() else {
+                        return view()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .p_8()
+                            .child(
+                                text("Lyrics will appear here when available for the active track.")
+                                    .text_base()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .into_element();
+                    };
+
+                    if doc.lines.is_empty() {
+                        return view()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .p_8()
+                            .child(
+                                text("Instrumental — sit back and enjoy the music ♪")
+                                    .text_xl()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .into_element();
+                    }
+
+                    let snap = store::player_snapshot();
+                    let settings = store::settings_snapshot();
+                    let pos_ms = snap.position_ms;
+                    let active_idx = doc.active_line_index(pos_ms);
+                    let blur_inactive = settings.lyrics_blur_inactive;
+                    let show_roman = settings.lyrics_romanization;
+                    let show_trans = settings.lyrics_translation;
+                    let target_lang = settings.lyrics_target_lang.clone();
+                    let text_scale = (settings.lyrics_text_size_pct as f32 / 100.0).clamp(0.75, 1.60);
+                    let active_font_px = (30.0 * text_scale).round();
+                    let inactive_font_px = (24.0 * text_scale).round();
+                    let sub_font_px = (14.0 * text_scale).round().max(12.0);
+                    let base_weight = match settings.lyrics_line_weight.as_str() {
+                        "Regular" => FontWeight::MEDIUM,
+                        "Bold" => FontWeight::EXTRA_BOLD,
+                        _ => FontWeight::BOLD,
+                    };
+                    let is_compact = settings.lyrics_style.eq_ignore_ascii_case("Compact");
+                    let is_centered = settings.lyrics_style.eq_ignore_ascii_case("Centered")
+                        || settings.lyrics_style.eq_ignore_ascii_case("Classic");
+
+                    let artist_credit = snap
+                        .current_track
+                        .as_ref()
+                        .map(|t| t.artist_display())
+                        .unwrap_or_else(|| "Raag".to_owned());
+
+                    let line_gap = if is_compact { px(6.0) } else { px(14.0) };
+                    let mut col = view().w_full().gap(line_gap).py_6().pr_4();
+                    if is_centered {
+                        col = col.items_center();
+                    }
+
+                    // Show an intro instrumental indicator if playback is before the first lyric cue
+                    if active_idx.is_none() && doc.sync_kind != LyricSyncKind::Plain {
+                        col = col.child(
+                            view().px_2().py_2().child(
+                                text("♪")
+                                    .text_size(px(active_font_px))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(color_lyric_active),
+                            ),
+                        );
+                    }
+
+                    // Vertical focal auto-centering: keep 1 softly blurred preceding line above
+                    // the active karaoke line when autoscroll is active.
+                    let start_slice = if !autoscroll_paused.get() {
+                        active_idx.map(|a| a.saturating_sub(1)).unwrap_or(0)
+                    } else {
+                        0
+                    };
+
+                    for (idx, line) in doc.lines.iter().enumerate().skip(start_slice) {
+                        let is_active = active_idx == Some(idx);
+                        let start_ms = line.start_ms;
+                        let end_ms = line.end_ms;
+                        let trimmed = line.text.trim();
+                        let is_instrumental = line.is_instrumental
+                            || trimmed.is_empty()
+                            || trimmed == "♪"
+                            || trimmed.eq_ignore_ascii_case("[instrumental]")
+                            || trimmed.eq_ignore_ascii_case("(instrumental)");
+
+                        let roman_sub = if show_roman && !is_instrumental {
+                            resonance_core::lyrics_enrich::romanize_line(trimmed)
+                        } else {
+                            None
+                        };
+                        let trans_sub = if show_trans && !is_instrumental {
+                            resonance_core::lyrics_enrich::translate_line(trimmed, &target_lang)
+                        } else {
+                            None
+                        };
+
+                        let dist = active_idx.map(|a| idx.abs_diff(a)).unwrap_or(1);
+                        let inactive_opacity = match dist {
+                            0 => 1.0,
+                            1 => 0.62,
+                            2 => 0.42,
+                            _ => 0.28,
+                        };
+
+                        if is_active {
+                            let duration = end_ms.saturating_sub(start_ms).max(1) as f32;
+                            let elapsed = pos_ms.saturating_sub(start_ms) as f32;
+                            let progress = (elapsed / duration).clamp(0.0, 1.0);
+
+                            let words: Vec<String> = if is_instrumental {
+                                vec!["♪".to_owned()]
+                            } else {
+                                trimmed.split_whitespace().map(str::to_owned).collect()
+                            };
+                            let total_chars: usize =
+                                words.iter().map(|w| w.chars().count()).sum::<usize>().max(1);
+                            let lit_chars = ((progress * total_chars as f32).ceil() as usize)
+                                .clamp(1, total_chars);
+
+                            let mut word_row = view()
+                                .w_full()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .gap_y_1();
+                            if is_centered {
+                                word_row = word_row.justify_center();
+                            }
+
+                            let mut seen_chars = 0usize;
+                            for word in words {
+                                let w_len = word.chars().count().max(1);
+                                let word_start = seen_chars;
+                                let word_end = seen_chars + w_len;
+                                seen_chars = word_end;
+
+                                if lit_chars >= word_end {
+                                    // Fully sung word
+                                    word_row = word_row.child(
+                                        text(word)
+                                            .text_size(px(active_font_px))
+                                            .font_weight(FontWeight::EXTRA_BOLD)
+                                            .text_color(color_lyric_active),
+                                    );
+                                } else if lit_chars <= word_start {
+                                    // Unsung upcoming word in active line
+                                    word_row = word_row.child(
+                                        text(word)
+                                            .text_size(px(active_font_px))
+                                            .font_weight(base_weight)
+                                            .text_color(color_lyric_active)
+                                            .opacity(0.42),
+                                    );
+                                } else {
+                                    // Active character-by-character sweep inside the current word
+                                    let split_at = lit_chars - word_start;
+                                    let chars: Vec<char> = word.chars().collect();
+                                    let sung_part: String = chars[..split_at].iter().collect();
+                                    let unsung_part: String = chars[split_at..].iter().collect();
+                                    word_row = word_row.child(
+                                        view()
+                                            .flex_row()
+                                            .items_center()
+                                            .child(
+                                                text(sung_part)
+                                                    .text_size(px(active_font_px))
+                                                    .font_weight(FontWeight::EXTRA_BOLD)
+                                                    .text_color(color_lyric_active),
+                                            )
+                                            .child(
+                                                text(unsung_part)
+                                                    .text_size(px(active_font_px))
+                                                    .font_weight(base_weight)
+                                                    .text_color(color_lyric_active)
+                                                    .opacity(0.42),
+                                            ),
+                                    );
+                                }
+                            }
+
+                            let mut line_stack = view().w_full().gap_1();
+                            if is_centered {
+                                line_stack = line_stack.items_center();
+                            }
+                            line_stack = line_stack.child(word_row);
+                            if let Some(rom) = roman_sub {
+                                line_stack = line_stack.child(
+                                    text(rom)
+                                        .text_size(px(sub_font_px))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(color_lyric_active)
+                                        .opacity(0.84),
+                                );
+                            }
+                            if let Some(tr) = trans_sub {
+                                line_stack = line_stack.child(
+                                    text(tr)
+                                        .text_size(px(sub_font_px))
+                                        .italic()
+                                        .text_color(color_lyric_active)
+                                        .opacity(0.80),
+                                );
+                            }
+
+                            col = col.child(
+                                button()
+                                    .test_id(&format!("np-lyric-active-{idx}"))
+                                    .accessibility_label(trimmed.to_owned())
+                                    .w_full()
+                                    .px_2()
+                                    .py_2()
+                                    .rounded(radius_card)
+                                    .hover(|s| s.bg(pill_glass_surface))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .on_press(move || {
+                                        autoscroll_paused.set(false);
+                                        if end_ms > 0 {
+                                            store::seek_ms(start_ms);
+                                        }
+                                    })
+                                    .child(line_stack),
+                            );
+                        } else {
+                            let label_text = if is_instrumental {
+                                "♪".to_owned()
+                            } else {
+                                trimmed.to_owned()
+                            };
+                            let mut btn = button()
+                                .accessibility_label(label_text.clone())
+                                .w_full()
+                                .px_2()
+                                .py_1p5()
+                                .rounded(radius_card)
+                                .opacity(inactive_opacity)
+                                .hover(|s| s.opacity(0.95).bg(pill_glass_surface))
+                                .active(|s| s.opacity(0.85))
+                                .focus_visible(|s| {
+                                    s.outline(px(2.0)).outline_color(move || theme().ring)
+                                })
+                                .on_press(move || {
+                                    autoscroll_paused.set(true);
+                                    if end_ms > 0 {
+                                        store::seek_ms(start_ms);
+                                    }
+                                });
+                            if blur_inactive {
+                                btn = btn.test_id(&format!("np-lyric-inactive-{idx}"));
+                            }
+                            let mut line_stack = view().w_full().gap_0p5();
+                            if is_centered {
+                                line_stack = line_stack.items_center();
+                            }
+                            line_stack = line_stack.child(
+                                text(label_text)
+                                    .text_size(px(inactive_font_px))
+                                    .font_weight(base_weight)
+                                    .text_color(color_lyric_inactive),
+                            );
+                            if let Some(rom) = roman_sub {
+                                line_stack = line_stack.child(
+                                    text(rom)
+                                        .text_size(px(sub_font_px))
+                                        .text_color(color_lyric_inactive)
+                                        .opacity(0.75),
+                                );
+                            }
+                            if let Some(tr) = trans_sub {
+                                line_stack = line_stack.child(
+                                    text(tr)
+                                        .text_size(px(sub_font_px))
+                                        .italic()
+                                        .text_color(color_lyric_inactive)
+                                        .opacity(0.70),
+                                );
+                            }
+                            col = col.child(btn.child(line_stack));
+                        }
+                    }
+
+                    // Writer credit + provider attribution at the bottom of the lyrics stage
+                    let provider_label = if doc.sync_kind != LyricSyncKind::Plain {
+                        format!("Synced lyrics • {}", doc.provider)
+                    } else {
+                        format!("Lyrics • {}", doc.provider)
+                    };
+                    col = col.child(
+                        view()
+                            .w_full()
+                            .pt_6()
+                            .pb_8()
+                            .px_2()
+                            .gap_1()
+                            .child(
+                                text(format!("Written by {artist_credit}"))
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().muted_foreground),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        text(provider_label)
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    )
+                                    .child(sponsorblock_badge()),
+                            ),
+                    );
+
+                    col.into_element()
+                })),
+        )
 }
 
 fn desktop_now_playing_right_panel() -> impl IntoElement {
-    let is_up_next = move || store::now_playing_tab() == NowPlayingTab::UpNext;
-    let is_related = move || store::now_playing_tab() == NowPlayingTab::Related;
-
     view()
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
         .h_full()
-        .gap_4()
         .px_4()
         .py_2()
-        .child(
-            view()
-                .max_w(px(360.0))
-                .child(now_playing_tab_bar()),
-        )
-        .child(
-            when(is_up_next, now_playing_up_next_body).otherwise(move || {
-                when(is_related, now_playing_related_body).otherwise(now_playing_lyrics_body)
-            }),
-        )
+        .child(now_playing_lyrics_body())
 }
 
 fn desktop_now_playing() -> impl IntoElement {
     view()
+        .test_id("desktop-now-playing-stage")
         .flex_1()
         .min_h(px(0.0))
-        .px_8()
-        .py_4()
+        .px_10()
+        .py_5()
         .gap_4()
         .items_center()
         .child(
             view()
                 .w_full()
-                .max_w(px(1160.0))
+                .max_w(px(1240.0))
                 .child(top_header_bar(true)),
         )
         .child(
             view()
                 .w_full()
-                .max_w(px(1160.0))
+                .max_w(px(1240.0))
                 .flex_1()
                 .min_h(px(0.0))
                 .flex_row()
                 .items_center()
-                .gap_10()
+                .gap_12()
                 .child(
                     view()
-                        .w(px(384.0))
+                        .w(px(400.0))
                         .h_full()
                         .justify_center()
                         .items_center()
                         .gap_5()
                         .pb_4()
-                        .child(focal_artwork(356.0))
-                        .child(track_info_and_actions()),
+                        .child(focal_artwork(380.0))
+                        .child(desktop_track_info()),
                 )
                 .child(desktop_now_playing_right_panel()),
         )

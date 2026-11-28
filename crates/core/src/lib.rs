@@ -8,14 +8,17 @@
 //! - SponsorBlock (`music_offtopic`) auto-skip
 //! - Deterministic `--fixture` QA dataset
 
+pub mod artwork_gen;
 pub mod audio_dsp;
 pub mod auth_flows;
 pub mod cache;
 pub mod casting;
 pub mod fixture;
 pub mod innertube;
+pub mod integrations;
 pub mod local_media;
 pub mod lyrics;
+pub mod lyrics_enrich;
 pub mod offline;
 pub mod palette;
 pub mod pcm_engine;

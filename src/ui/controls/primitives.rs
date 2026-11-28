@@ -494,6 +494,7 @@ pub fn artwork_box(
     let large_mono = size_px >= 120.0;
 
     view()
+        .relative()
         .w(px(size_px))
         .h(px(size_px))
         .rounded(px(radius_px))
@@ -506,6 +507,33 @@ pub fn artwork_box(
         .items_center()
         .justify_center()
         .overflow_hidden()
+        .when(!has_url && size_px >= 96.0, move |v| {
+            let outer = size_px * 0.78;
+            let inner = size_px * 0.48;
+            v.child(
+                view()
+                    .absolute()
+                    .w(px(outer))
+                    .h(px(outer))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(glass_hairline)
+                    .bg(pill_glass_surface)
+                    .opacity(0.32)
+                    .pointer_events(PointerEvents::None),
+            )
+            .child(
+                view()
+                    .absolute()
+                    .w(px(inner))
+                    .h(px(inner))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(glass_hairline)
+                    .opacity(0.45)
+                    .pointer_events(PointerEvents::None),
+            )
+        })
         .when(!has_url && !monogram.is_empty(), move |v| {
             v.child(
                 text(monogram)

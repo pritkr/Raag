@@ -18,6 +18,7 @@ use resonance_core::cache::{
 use resonance_core::casting::{CastManager, CastPlaybackDelegate};
 use resonance_core::innertube::auth::redact_secrets;
 use resonance_core::innertube::{InnerTubeClient, MutationWorker, RemoteConfigSyncService};
+use resonance_core::integrations::IntegrationsService;
 use resonance_core::local_media::LocalMediaStore;
 use resonance_core::lyrics::CascadeLyricsProvider;
 use resonance_core::offline::{DownloadManager, OfflineVault};
@@ -203,7 +204,15 @@ impl AppEngine {
 
         let auth_generation = Arc::new(AtomicU64::new(0));
         let explicit_sign_out_pending = Arc::new(AtomicU64::new(0));
-        spawn_event_bus_forwarder(&rt, &bus, &tx, explicit_sign_out_pending.clone());
+        let integrations = Arc::new(IntegrationsService::new());
+        let stream_deck_stop = Arc::new(Mutex::new(None));
+        spawn_event_bus_forwarder(
+            &rt,
+            &bus,
+            &tx,
+            explicit_sign_out_pending.clone(),
+            integrations.clone(),
+        );
 
         let initial_snap = rt.block_on(controller.snapshot());
         let persisted_settings = load_persisted_settings(cache.as_ref());
@@ -325,6 +334,8 @@ impl AppEngine {
             explicit_sign_out_pending,
             tv_oauth_cancel: Arc::new(Mutex::new(None)),
             atr_enabled,
+            integrations,
+            stream_deck_stop,
             settings_tx,
             tx,
             rx,
@@ -377,14 +388,68 @@ fn spawn_event_bus_forwarder(
     bus: &EventBus,
     tx: &Sender<LiveUpdate>,
     explicit_sign_out_pending: Arc<AtomicU64>,
+    integrations: Arc<IntegrationsService>,
 ) {
     let mut bus_rx = bus.subscribe();
     let ui_tx = tx.clone();
     rt.spawn(async move {
+        let mut last_track: Option<resonance_contract::Track> = None;
+        let mut last_max_pos_ms: u64 = 0;
+        let mut last_scrobbled_id: Option<String> = None;
+        let mut last_notified: Option<(String, bool)> = None;
+
         loop {
             match bus_rx.recv().await {
                 Ok(ev) => match ev {
                     AppEvent::PlayerUpdated(snap) => {
+                        let is_playing = snap.state.is_playing();
+                        let cur_id = snap.current_track.as_ref().map(|t| t.id.as_str());
+                        let prev_id = last_track.as_ref().map(|t| t.id.as_str());
+
+                        if cur_id != prev_id {
+                            if let Some(prev) = last_track.take()
+                                && last_scrobbled_id.as_deref() != Some(prev.id.as_str())
+                                && (last_max_pos_ms >= 30_000
+                                    || (prev.duration_ms > 0
+                                        && last_max_pos_ms.saturating_mul(2) >= prev.duration_ms))
+                            {
+                                let svc = integrations.clone();
+                                tokio::spawn(async move {
+                                    svc.submit_scrobble(&prev).await;
+                                });
+                            }
+                            last_track = snap.current_track.clone();
+                            last_max_pos_ms = snap.position_ms;
+                            last_scrobbled_id = None;
+                        } else if let Some(ref cur) = snap.current_track {
+                            last_max_pos_ms = last_max_pos_ms.max(snap.position_ms);
+                            if last_scrobbled_id.as_deref() != Some(cur.id.as_str())
+                                && last_max_pos_ms >= 30_000
+                                && (cur.duration_ms == 0
+                                    || last_max_pos_ms.saturating_mul(2) >= cur.duration_ms)
+                            {
+                                last_scrobbled_id = Some(cur.id.clone());
+                                let svc = integrations.clone();
+                                let track_clone = cur.clone();
+                                tokio::spawn(async move {
+                                    svc.submit_scrobble(&track_clone).await;
+                                });
+                            }
+                        }
+
+                        if let Some(ref cur) = snap.current_track {
+                            let sig = (cur.id.clone(), is_playing);
+                            if last_notified.as_ref() != Some(&sig) {
+                                last_notified = Some(sig);
+                                let svc = integrations.clone();
+                                let track_clone = cur.clone();
+                                let pos_ms = snap.position_ms;
+                                tokio::spawn(async move {
+                                    svc.notify_now_playing(&track_clone, pos_ms, is_playing).await;
+                                });
+                            }
+                        }
+
                         let _ = ui_tx.send(LiveUpdate::PlaybackUpdated(snap));
                     }
                     AppEvent::LyricsLoaded { video_id, lyrics } => {
@@ -415,6 +480,9 @@ fn spawn_event_bus_forwarder(
                     }
                     AppEvent::DownloadRemoved { video_id } => {
                         let _ = ui_tx.send(LiveUpdate::DownloadRemoved(video_id));
+                    }
+                    AppEvent::Toast { message, is_error } if is_error => {
+                        let _ = ui_tx.send(LiveUpdate::StatusBanner(message));
                     }
                     _ => {}
                 },

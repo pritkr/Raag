@@ -246,6 +246,7 @@ pub struct UiSlice {
     pub settings_search_query: String,
     pub search_dropdown_open: bool,
     pub miniplayer_open: bool,
+    pub volume_popover_open: bool,
     pub status_banner: Option<String>,
     pub active_track_sheet: Option<(Track, Option<String>)>,
     pub add_to_playlist_track: Option<Track>,
@@ -269,6 +270,7 @@ impl Default for UiSlice {
             settings_search_query: String::new(),
             search_dropdown_open: false,
             miniplayer_open: false,
+            volume_popover_open: false,
             status_banner: None,
             active_track_sheet: None,
             add_to_playlist_track: None,
@@ -336,6 +338,10 @@ impl UiSlice {
 
     pub fn dismiss_banner(&mut self) {
         self.status_banner = None;
+    }
+
+    pub fn toggle_volume_popover(&mut self) {
+        self.volume_popover_open = !self.volume_popover_open;
     }
 }
 

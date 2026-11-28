@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use resonance_contract::{
@@ -13,9 +14,11 @@ use resonance_contract::{
     HomeSection, LyricLine, LyricSyncKind, LyricsDocument, Playlist, ProviderError, SearchCategory,
     SearchResults, StreamInfo, Track,
 };
-use rustypipe::client::{ClientType, RustyPipe};
+use rustypipe::client::{ClientType, RustyPipe, RustyPipeQuery};
 use rustypipe::model::{AudioCodec as RpAudioCodec, AudioStream};
+use tokio::sync::RwLock;
 
+use crate::innertube::client::InnerTubeClient;
 use crate::innertube::formats::TargetPlatform;
 use crate::innertube::matrix::AccountTier;
 use crate::innertube::provider_adapter::{BrowseDelegate, PlaybackResolver};
@@ -23,27 +26,141 @@ use crate::providers::mappers::rustypipe_map as map;
 use crate::providers::mappers::{deduplicate_playlists, deduplicate_tracks};
 use crate::unix_secs;
 
+const YOUTUBE_MUSIC_HOME_URL: &str = "https://music.youtube.com";
+const CONSENT_COOKIE: &str = "CONSENT=PENDING+987";
+
+/// Non-panicking `visitor_data` resolver for `rustypipe` queries.
+///
+/// `rustypipe` 0.11.4 panics in `VisitorDataCache::new_visitor_data()` if its internal
+/// `fetch_visitor_data()` returns `Err`. Passing `.visitor_data(...)` on every
+/// `RustyPipeQuery` bypasses `VisitorDataCache::get()` completely.
+pub struct SafeVisitorData {
+    inner: Option<Arc<InnerTubeClient>>,
+    cached: RwLock<Option<String>>,
+    http: reqwest::Client,
+}
+
+impl SafeVisitorData {
+    pub fn new(inner: Option<Arc<InnerTubeClient>>) -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self {
+            inner,
+            cached: RwLock::new(None),
+            http,
+        }
+    }
+
+    pub async fn get(&self) -> CoreResult<String> {
+        if let Some(vd) = self
+            .inner
+            .as_ref()
+            .and_then(|c| c.current_visitor_data())
+            .filter(|vd| !vd.is_empty())
+        {
+            return Ok(vd);
+        }
+        if let Some(vd) = self.cached.read().await.clone() {
+            return Ok(vd);
+        }
+
+        let resp = self
+            .http
+            .get(YOUTUBE_MUSIC_HOME_URL)
+            .header(reqwest::header::ORIGIN, YOUTUBE_MUSIC_HOME_URL)
+            .header(reqwest::header::REFERER, YOUTUBE_MUSIC_HOME_URL)
+            .header(reqwest::header::COOKIE, CONSENT_COOKIE)
+            .send()
+            .await
+            .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
+
+        let from_cookie = resp
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .find_map(|c| {
+                let s = c.to_str().ok()?;
+                let after = s.strip_prefix("__Secure-YEC=")?;
+                let val = after.split_once(';').map_or(after, |(v, _)| v).trim();
+                (!val.is_empty()).then(|| val.to_owned())
+            });
+
+        let vd = if let Some(vd) = from_cookie {
+            vd
+        } else if resp.status().is_success() {
+            let html = resp
+                .text()
+                .await
+                .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
+            extract_visitor_data_from_html(&html).ok_or_else(|| {
+                CoreError::Provider(ProviderError::Network(
+                    "could not find visitor data on YouTube Music page".into(),
+                ))
+            })?
+        } else {
+            return Err(CoreError::Provider(ProviderError::Network(format!(
+                "could not get visitor data, status: {}",
+                resp.status()
+            ))));
+        };
+
+        *self.cached.write().await = Some(vd.clone());
+        Ok(vd)
+    }
+}
+
+fn extract_visitor_data_from_html(html: &str) -> Option<String> {
+    let marker = "\"visitorData\":\"";
+    let start = html.find(marker)? + marker.len();
+    let rest = &html[start..];
+    let end = rest.find('"')?;
+    let vd = &rest[..end];
+    (!vd.is_empty()).then(|| vd.to_owned())
+}
+
 /// Anonymous `rustypipe` browse & metadata fallback adapter.
 pub struct RustyPipeBrowseAdapter {
     rp: Arc<RustyPipe>,
+    visitor_data: Arc<SafeVisitorData>,
 }
 
 impl RustyPipeBrowseAdapter {
     pub fn new(storage_dir: Option<PathBuf>) -> Self {
+        Self::with_innertube(storage_dir, None)
+    }
+
+    pub fn with_innertube(
+        storage_dir: Option<PathBuf>,
+        inner: Option<Arc<InnerTubeClient>>,
+    ) -> Self {
         let mut builder = RustyPipe::builder();
         if let Some(dir) = storage_dir {
             builder = builder.storage_dir(dir);
         }
         let rp = builder.build().unwrap_or_else(|_| RustyPipe::new());
-        Self { rp: Arc::new(rp) }
+        Self {
+            rp: Arc::new(rp),
+            visitor_data: Arc::new(SafeVisitorData::new(inner)),
+        }
     }
 
     pub fn shared_client(&self) -> Arc<RustyPipe> {
         Arc::clone(&self.rp)
     }
 
+    pub fn shared_visitor_data(&self) -> Arc<SafeVisitorData> {
+        Arc::clone(&self.visitor_data)
+    }
+
+    async fn query(&self) -> CoreResult<RustyPipeQuery> {
+        let vd = self.visitor_data.get().await?;
+        Ok(self.rp.query().visitor_data(vd))
+    }
+
     pub async fn explore_fallback(&self) -> CoreResult<ExplorePage> {
-        let q = self.rp.query();
+        let q = self.query().await?;
         let (charts_res, new_albums_res) = tokio::join!(q.music_charts(None), q.music_new_albums());
         let charts = charts_res.map(map::map_charts).unwrap_or_default();
         let new_releases: Vec<Playlist> = new_albums_res
@@ -78,7 +195,7 @@ impl RustyPipeBrowseAdapter {
             });
         }
 
-        let q = self.rp.query();
+        let q = self.query().await?;
         match category {
             SearchCategory::All => {
                 let (tracks_res, albums_res) = tokio::join!(
@@ -180,8 +297,8 @@ impl RustyPipeBrowseAdapter {
         if trimmed.is_empty() {
             return Ok(Vec::new());
         }
-        self.rp
-            .query()
+        self.query()
+            .await?
             .music_search_suggestion(trimmed)
             .await
             .map(|s| s.terms)
@@ -190,8 +307,8 @@ impl RustyPipeBrowseAdapter {
 
     pub async fn fetch_artist(&self, channel_id: &str) -> CoreResult<ArtistDetail> {
         let artist = self
-            .rp
             .query()
+            .await?
             .music_artist(channel_id, false)
             .await
             .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
@@ -200,8 +317,8 @@ impl RustyPipeBrowseAdapter {
 
     pub async fn fetch_album(&self, browse_id: &str) -> CoreResult<AlbumDetail> {
         let album = self
-            .rp
             .query()
+            .await?
             .music_album(browse_id)
             .await
             .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
@@ -216,7 +333,7 @@ impl BrowseDelegate for RustyPipeBrowseAdapter {
     }
 
     async fn home(&self) -> CoreResult<Vec<HomeSection>> {
-        let q = self.rp.query();
+        let q = self.query().await?;
         let (charts_res, new_albums_res) = tokio::join!(q.music_charts(None), q.music_new_albums());
 
         let mut sections = charts_res.map(map::map_charts).unwrap_or_default();
@@ -270,8 +387,8 @@ impl BrowseDelegate for RustyPipeBrowseAdapter {
             })
         } else {
             let pl = self
-                .rp
                 .query()
+                .await?
                 .music_playlist(browse_id)
                 .await
                 .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
@@ -285,8 +402,8 @@ impl BrowseDelegate for RustyPipeBrowseAdapter {
 
     async fn autoplay_next(&self, video_id: &str) -> CoreResult<Vec<Track>> {
         let radio = self
-            .rp
             .query()
+            .await?
             .music_radio_track(video_id)
             .await
             .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
@@ -296,14 +413,18 @@ impl BrowseDelegate for RustyPipeBrowseAdapter {
     }
 
     async fn ytm_lyrics(&self, video_id: &str) -> CoreResult<Option<LyricsDocument>> {
-        let details = match self.rp.query().music_details(video_id).await {
+        let q = match self.query().await {
+            Ok(q) => q,
+            Err(_) => return Ok(None),
+        };
+        let details = match q.music_details(video_id).await {
             Ok(d) => d,
             Err(_) => return Ok(None),
         };
         let Some(lyrics_id) = details.lyrics_id else {
             return Ok(None);
         };
-        let lyrics = match self.rp.query().music_lyrics(&lyrics_id).await {
+        let lyrics = match q.music_lyrics(&lyrics_id).await {
             Ok(l) => l,
             Err(_) => return Ok(None),
         };
@@ -389,14 +510,20 @@ pub fn select_rustypipe_stream(
 /// Anonymous `rustypipe` playback fallback resolver (`PlaybackResolver`).
 pub struct RustyPipePlaybackAdapter {
     rp: Arc<RustyPipe>,
+    visitor_data: Arc<SafeVisitorData>,
     platform: TargetPlatform,
     tier: AccountTier,
 }
 
 impl RustyPipePlaybackAdapter {
     pub fn new(rp: Arc<RustyPipe>) -> Self {
+        Self::with_visitor_data(rp, Arc::new(SafeVisitorData::new(None)))
+    }
+
+    pub fn with_visitor_data(rp: Arc<RustyPipe>, visitor_data: Arc<SafeVisitorData>) -> Self {
         Self {
             rp,
+            visitor_data,
             platform: TargetPlatform::current(),
             tier: AccountTier::Anonymous,
         }
@@ -407,7 +534,12 @@ impl RustyPipePlaybackAdapter {
         platform: TargetPlatform,
         tier: AccountTier,
     ) -> Self {
-        Self { rp, platform, tier }
+        Self {
+            rp,
+            visitor_data: Arc::new(SafeVisitorData::new(None)),
+            platform,
+            tier,
+        }
     }
 }
 
@@ -418,9 +550,11 @@ impl PlaybackResolver for RustyPipePlaybackAdapter {
             TargetPlatform::Android => ClientType::Android,
             TargetPlatform::Desktop | TargetPlatform::Ios => ClientType::Desktop,
         };
+        let vd = self.visitor_data.get().await?;
         let player = self
             .rp
             .query()
+            .visitor_data(vd)
             .player_from_client(video_id, client_type)
             .await
             .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;

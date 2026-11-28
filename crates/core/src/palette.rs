@@ -26,59 +26,59 @@ pub struct AmbientPalette {
 impl Default for AmbientPalette {
     fn default() -> Self {
         Self {
-            dark_backdrop: [26, 15, 20],
-            dark_accent: [86, 26, 38],
-            light_backdrop: [250, 241, 242],
-            light_accent: [236, 205, 210],
+            dark_backdrop: [28, 13, 14],
+            dark_accent: [188, 44, 52],
+            light_backdrop: [252, 241, 241],
+            light_accent: [244, 194, 198],
         }
     }
 }
 
 /// Curated editorial palettes (dark_backdrop, dark_accent, light_backdrop, light_accent)
-/// calibrated so white text (`#f4f5f7`) exceeds 12:1 on dark_backdrop and ink (`#111214`)
-/// exceeds 13:1 on light_backdrop.
+/// calibrated so white text (`#f4f5f7`) exceeds 10:1 on dark_backdrop and ink (`#111214`)
+/// exceeds 13:1 on light_backdrop, while dark_accent delivers lush ytm-rs satin vibrancy.
 const EDITORIAL_PALETTES: [AmbientPalette; 6] = [
-    // Deep Crimson Velvet
+    // Deep Crimson Velvet (matches 07_now_playing_01_expanded.png)
     AmbientPalette {
-        dark_backdrop: [30, 14, 19],
-        dark_accent: [98, 28, 42],
+        dark_backdrop: [44, 12, 14],
+        dark_accent: [210, 46, 56],
         light_backdrop: [252, 240, 242],
-        light_accent: [242, 208, 214],
+        light_accent: [244, 196, 206],
     },
-    // Midnight Tokyo Indigo
+    // Warm Golden Olive & Amber (matches 01_home_01.png & 05_listen_together_1.png)
     AmbientPalette {
-        dark_backdrop: [15, 19, 34],
-        dark_accent: [38, 54, 108],
-        light_backdrop: [238, 242, 252],
-        light_accent: [208, 218, 244],
+        dark_backdrop: [38, 27, 11],
+        dark_accent: [212, 136, 36],
+        light_backdrop: [252, 246, 235],
+        light_accent: [246, 218, 176],
     },
-    // Warm Amber Tape
+    // Deep Ocean Teal & Amber (matches 06_settings_05_connections_1.png & 09_artist_detail_1.png)
     AmbientPalette {
-        dark_backdrop: [31, 22, 13],
-        dark_accent: [96, 60, 24],
-        light_backdrop: [252, 245, 235],
-        light_accent: [242, 222, 194],
+        dark_backdrop: [12, 32, 42],
+        dark_accent: [26, 168, 198],
+        light_backdrop: [237, 247, 252],
+        light_accent: [192, 230, 246],
     },
-    // Deep Subterranean Emerald
+    // Lush Emerald Canopy
     AmbientPalette {
-        dark_backdrop: [13, 27, 24],
-        dark_accent: [26, 82, 70],
-        light_backdrop: [237, 249, 245],
-        light_accent: [204, 234, 224],
+        dark_backdrop: [12, 34, 22],
+        dark_accent: [44, 184, 102],
+        light_backdrop: [237, 249, 243],
+        light_accent: [194, 238, 212],
     },
-    // Nocturne Plum
+    // Nocturne Plum Orchid
     AmbientPalette {
-        dark_backdrop: [25, 15, 32],
-        dark_accent: [76, 38, 104],
+        dark_backdrop: [30, 14, 42],
+        dark_accent: [168, 66, 224],
         light_backdrop: [246, 240, 252],
-        light_accent: [226, 210, 244],
+        light_accent: [224, 200, 248],
     },
-    // Slate Cobalt
+    // Midnight Royal Indigo
     AmbientPalette {
-        dark_backdrop: [14, 23, 30],
-        dark_accent: [34, 68, 94],
-        light_backdrop: [238, 246, 251],
-        light_accent: [208, 226, 240],
+        dark_backdrop: [14, 20, 44],
+        dark_accent: [64, 118, 242],
+        light_backdrop: [238, 242, 252],
+        light_accent: [198, 214, 248],
     },
 ];
 
@@ -173,11 +173,11 @@ pub fn calibrate_ambient_palette(rgb: [u8; 3]) -> AmbientPalette {
     AmbientPalette {
         // Dark mode: 14% dominant tint mixed into obsidian (#0a0b0d) -> always >= 11:1 with #f4f5f7
         dark_backdrop: blend([10, 11, 13], rgb, 0.14),
-        // Dark accent halo: 36% dominant tint mixed into #14161c
-        dark_accent: blend([20, 22, 28], rgb, 0.36),
+        // Dark accent halo: 62% vibrant dominant tint mixed into #14161c for lush aurora depth
+        dark_accent: blend([20, 22, 28], rgb, 0.62),
         // Light mode: 8% dominant tint mixed into warm alabaster (#faf9f7) -> always >= 13:1 with #111214
         light_backdrop: blend([250, 249, 247], rgb, 0.08),
-        // Light accent halo: 22% dominant tint mixed into #f0eee9
-        light_accent: blend([240, 238, 233], rgb, 0.22),
+        // Light accent halo: 32% dominant tint mixed into #f0eee9
+        light_accent: blend([240, 238, 233], rgb, 0.32),
     }
 }

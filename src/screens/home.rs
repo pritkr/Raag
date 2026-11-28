@@ -448,6 +448,25 @@ fn section_header_with_pager(
     let sec_prev = section_id.clone();
     let sec_next = section_id;
 
+    // Detect "SIMILAR TO <Artist>" style shelves (matching 01_home_02.png & video)
+    let similar_artist = title
+        .strip_prefix("SIMILAR TO ")
+        .or_else(|| title.strip_prefix("Similar to "))
+        .map(str::to_owned);
+    let resolved_eyebrow = if similar_artist.is_some() {
+        Some("Similar to")
+    } else {
+        eyebrow
+    };
+    let display_title = similar_artist.clone().unwrap_or(title);
+    let avatar_mono = similar_artist.as_ref().map(|artist| {
+        artist
+            .chars()
+            .find(|c| c.is_alphanumeric())
+            .map(|c| c.to_uppercase().to_string())
+            .unwrap_or_else(|| "♪".into())
+    });
+
     view()
         .flex_row()
         .items_end()
@@ -457,15 +476,26 @@ fn section_header_with_pager(
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .gap_0p5()
-                .when_some(eyebrow, |v, sub| v.child(eyebrow_label(sub)))
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .when_some(avatar_mono, |v, mono| {
+                    v.child(artwork_box(None, mono, 44.0, 22.0))
+                })
                 .child(
-                    text(title)
-                        .number_of_lines(1)
-                        .when(desktop, |t| t.text_2xl())
-                        .when(!desktop, |t| t.text_lg())
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(move || theme().foreground),
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_0p5()
+                        .when_some(resolved_eyebrow, |v, sub| v.child(eyebrow_label(sub)))
+                        .child(
+                            text(display_title)
+                                .number_of_lines(1)
+                                .when(desktop, |t| t.text_2xl())
+                                .when(!desktop, |t| t.text_lg())
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(move || theme().foreground),
+                        ),
                 ),
         )
         .child(
@@ -948,8 +978,12 @@ fn home_feed_view() -> impl IntoElement {
                             }
                         }
 
-                        if !tracks.is_empty() && tracks.len() >= collections.len() {
-                            let lower = section.title.to_lowercase();
+                        let lower = section.title.to_lowercase();
+                        if !tracks.is_empty()
+                            && (lower.contains("listen again")
+                                || lower.contains("recent")
+                                || tracks.len() >= collections.len())
+                        {
                             if lower.contains("listen again") || lower.contains("recent") {
                                 children.push(
                                     listen_again_shelf(

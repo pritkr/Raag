@@ -194,6 +194,7 @@ fn settings_v1_persists_across_restart_and_survives_clear_all_caches() {
     let custom = SettingsV1 {
         schema_version: 1,
         theme: PersistedTheme::Dark,
+        dynamic_background: false,
         reduced_motion: true,
         sponsorblock_enabled: false,
         sponsorblock_categories: vec!["sponsor".into()],

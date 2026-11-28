@@ -11,7 +11,8 @@ use nsh_core::shader::{Shader, UniformValue};
 use crate::store;
 use crate::ui::icons::IconKind;
 use crate::ui::tokens::{
-    ambient_backdrop_color, ambient_shader_palette_triple, color_player_accent, motion,
+    ambient_backdrop_color, ambient_shader_palette_rgb_for_scheme, ambient_shader_palette_triple,
+    color_player_accent, motion,
 };
 
 const AMBIENT_DRIFT_WGSL: &str = r#"
@@ -34,32 +35,33 @@ fn shade(uv: vec2f) -> vec4f {
     let aspect = vec2f(max(nsh.size.x / max(nsh.size.y, 1.0), 0.5), 1.0);
     let p = (uv - vec2f(0.5, 0.5)) * aspect;
 
-    // Slow, organic fluid drift of layered radial blobs across the entire shell
-    let phase = nsh.time * 0.11;
-    let center1 = vec2f(-0.24 + sin(phase * 0.63) * 0.28, -0.18 + cos(phase * 0.47) * 0.24) * aspect;
-    let center2 = vec2f(0.28 + cos(phase * 0.53 + 2.1) * 0.30, 0.14 + sin(phase * 0.41 + 1.4) * 0.28) * aspect;
-    let center3 = vec2f(-0.08 + sin(phase * 0.37 + 4.0) * 0.34, 0.28 + cos(phase * 0.59 + 3.2) * 0.22) * aspect;
-    let center4 = vec2f(0.18 + cos(phase * 0.29 + 0.9) * 0.26, -0.26 + sin(phase * 0.51 + 2.6) * 0.20) * aspect;
+    // Lush, visibly moving liquid-aurora orbs orbiting smoothly across the glass canvas
+    let phase = nsh.time * 0.54;
+    let center1 = vec2f(-0.24 + sin(phase * 0.79) * 0.42, -0.18 + cos(phase * 0.59) * 0.34) * aspect;
+    let center2 = vec2f(0.28 + cos(phase * 0.67 + 2.1) * 0.44, 0.14 + sin(phase * 0.53 + 1.4) * 0.38) * aspect;
+    let center3 = vec2f(-0.08 + sin(phase * 0.51 + 4.0) * 0.44, 0.24 + cos(phase * 0.71 + 3.2) * 0.32) * aspect;
+    let center4 = vec2f(0.20 + cos(phase * 0.43 + 0.9) * 0.38, -0.24 + sin(phase * 0.63 + 2.6) * 0.30) * aspect;
 
     let d1 = length(p - center1);
     let d2 = length(p - center2);
     let d3 = length(p - center3);
     let d4 = length(p - center4);
 
-    let w1 = exp(-d1 * d1 * 1.45) * 0.68;
-    let w2 = exp(-d2 * d2 * 1.55) * 0.56;
-    let w3 = exp(-d3 * d3 * 1.85) * 0.42;
-    let w4 = exp(-d4 * d4 * 2.10) * 0.34;
+    let breath = 0.94 + 0.16 * sin(phase * 0.92);
+    let w1 = exp(-d1 * d1 * 1.08) * 0.90 * breath;
+    let w2 = exp(-d2 * d2 * 1.18) * 0.80;
+    let w3 = exp(-d3 * d3 * 1.38) * 0.62;
+    let w4 = exp(-d4 * d4 * 1.56) * 0.52;
 
     var col = c1;
-    col = mix(col, c2, clamp(w1, 0.0, 0.68));
-    col = mix(col, c3, clamp(w2, 0.0, 0.56));
-    col = mix(col, mix(c2, c3, 0.55), clamp(w3, 0.0, 0.42));
-    col = mix(col, mix(c1, c2, 0.65), clamp(w4, 0.0, 0.34));
+    col = mix(col, c2, clamp(w1, 0.0, 0.86));
+    col = mix(col, c3, clamp(w2, 0.0, 0.76));
+    col = mix(col, mix(c2, c3, 0.52) * 1.18, clamp(w3, 0.0, 0.56));
+    col = mix(col, mix(c1, c2, 0.78) * 1.08, clamp(w4, 0.0, 0.46));
 
-    // Soft frosted-glass edge vignette so outer chrome stays calm and legible
-    let edge = clamp(length(uv - vec2f(0.48, 0.46)) * 1.12, 0.0, 1.0);
-    col = mix(col, c1 * 0.78, edge * edge * 0.45);
+    // Gentle frosted-glass perimeter vignette so text and chrome remain crisp
+    let edge = clamp(length(uv - vec2f(0.48, 0.45)) * 1.05, 0.0, 1.0);
+    col = mix(col, c1 * 0.72, edge * edge * 0.34);
 
     return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }
@@ -115,8 +117,12 @@ fn eq_bars_shader() -> Option<Shader> {
 pub struct AmbientBackdropSnapshot {
     pub dark_base: [u8; 3],
     pub dark_accent: [u8; 3],
+    pub dark_comp: [u8; 3],
     pub light_base: [u8; 3],
     pub light_accent: [u8; 3],
+    pub light_comp: [u8; 3],
+    pub dynamic_enabled: bool,
+    pub theme_override: Option<&'static str>,
     pub reduced_motion: bool,
     pub is_playing: bool,
 }
@@ -124,11 +130,19 @@ pub struct AmbientBackdropSnapshot {
 impl Default for AmbientBackdropSnapshot {
     fn default() -> Self {
         let p = resonance_core::palette::AmbientPalette::default();
+        let (dark_base, dark_accent, dark_comp) =
+            ambient_shader_palette_rgb_for_scheme(p, store::AppearancePreset::RaagAmbient, true);
+        let (light_base, light_accent, light_comp) =
+            ambient_shader_palette_rgb_for_scheme(p, store::AppearancePreset::RaagAmbient, false);
         Self {
-            dark_base: p.dark_backdrop,
-            dark_accent: p.dark_accent,
-            light_base: p.light_backdrop,
-            light_accent: p.light_accent,
+            dark_base,
+            dark_accent,
+            dark_comp,
+            light_base,
+            light_accent,
+            light_comp,
+            dynamic_enabled: true,
+            theme_override: None,
             reduced_motion: false,
             is_playing: true,
         }
@@ -147,17 +161,36 @@ pub fn latest_ambient_snapshot() -> AmbientBackdropSnapshot {
         .unwrap_or_default()
 }
 
+fn theme_choice_override(choice: store::ThemeChoice) -> Option<&'static str> {
+    match choice {
+        store::ThemeChoice::Light => Some("light"),
+        store::ThemeChoice::Dark => Some("dark"),
+        store::ThemeChoice::System => None,
+    }
+}
+
 fn update_ambient_mirror(
     palette: resonance_core::palette::AmbientPalette,
+    preset: store::AppearancePreset,
+    dynamic_enabled: bool,
+    theme_choice: store::ThemeChoice,
     reduced_motion: bool,
     is_playing: bool,
 ) {
+    let (dark_base, dark_accent, dark_comp) =
+        ambient_shader_palette_rgb_for_scheme(palette, preset, true);
+    let (light_base, light_accent, light_comp) =
+        ambient_shader_palette_rgb_for_scheme(palette, preset, false);
     if let Ok(mut guard) = ambient_mirror().write() {
         *guard = AmbientBackdropSnapshot {
-            dark_base: palette.dark_backdrop,
-            dark_accent: palette.dark_accent,
-            light_base: palette.light_backdrop,
-            light_accent: palette.light_accent,
+            dark_base,
+            dark_accent,
+            dark_comp,
+            light_base,
+            light_accent,
+            light_comp,
+            dynamic_enabled,
+            theme_override: theme_choice_override(theme_choice),
             reduced_motion,
             is_playing,
         };
@@ -169,8 +202,12 @@ fn ambient_shader_layer(
     always_drift_when_allowed: bool,
 ) -> impl IntoElement {
     let initial_palette = store::active_ambient_palette();
+    let initial_preset = store::appearance_preset();
     update_ambient_mirror(
         initial_palette,
+        initial_preset,
+        store::dynamic_background(),
+        store::theme_choice(),
         store::reduced_motion(),
         store::player_snapshot().state.is_playing(),
     );
@@ -182,9 +219,19 @@ fn ambient_shader_layer(
     let blend_effect = blend.clone();
     effect(move || {
         let palette = store::active_ambient_palette();
+        let preset = store::appearance_preset();
+        let dynamic_enabled = store::dynamic_background();
+        let theme_choice = store::theme_choice();
         let reduced = store::reduced_motion();
         let playing = store::player_snapshot().state.is_playing();
-        update_ambient_mirror(palette, reduced, playing);
+        update_ambient_mirror(
+            palette,
+            preset,
+            dynamic_enabled,
+            theme_choice,
+            reduced,
+            playing,
+        );
         let target = ambient_shader_palette_triple(palette);
         let current = next_colors.get_untracked();
         if current != target {
@@ -211,7 +258,7 @@ fn ambient_shader_layer(
         .accessibility_elements_hidden(true)
         .bg(move || ambient_backdrop_color(store::active_ambient_palette()))
         .child(when(
-            move || shaders_available() && has_shader,
+            move || store::dynamic_background() && shaders_available() && has_shader,
             {
                 let shader_handle = maybe_shader.clone();
                 let blend_uniform = blend.clone();

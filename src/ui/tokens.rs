@@ -122,7 +122,11 @@ fn rgb_u8_to_hsla(c: [u8; 3], alpha: f32) -> Hsla {
 
 /// Artwork-driven atmospheric ambient backdrop surface for Now Playing & Synced Lyrics,
 /// calibrated per scheme to preserve WCAG AA contrast (>= 11:1 dark, >= 13:1 light).
+/// Falls back to clean solid `theme().background` when Dynamic Background is disabled.
 pub fn ambient_backdrop_color(palette: AmbientPalette) -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().background;
+    }
     AdaptiveColor::new(
         rgb_u8_to_hsla(palette.light_backdrop, 1.0),
         rgb_u8_to_hsla(palette.dark_backdrop, 1.0),
@@ -137,23 +141,164 @@ pub fn ambient_accent_color(palette: AmbientPalette) -> AdaptiveColor {
     )
 }
 
-/// Resolves an artwork `AmbientPalette` into a 3-color harmonic HSLA triple for the GPU ambient
-/// drift shader under the currently active color scheme (`c1` base, `c2` primary bloom, `c3` complementary drift).
-pub fn ambient_shader_palette_triple(palette: AmbientPalette) -> (Hsla, Hsla, Hsla) {
-    let base = color(ambient_backdrop_color(palette));
-    let accent = color(ambient_accent_color(palette));
-    let mut tertiary = accent;
-    // Complementary warm/cool shift (gives the iconic amber + deep teal / crimson + indigo ambient depth)
-    tertiary.h = (tertiary.h + 0.42).fract();
-    tertiary.s = (tertiary.s * 0.88).clamp(0.14, 0.82);
-    tertiary.l = ((base.l * 0.48) + (accent.l * 0.52)).clamp(0.06, 0.94);
-    tertiary.a = 1.0;
+fn hsla_to_rgb_u8(h: Hsla) -> [u8; 3] {
+    let hue = h.h.rem_euclid(1.0);
+    let s = h.s.clamp(0.0, 1.0);
+    let l = h.l.clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((hue * 6.0) % 2.0 - 1.0).abs());
+    let m = l - c * 0.5;
+    let (r1, g1, b1) = if hue < 1.0 / 6.0 {
+        (c, x, 0.0)
+    } else if hue < 2.0 / 6.0 {
+        (x, c, 0.0)
+    } else if hue < 3.0 / 6.0 {
+        (0.0, c, x)
+    } else if hue < 4.0 / 6.0 {
+        (0.0, x, c)
+    } else if hue < 5.0 / 6.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    [
+        ((r1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((g1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+        ((b1 + m).clamp(0.0, 1.0) * 255.0).round() as u8,
+    ]
+}
+
+fn ambient_shader_palette_triple_for_scheme(
+    palette: AmbientPalette,
+    preset: crate::store::AppearancePreset,
+    is_dark: bool,
+) -> (Hsla, Hsla, Hsla) {
+    let base = if is_dark {
+        rgb_u8_to_hsla(palette.dark_backdrop, 1.0)
+    } else {
+        rgb_u8_to_hsla(palette.light_backdrop, 1.0)
+    };
+    let accent = if is_dark {
+        rgb_u8_to_hsla(palette.dark_accent, 1.0)
+    } else {
+        rgb_u8_to_hsla(palette.light_accent, 1.0)
+    };
 
     let mut c1 = base;
+    c1.s = (c1.s * 1.18).clamp(0.18, 0.76);
     c1.a = 1.0;
+
     let mut c2 = accent;
+    if is_dark {
+        c2.s = (c2.s * 1.32).clamp(0.62, 0.96);
+        c2.l = c2.l.clamp(0.38, 0.52);
+    } else {
+        c2.s = (c2.s * 1.24).clamp(0.40, 0.76);
+        c2.l = c2.l.clamp(0.74, 0.86);
+    }
     c2.a = 1.0;
-    (c1, c2, tertiary)
+
+    let mut c3 = c2;
+    c3.h = (c3.h + 0.14).fract();
+    if is_dark {
+        c3.s = (c3.s * 0.94).clamp(0.50, 0.88);
+        c3.l = (c2.l * 0.84).clamp(0.28, 0.44);
+    } else {
+        c3.s = (c3.s * 0.88).clamp(0.32, 0.68);
+        c3.l = (c2.l * 1.02).clamp(0.76, 0.88);
+    }
+    c3.a = 1.0;
+
+    match preset {
+        crate::store::AppearancePreset::RaagAmbient => {}
+        crate::store::AppearancePreset::AppleMusic => {
+            c2.s = (c2.s * 1.22).clamp(0.72, 0.98);
+            c3.h = (c2.h + 0.20).fract();
+            if is_dark {
+                c1.s = (c1.s * 1.25).clamp(0.35, 0.82);
+                c2.l = (c2.l * 1.12).clamp(0.42, 0.56);
+                c3.s = (c3.s * 1.15).clamp(0.62, 0.94);
+                c3.l = (c3.l * 1.10).clamp(0.32, 0.48);
+            }
+        }
+        crate::store::AppearancePreset::AppleTify => {
+            c1.h = 0.40;
+            c2.h = 0.39;
+            c3.h = 0.47;
+            if is_dark {
+                c1.s = 0.32;
+                c1.l = 0.08;
+                c2.s = 0.82;
+                c2.l = 0.38;
+                c3.s = 0.68;
+                c3.l = 0.28;
+            } else {
+                c1.s = 0.22;
+                c2.s = 0.58;
+                c3.s = 0.48;
+            }
+        }
+        crate::store::AppearancePreset::BetterYtm => {
+            c1.s = (c1.s * 0.32).clamp(0.04, 0.16);
+            c2.s = (c2.s * 0.58).clamp(0.22, 0.52);
+            c3.s = (c3.s * 0.48).clamp(0.18, 0.42);
+            if is_dark {
+                c1.l = 0.06;
+                c2.l = 0.24;
+                c3.l = 0.19;
+            }
+        }
+        crate::store::AppearancePreset::Burn => {
+            c1.h = 0.02;
+            c2.h = 0.03;
+            c3.h = 0.09;
+            if is_dark {
+                c1.s = 0.56;
+                c1.l = 0.11;
+                c2.s = 0.90;
+                c2.l = 0.44;
+                c3.s = 0.84;
+                c3.l = 0.34;
+            } else {
+                c1.s = 0.30;
+                c2.s = 0.68;
+                c3.s = 0.58;
+            }
+        }
+        crate::store::AppearancePreset::Clarity => {
+            c1.h = 0.56;
+            c2.s = (c2.s * 0.78).clamp(0.36, 0.72);
+            c3.h = (c2.h + 0.48).fract();
+            if is_dark {
+                c1.s = 0.34;
+                c1.l = 0.10;
+                c2.l = (c2.l * 0.96).clamp(0.34, 0.46);
+                c3.l = (c3.l * 0.96).clamp(0.28, 0.40);
+            }
+        }
+    }
+
+    (c1, c2, c3)
+}
+
+/// Resolves an artwork `AmbientPalette` + active `AppearancePreset` into RGB triples for preview hosts.
+pub fn ambient_shader_palette_rgb_for_scheme(
+    palette: AmbientPalette,
+    preset: crate::store::AppearancePreset,
+    is_dark: bool,
+) -> ([u8; 3], [u8; 3], [u8; 3]) {
+    let (c1, c2, c3) = ambient_shader_palette_triple_for_scheme(palette, preset, is_dark);
+    (hsla_to_rgb_u8(c1), hsla_to_rgb_u8(c2), hsla_to_rgb_u8(c3))
+}
+
+/// Resolves an artwork `AmbientPalette` into a 3-color harmonic HSLA triple for the GPU ambient
+/// drift shader under the currently active color scheme (`c1` deep base, `c2` luminous primary aurora,
+/// `c3` analogous warm/cool harmonic drift).
+pub fn ambient_shader_palette_triple(palette: AmbientPalette) -> (Hsla, Hsla, Hsla) {
+    let base = color(ambient_backdrop_color(palette));
+    let is_dark = base.l < 0.5;
+    let preset = crate::store::appearance_preset();
+    ambient_shader_palette_triple_for_scheme(palette, preset, is_dark)
 }
 
 /// Active track accent tint for the thin full-width bottom player progress bar.
@@ -187,7 +332,11 @@ pub fn color_ambient_warm() -> AdaptiveColor {
 }
 
 /// Calibrated translucent frosted glass surface for Desktop Player Bar, Mini-Player & Bottom Nav.
+/// Switches to crisp solid `color_player_surface()` when Dynamic Background is disabled.
 pub fn frosted_bar_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return color_player_surface();
+    }
     theme()
         .color("glass-bar")
         .unwrap_or(theme().card)
@@ -195,7 +344,11 @@ pub fn frosted_bar_surface() -> AdaptiveColor {
 }
 
 /// Calibrated translucent frosted glass surface for the Left Sidebar over the moving ambient backdrop.
+/// Switches to crisp solid `color_sidebar_surface()` when Dynamic Background is disabled.
 pub fn frosted_sidebar_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return color_sidebar_surface();
+    }
     theme()
         .color("glass-sidebar")
         .unwrap_or(theme().card)
@@ -204,6 +357,9 @@ pub fn frosted_sidebar_surface() -> AdaptiveColor {
 
 /// Calibrated translucent frosted glass surface for the Right `Up next` Queue / Lyrics drawer.
 pub fn frosted_drawer_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().card;
+    }
     theme()
         .color("glass-drawer")
         .unwrap_or(theme().card)
@@ -212,6 +368,9 @@ pub fn frosted_drawer_surface() -> AdaptiveColor {
 
 /// Calibrated translucent frosted glass surface for the sticky Desktop Top Header.
 pub fn frosted_header_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().background;
+    }
     theme()
         .color("glass-header")
         .unwrap_or(theme().background)
@@ -220,6 +379,9 @@ pub fn frosted_header_surface() -> AdaptiveColor {
 
 /// Calibrated translucent glass card surface for Settings cards, Listen Together cards, and Search Top Result.
 pub fn frosted_settings_card() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().card;
+    }
     AdaptiveColor::new(
         color(theme().card).opacity(0.84),
         color(
@@ -233,6 +395,9 @@ pub fn frosted_settings_card() -> AdaptiveColor {
 
 /// Calibrated translucent glass card surface for Now Playing control dock, modals, and popovers.
 pub fn frosted_card_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().card;
+    }
     AdaptiveColor::new(
         color(theme().card).opacity(0.88),
         color(theme().color("glass-card").unwrap_or(theme().foreground)).opacity(0.085),
@@ -249,6 +414,9 @@ pub fn overlay_scrim() -> AdaptiveColor {
 
 /// Subtle translucent pill surface for search bar, mood chips, and action pills.
 pub fn pill_glass_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().secondary;
+    }
     theme()
         .color("glass-pill")
         .unwrap_or(theme().foreground)
@@ -257,6 +425,9 @@ pub fn pill_glass_surface() -> AdaptiveColor {
 
 /// Hover state for translucent pills.
 pub fn pill_glass_hover() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().muted;
+    }
     theme()
         .color("glass-pill")
         .unwrap_or(theme().foreground)
@@ -265,6 +436,9 @@ pub fn pill_glass_hover() -> AdaptiveColor {
 
 /// Active sidebar navigation pill background (subtle translucent glass highlight).
 pub fn sidebar_active_surface() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().color("sidebar-accent").unwrap_or(theme().secondary);
+    }
     theme()
         .color("glass-pill")
         .unwrap_or(theme().foreground)
@@ -273,6 +447,9 @@ pub fn sidebar_active_surface() -> AdaptiveColor {
 
 /// Subtle 1px inner-highlight hairline border for translucent frosted surfaces.
 pub fn glass_hairline() -> AdaptiveColor {
+    if !crate::store::dynamic_background() {
+        return theme().border;
+    }
     theme()
         .color("glass-hairline")
         .unwrap_or(theme().border)

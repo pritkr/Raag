@@ -26,18 +26,19 @@ use crate::store::{
     self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist,
 };
 use crate::ui::controls::{
-    active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop, artwork_box, back_button,
-    cast_picker_sheet, desktop_player_bar, live_equalizer_indicator, mini_player_bar,
-    setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet,
+    active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop, animated_play_pause_icon,
+    artwork_box, back_button, cast_picker_sheet, desktop_player_bar, live_equalizer_indicator,
+    mini_player_bar, setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button,
+    track_action_sheet, volume_slider,
 };
-use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon};
+use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, color_lyric_inactive, color_on_cover, cover_gradient_pair,
-    eyebrow_label, frosted_bar_surface, frosted_card_surface, frosted_drawer_surface,
-    frosted_header_surface, frosted_sidebar_surface, glass_hairline, glass_specular_hairline,
-    is_desktop_layout, is_desktop_panel_visible, motion, overlay_scrim, pill_glass_hover,
-    pill_glass_surface, radius_card, radius_panel, radius_pill, radius_tab_inner,
-    sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, color_control, color_control_fg,
+    color_lyric_inactive, color_on_cover, cover_gradient_pair, eyebrow_label, frosted_bar_surface,
+    frosted_card_surface, frosted_drawer_surface, frosted_header_surface, frosted_sidebar_surface,
+    glass_hairline, glass_specular_hairline, is_desktop_layout, is_desktop_panel_visible, motion,
+    overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card, radius_panel, radius_pill,
+    radius_tab_inner, sidebar_active_surface,
 };
 
 fn shell_transition_ms() -> f32 {
@@ -1177,7 +1178,13 @@ fn desktop_top_header() -> impl IntoElement {
                                         .items_center()
                                         .gap_2()
                                         .rounded(radius_pill)
-                                        .bg(pill_glass_surface)
+                                        .bg(move || {
+                                            if store::search_dropdown_open() {
+                                                pill_glass_hover()
+                                            } else {
+                                                pill_glass_surface()
+                                            }
+                                        })
                                         .border_1()
                                         .border_color(move || theme().input)
                                         .child(
@@ -1981,6 +1988,265 @@ fn mobile_bottom_nav() -> impl IntoElement {
         ))
 }
 
+fn floating_miniplayer_overlay() -> impl IntoElement {
+    let show = move || is_desktop_layout() && store::miniplayer_open();
+    let is_playing = move || store::player_snapshot().state.is_playing();
+
+    when(show, move || {
+        view()
+            .test_id("floating-miniplayer")
+            .absolute()
+            .right_5()
+            .bottom(px(86.0))
+            .z_index(45)
+            .w(px(340.0))
+            .rounded(radius_panel)
+            .backdrop_blur(px(28.0))
+            .backdrop_material(BackdropMaterial::Regular)
+            .bg(frosted_card_surface)
+            .border_1()
+            .border_color(glass_hairline)
+            .border_t_color(glass_specular_hairline)
+            .shadow_2xl()
+            .overflow_hidden()
+            .child(
+                view()
+                    .w_full()
+                    .h(px(2.0))
+                    .bg(move || theme().muted)
+                    .child(
+                        view()
+                            .h_full()
+                            .w(move || {
+                                let snap = store::player_snapshot();
+                                let ratio = if snap.duration_ms > 0 {
+                                    (snap.position_ms as f32 / snap.duration_ms as f32)
+                                        .clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                percentage(ratio)
+                            })
+                            .bg(|| ambient_progress_color(store::active_ambient_palette())),
+                    ),
+            )
+            .child(
+                view()
+                    .p_3()
+                    .gap_2p5()
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(dynamic(|| {
+                                let snap = store::player_snapshot();
+                                let art = snap
+                                    .current_track
+                                    .as_ref()
+                                    .and_then(|t| t.artwork_url.clone());
+                                let mono = snap
+                                    .current_track
+                                    .as_ref()
+                                    .map(|t| t.fallback_monogram())
+                                    .unwrap_or_else(|| "♪".into());
+                                artwork_box(art, mono, 54.0, 8.0).into_element()
+                            }))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap_0p5()
+                                    .child(
+                                        text(move || {
+                                            SharedString::from(
+                                                store::player_snapshot()
+                                                    .current_track
+                                                    .map(|t| t.title)
+                                                    .unwrap_or_else(|| "Nothing playing".into()),
+                                            )
+                                        })
+                                        .number_of_lines(1)
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            SharedString::from(
+                                                store::player_snapshot()
+                                                    .current_track
+                                                    .map(|t| t.artist_display())
+                                                    .unwrap_or_else(|| "Choose a track".into()),
+                                            )
+                                        })
+                                        .number_of_lines(1)
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                    ),
+                            )
+                            .child(svg_icon_button(
+                                IconKind::ChevronUp,
+                                15.0,
+                                28.0,
+                                "Expand Miniplayer",
+                                true,
+                                move || theme().muted_foreground,
+                                || {
+                                    store::set_miniplayer_open(false);
+                                    store::set_tab(AppTab::NowPlaying);
+                                },
+                            ))
+                            .child(svg_icon_button(
+                                IconKind::Close,
+                                15.0,
+                                28.0,
+                                "Close Miniplayer",
+                                true,
+                                move || theme().muted_foreground,
+                                || store::set_miniplayer_open(false),
+                            )),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .pt_1()
+                            .child(
+                                text(move || {
+                                    let snap = store::player_snapshot();
+                                    SharedString::from(format!(
+                                        "{} / {}",
+                                        resonance_contract::format_duration_ms(snap.position_ms),
+                                        resonance_contract::format_duration_ms(snap.duration_ms),
+                                    ))
+                                })
+                                .text_xs()
+                                .tabular_nums()
+                                .text_color(move || theme().muted_foreground),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(svg_icon_button(
+                                        IconKind::SkipBack,
+                                        16.0,
+                                        32.0,
+                                        "Miniplayer Previous",
+                                        true,
+                                        move || theme().foreground,
+                                        store::previous_track,
+                                    ))
+                                    .child(
+                                        button()
+                                            .accessibility_label("Miniplayer Play or Pause")
+                                            .w(px(36.0))
+                                            .h(px(36.0))
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_full()
+                                            .bg(color_control)
+                                            .transition()
+                                            .duration(shell_transition_ms)
+                                            .ease_out()
+                                            .hover(|s| s.opacity(0.92))
+                                            .active(|s| s.scale(shell_press_scale))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
+                                            .on_press(store::toggle_play_pause)
+                                            .child(animated_play_pause_icon(
+                                                is_playing,
+                                                16.0,
+                                                color_control_fg,
+                                            )),
+                                    )
+                                    .child(svg_icon_button(
+                                        IconKind::SkipForward,
+                                        16.0,
+                                        32.0,
+                                        "Miniplayer Next",
+                                        true,
+                                        move || theme().foreground,
+                                        store::next_track,
+                                    )),
+                            ),
+                    ),
+            )
+    })
+}
+
+fn desktop_volume_popover() -> impl IntoElement {
+    let show = move || is_desktop_layout() && store::volume_popover_open();
+    let is_muted = move || store::player_snapshot().volume <= 0.01;
+
+    when(show, move || {
+        view()
+            .test_id("volume-popover")
+            .absolute()
+            .right(px(142.0))
+            .bottom(px(78.0))
+            .z_index(46)
+            .w(px(224.0))
+            .px_3()
+            .py_2p5()
+            .flex_row()
+            .items_center()
+            .gap_2p5()
+            .rounded(radius_panel)
+            .backdrop_blur(px(28.0))
+            .backdrop_material(BackdropMaterial::Regular)
+            .bg(frosted_card_surface)
+            .border_1()
+            .border_color(glass_hairline)
+            .border_t_color(glass_specular_hairline)
+            .shadow_2xl()
+            .child(
+                button()
+                    .accessibility_label("Player Bar Mute")
+                    .w(px(30.0))
+                    .h(px(30.0))
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .hover(|s| s.bg(pill_glass_hover))
+                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                    .on_press(store::toggle_mute)
+                    .child(reactive_icon(
+                        move || {
+                            if is_muted() {
+                                IconKind::VolumeMute
+                            } else {
+                                IconKind::VolumeHigh
+                            }
+                        },
+                        15.0,
+                        move || theme().foreground,
+                    )),
+            )
+            .child(
+                view().flex_1().child(volume_slider(
+                    || f64::from(store::player_snapshot().volume),
+                    store::set_volume,
+                )),
+            )
+            .child(
+                text(move || {
+                    let pct = (store::player_snapshot().volume * 100.0).round() as u32;
+                    SharedString::from(format!("{pct}%"))
+                })
+                .text_xs()
+                .tabular_nums()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().foreground),
+            )
+    })
+}
+
 pub fn app_shell() -> impl IntoElement {
     let desktop = is_desktop_layout;
 
@@ -2006,7 +2272,11 @@ pub fn app_shell() -> impl IntoElement {
                                     .flex_1()
                                     .min_h(px(0.0))
                                     .flex_row()
-                                    .child(desktop_sidebar())
+                                    // Full-window Now Playing slides over the left sidebar (matching ytm-rs)
+                                    .child(when(
+                                        move || store::active_tab() != AppTab::NowPlaying,
+                                        desktop_sidebar,
+                                    ))
                                     .child(
                                         view()
                                             .relative()
@@ -2041,6 +2311,8 @@ pub fn app_shell() -> impl IntoElement {
                     }),
                 ),
         )
+        .child(floating_miniplayer_overlay())
+        .child(desktop_volume_popover())
         .child(track_action_sheet())
         .child(add_to_playlist_sheet())
         .child(sleep_timer_sheet())

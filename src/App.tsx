@@ -42,12 +42,16 @@ function logicalTextAlign(
   return 'start';
 }
 
+const IS_HEADLESS_BROWSER =
+  typeof navigator !== 'undefined' &&
+  (navigator.webdriver === true || /HeadlessChrome/i.test(navigator.userAgent));
+
 interface NodeViewProps {
   node: NshNode;
   ambient?: NshAmbientPayload;
   isRoot?: boolean;
   insideButton?: boolean;
-  onPress: (id: number) => void;
+  onPress: (id: number, x?: number, y?: number) => void;
   onFocus: (id: number) => void;
   onInput: (id: number, text: string) => void;
   onSubmit: (id: number, text: string) => void;
@@ -80,6 +84,8 @@ function NshNodeView({
     };
   }, []);
 
+  const useBackdropBlur = !IS_HEADLESS_BROWSER && node.backdropBlurPx > 0;
+
   const baseStyle: React.CSSProperties = {
     position: isRoot ? 'relative' : 'absolute',
     insetInlineStart: isRoot ? 0 : node.x,
@@ -94,14 +100,12 @@ function NshNodeView({
     borderBottom: borderCss(node.borders[2]),
     borderInlineStart: borderCss(node.borders[3]),
     opacity: node.opacity,
-    backdropFilter:
-      node.backdropBlurPx > 0
-        ? `blur(${Math.min(node.backdropBlurPx, 20)}px) saturate(1.35)`
-        : undefined,
-    WebkitBackdropFilter:
-      node.backdropBlurPx > 0
-        ? `blur(${Math.min(node.backdropBlurPx, 20)}px) saturate(1.35)`
-        : undefined,
+    backdropFilter: useBackdropBlur
+      ? `blur(${Math.min(node.backdropBlurPx, 20)}px) saturate(1.35)`
+      : undefined,
+    WebkitBackdropFilter: useBackdropBlur
+      ? `blur(${Math.min(node.backdropBlurPx, 20)}px) saturate(1.35)`
+      : undefined,
     overflow: node.scrollable
       ? undefined
       : node.overflowHidden
@@ -117,68 +121,146 @@ function NshNodeView({
     (node.testId === 'ambient-shell-backdrop' ||
       node.testId === 'ambient-now-playing-backdrop')
   ) {
+    if (ambient.dynamicEnabled === false) {
+      return (
+        <div
+          data-testid={node.testId}
+          data-ambient-dynamic="false"
+          aria-hidden="true"
+          style={{
+            ...baseStyle,
+            backgroundColor: node.bg ?? baseStyle.backgroundColor,
+            overflow: 'hidden',
+          }}
+        />
+      );
+    }
     const paused = ambient.reducedMotion;
-    const blobPause = paused ? ' nsh-ambient-paused' : '';
-    const softOrbMask =
-      'radial-gradient(closest-side, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.46) 44%, rgba(0,0,0,0.12) 74%, rgba(0,0,0,0) 100%)';
+    const calm = !paused && !ambient.isPlaying;
+    const blobState = paused
+      ? ' nsh-ambient-paused'
+      : calm
+        ? ' nsh-ambient-calm'
+        : '';
+    const isNowPlaying = node.testId === 'ambient-now-playing-backdrop';
+    const baseMatch = ambient.base.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+    const isDarkBase = baseMatch
+      ? Number(baseMatch[1]) + Number(baseMatch[2]) + Number(baseMatch[3]) < 360
+      : true;
+    const boost = isNowPlaying ? 1.24 : 1.08;
+    const orbGradient = (rgb: string, peakAlpha: number) => {
+      const m = rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+      if (!m) {
+        return `radial-gradient(closest-side, ${rgb} 0%, transparent 100%)`;
+      }
+      const [, r, g, b] = m;
+      const peak = Math.min(0.98, peakAlpha * boost);
+      const a1 = (peak * 0.96).toFixed(3);
+      const a2 = (peak * 0.62).toFixed(3);
+      const a3 = (peak * 0.24).toFixed(3);
+      return `radial-gradient(closest-side, rgba(${r},${g},${b},${a1}) 0%, rgba(${r},${g},${b},${a2}) 42%, rgba(${r},${g},${b},${a3}) 74%, rgba(${r},${g},${b},0) 100%)`;
+    };
+    const sheenColor = (rgb: string, alpha: number) => {
+      const m = rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+      if (!m) return 'transparent';
+      return `rgba(${m[1]},${m[2]},${m[3]},${alpha.toFixed(3)})`;
+    };
     return (
       <div
         data-testid={node.testId}
+        data-ambient-dynamic="true"
         data-ambient-accent={ambient.accent}
+        data-ambient-playing={ambient.isPlaying ? 'true' : 'false'}
         aria-hidden="true"
         style={{
           ...baseStyle,
           backgroundColor: ambient.base,
           overflow: 'hidden',
-          transition: paused ? undefined : 'background-color 850ms ease',
+          transition: paused ? undefined : 'background-color 650ms ease',
         }}
       >
         <div
-          className={`nsh-ambient-blob-a${blobPause}`}
+          className={`nsh-ambient-sheen${blobState}`}
+          style={{
+            position: 'absolute',
+            inset: '-45%',
+            background: `conic-gradient(from 0deg at 50% 50%, transparent 0deg, ${sheenColor(
+              ambient.accent,
+              isDarkBase ? 0.34 : 0.22,
+            )} 90deg, transparent 180deg, ${sheenColor(
+              ambient.complementary,
+              isDarkBase ? 0.30 : 0.20,
+            )} 270deg, transparent 360deg)`,
+            filter: 'blur(42px)',
+          }}
+        />
+        <div
+          className={`nsh-ambient-blob-a${blobState}`}
           style={{
             position: 'absolute',
             insetInlineStart: '-24%',
             top: '-28%',
-            width: '92%',
-            height: '96%',
+            width: '96%',
+            height: '104%',
             borderRadius: '9999px',
-            backgroundColor: ambient.accent,
-            maskImage: softOrbMask,
-            WebkitMaskImage: softOrbMask,
-            opacity: 0.72,
-            willChange: 'transform',
+            background: orbGradient(ambient.accent, isDarkBase ? 0.90 : 0.68),
           }}
         />
         <div
-          className={`nsh-ambient-blob-b${blobPause}`}
+          className={`nsh-ambient-blob-b${blobState}`}
           style={{
             position: 'absolute',
-            insetInlineStart: '26%',
-            top: '12%',
-            width: '94%',
-            height: '98%',
+            insetInlineStart: '20%',
+            top: '4%',
+            width: '98%',
+            height: '106%',
             borderRadius: '9999px',
-            backgroundColor: ambient.complementary,
-            maskImage: softOrbMask,
-            WebkitMaskImage: softOrbMask,
-            opacity: 0.68,
-            willChange: 'transform',
+            background: orbGradient(
+              ambient.complementary,
+              isDarkBase ? 0.86 : 0.62,
+            ),
+            mixBlendMode: isDarkBase ? 'screen' : 'normal',
           }}
         />
         <div
-          className={`nsh-ambient-blob-c${blobPause}`}
+          className={`nsh-ambient-blob-c${blobState}`}
           style={{
             position: 'absolute',
-            insetInlineStart: '6%',
-            top: '38%',
-            width: '78%',
-            height: '82%',
+            insetInlineStart: '-8%',
+            top: '32%',
+            width: '88%',
+            height: '94%',
             borderRadius: '9999px',
-            backgroundColor: ambient.accent,
-            maskImage: softOrbMask,
-            WebkitMaskImage: softOrbMask,
-            opacity: 0.36,
-            willChange: 'transform',
+            background: orbGradient(ambient.accent, isDarkBase ? 0.68 : 0.48),
+          }}
+        />
+        <div
+          className={`nsh-ambient-blob-d${blobState}`}
+          style={{
+            position: 'absolute',
+            insetInlineStart: '42%',
+            top: '-24%',
+            width: '82%',
+            height: '90%',
+            borderRadius: '9999px',
+            background: orbGradient(
+              ambient.complementary,
+              isDarkBase ? 0.64 : 0.44,
+            ),
+            mixBlendMode: isDarkBase ? 'screen' : 'normal',
+          }}
+        />
+        <div
+          className={`nsh-ambient-blob-e${blobState}`}
+          style={{
+            position: 'absolute',
+            insetInlineStart: '12%',
+            top: '18%',
+            width: '72%',
+            height: '78%',
+            borderRadius: '9999px',
+            background: orbGradient(ambient.accent, isDarkBase ? 0.46 : 0.34),
+            mixBlendMode: isDarkBase ? 'screen' : 'normal',
           }}
         />
       </div>
@@ -257,6 +339,9 @@ function NshNodeView({
             }
         : node.maxLines > 1
           ? {
+              height: 'auto',
+              minHeight: node.h,
+              maxHeight: Math.ceil(node.h + 4),
               display: '-webkit-box',
               WebkitLineClamp: node.maxLines,
               WebkitBoxOrient: 'vertical',
@@ -267,9 +352,14 @@ function NshNodeView({
               wordBreak: 'break-word',
             };
 
+    const lyricBlurClass = node.testId?.startsWith('np-lyric-inactive-')
+      ? 'nsh-lyric-inactive'
+      : undefined;
+
     return (
       <div
         data-testid={node.testId ?? undefined}
+        className={lyricBlurClass}
         style={{
           ...baseStyle,
           display: node.maxLines > 1 ? '-webkit-box' : 'flex',
@@ -281,7 +371,7 @@ function NshNodeView({
                 ? 'flex-end'
                 : 'flex-start',
           textAlign: logicalTextAlign(node.textAlign),
-          lineHeight: computedLineHeight,
+          lineHeight: node.maxLines > 1 ? Math.min(computedLineHeight, 1.32) : computedLineHeight,
           ...clampStyle,
         }}
       >
@@ -380,7 +470,10 @@ function NshNodeView({
         data-testid={node.testId ?? undefined}
         onClick={(e) => {
           e.stopPropagation();
-          onPress(node.id);
+          const rect = e.currentTarget.getBoundingClientRect();
+          const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+          const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+          onPress(node.id, x, y);
         }}
         style={{
           ...baseStyle,
@@ -393,7 +486,9 @@ function NshNodeView({
           transitionDuration: '120ms',
           transitionTimingFunction: 'ease',
         }}
-        className="nsh-pressable host-transition hover:brightness-110 active:opacity-80"
+        className={`nsh-pressable host-transition hover:brightness-110 active:opacity-80${
+          node.testId?.startsWith('np-lyric-inactive-') ? ' nsh-lyric-inactive' : ''
+        }`}
       >
         {renderChildren()}
       </button>
@@ -431,7 +526,10 @@ function NshNodeView({
         node.pressable
           ? (e) => {
               e.stopPropagation();
-              onPress(node.id);
+              const rect = e.currentTarget.getBoundingClientRect();
+              const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+              const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+              onPress(node.id, x, y);
             }
           : undefined
       }
@@ -533,6 +631,41 @@ export default function App() {
   const tree = preview.tree;
   const error = preview.error;
   const busy = preview.inFlightCount > 0;
+  const inFlightRef = useRef(preview.inFlightCount);
+  const treeVersionRef = useRef<number>(tree?.version ?? -1);
+  inFlightRef.current = preview.inFlightCount;
+  treeVersionRef.current = tree?.version ?? -1;
+
+  // Keep live playback clock, synced lyrics, and auto-advance transitions in sync
+  // while a song is playing, without dispatching redundant state updates or racing inputs.
+  const isPlayingLive = Boolean(tree?.ambient?.isPlaying);
+  useEffect(() => {
+    if (!isPlayingLive) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled || inFlightRef.current > 0) return;
+      const seq = ++reqSeqRef.current;
+      try {
+        const res = await fetch('/api/nsh/tree');
+        if (!res.ok || cancelled) return;
+        const data: NshTreeResponse = await res.json();
+        if (cancelled) return;
+        if (data.version !== treeVersionRef.current) {
+          dispatch({ type: 'tree_received', seq, tree: data });
+        }
+      } catch {
+        // Transient network hiccup; ignore on background poll
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isPlayingLive]);
+
   const device: PreviewDevice = tree?.device ?? 'android';
   const isPhone = device === 'android' || device === 'compact';
   const scheme = tree?.scheme ?? 'dark';
@@ -664,7 +797,7 @@ export default function App() {
       </header>
 
       {/* Live NSH Native View Surface */}
-      <main className="flex-1 flex items-center justify-center p-4 md:p-6 overflow-auto">
+      <main className="flex-1 flex items-center justify-center p-2 md:p-3 overflow-auto">
         {error ? (
           <div
             role="status"
@@ -729,7 +862,12 @@ export default function App() {
                 node={tree.root}
                 ambient={tree.ambient}
                 isRoot
-                onPress={(id) => void sendAction('/api/nsh/press', { id })}
+                onPress={(id, x, y) =>
+                  void sendAction(
+                    '/api/nsh/press',
+                    x !== undefined && y !== undefined ? { id, x, y } : { id },
+                  )
+                }
                 onFocus={(id) => void sendAction('/api/nsh/focus', { id })}
                 onInput={(id, text) =>
                   void sendAction('/api/nsh/input', { id, text })

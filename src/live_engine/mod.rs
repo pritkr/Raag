@@ -37,6 +37,7 @@ pub use resonance_core::cache::{
 use resonance_core::cache::{ArtworkCache, ChunkCache, SqliteCacheStore};
 use resonance_core::casting::{CastDiscoveryService, CastManager};
 use resonance_core::innertube::{MutationWorker, RemoteConfigSyncService};
+use resonance_core::integrations::{IntegrationsConfig, IntegrationsService};
 use resonance_core::local_media::LocalMediaStore;
 use resonance_core::offline::{OfflineVault, PinnedCollection, PinnedCollectionKind};
 use resonance_core::playback::PlaybackController;
@@ -148,6 +149,7 @@ pub enum EngineCommand {
         immediate: bool,
     },
     SetAtrSync(bool),
+    SyncIntegrations(IntegrationsConfig),
 
     // Optimistic Mutations & Playlist CRUD
     SetLike {
@@ -362,6 +364,8 @@ pub struct AppEngine {
     pub(super) explicit_sign_out_pending: Arc<AtomicU64>,
     pub(super) tv_oauth_cancel: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     pub(super) atr_enabled: Arc<AtomicBool>,
+    pub(super) integrations: Arc<IntegrationsService>,
+    pub(super) stream_deck_stop: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     pub(super) settings_tx: tokio::sync::mpsc::UnboundedSender<(SettingsV1, bool)>,
     pub(super) tx: Sender<LiveUpdate>,
     pub(super) rx: Receiver<LiveUpdate>,

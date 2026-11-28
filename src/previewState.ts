@@ -68,6 +68,7 @@ export interface NshAmbientPayload {
   base: string;
   accent: string;
   complementary: string;
+  dynamicEnabled?: boolean;
   reducedMotion: boolean;
   isPlaying: boolean;
 }

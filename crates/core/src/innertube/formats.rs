@@ -45,9 +45,21 @@ impl TargetPlatform {
             (Self::Android, AccountTier::PremiumSignedIn) => &[774, 141, 251, 140, 139],
             (Self::Android, AccountTier::FreeSignedIn | AccountTier::Anonymous) => &[251, 140, 139],
 
-            // Desktop (Symphonia / rodio): AAC-first `.m4a` container compatibility, Opus fallback.
-            (Self::Desktop, AccountTier::PremiumSignedIn) => &[141, 774, 140, 251, 139],
-            (Self::Desktop, AccountTier::FreeSignedIn | AccountTier::Anonymous) => &[140, 251, 139],
+            // Desktop: macOS nsh/audio uses AVPlayer (AAC/MP4 only); Linux/Windows use Symphonia/rodio.
+            (Self::Desktop, AccountTier::PremiumSignedIn) => {
+                if cfg!(target_os = "macos") {
+                    &[141, 140, 139]
+                } else {
+                    &[141, 774, 140, 251, 139]
+                }
+            }
+            (Self::Desktop, AccountTier::FreeSignedIn | AccountTier::Anonymous) => {
+                if cfg!(target_os = "macos") {
+                    &[140, 139]
+                } else {
+                    &[140, 251, 139]
+                }
+            }
 
             // iOS AVPlayer does NOT natively play WebM Opus — strictly AAC/MP4 itags only!
             (Self::Ios, AccountTier::PremiumSignedIn) => &[141, 140, 139],
@@ -57,6 +69,10 @@ impl TargetPlatform {
 
     /// Returns `true` if the target's native audio stack supports WebM/Opus streams.
     pub const fn supports_webm_opus(self) -> bool {
-        !matches!(self, Self::Ios)
+        match self {
+            Self::Ios => false,
+            Self::Desktop => !cfg!(target_os = "macos"),
+            Self::Android => true,
+        }
     }
 }

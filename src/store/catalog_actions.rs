@@ -23,8 +23,127 @@ use super::{
 
 // ── Catalog, Explore, Moods & Search ─────────────────────────────────────────
 
+/// Returns Home sections with local personalization guaranteed even for signed-out listeners:
+/// - When no mood filter is active, `Listen again` is always placed first and enriched with
+///   local play history, liked tracks, and the active track.
+/// - `Song mixes` is guaranteed second so logged-out and signed-in listeners alike immediately
+///   see personalized `Listen again` + 3-column `Song mixes` shelves at the top of Home.
 pub fn home_sections() -> Vec<HomeSection> {
-    catalog_signal().with(|c| c.home_sections.clone())
+    let (mut sections, selected_mood) =
+        catalog_signal().with(|c| (c.home_sections.clone(), c.selected_mood.clone()));
+    if sections.is_empty() || selected_mood.is_some() {
+        return sections;
+    }
+
+    // Collect local personalization seeds (current track -> play history -> liked tracks)
+    let mut personal_tracks: Vec<Track> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+
+    if let Some(cur) = playback_signal().with(|p| p.player.current_track.clone())
+        && seen_ids.insert(cur.id.clone())
+    {
+        personal_tracks.push(cur);
+    }
+    library_signal().with(|l| {
+        for entry in &l.history {
+            if seen_ids.insert(entry.track.id.clone()) {
+                personal_tracks.push(entry.track.clone());
+            }
+        }
+        for liked in &l.liked_tracks {
+            if seen_ids.insert(liked.id.clone()) {
+                personal_tracks.push(liked.clone());
+            }
+        }
+    });
+
+    // Gather fallback tracks from the loaded feed so anonymous first-launch still gets rich shelves
+    let mut feed_tracks: Vec<Track> = Vec::new();
+    for sec in &sections {
+        for item in &sec.items {
+            if let HomeItem::Track(t) = item {
+                feed_tracks.push(t.clone());
+            }
+        }
+    }
+
+    // 1. Ensure "Listen again" is at index 0 and leads with local personalized tracks
+    let listen_pos = sections
+        .iter()
+        .position(|s| s.title.to_lowercase().contains("listen again"));
+    if let Some(pos) = listen_pos {
+        let mut sec = sections.remove(pos);
+        if !personal_tracks.is_empty() {
+            let mut merged: Vec<HomeItem> = personal_tracks
+                .iter()
+                .cloned()
+                .map(HomeItem::Track)
+                .collect();
+            for item in sec.items {
+                match &item {
+                    HomeItem::Track(t) if seen_ids.contains(&t.id) => {}
+                    _ => merged.push(item),
+                }
+            }
+            sec.items = merged;
+        }
+        sections.insert(0, sec);
+    } else {
+        let mut items: Vec<HomeItem> = personal_tracks
+            .iter()
+            .cloned()
+            .map(HomeItem::Track)
+            .collect();
+        for t in feed_tracks.iter().take(8) {
+            if seen_ids.insert(t.id.clone()) {
+                items.push(HomeItem::Track(t.clone()));
+            }
+        }
+        if !items.is_empty() {
+            sections.insert(
+                0,
+                HomeSection {
+                    id: "listen-again-personal".into(),
+                    title: "Listen again".into(),
+                    items,
+                },
+            );
+        }
+    }
+
+    // 2. Ensure "Song mixes" sits right after "Listen again" (index 1)
+    let mixes_pos = sections
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, s)| {
+            let low = s.title.to_lowercase();
+            low.contains("song mix") || low.contains("quick pick")
+        })
+        .map(|(i, _)| i);
+    if let Some(pos) = mixes_pos {
+        let mut sec = sections.remove(pos);
+        if !sec.title.to_lowercase().contains("song mix") {
+            sec.title = "Song mixes".into();
+        }
+        sections.insert(1.min(sections.len()), sec);
+    } else if !feed_tracks.is_empty() {
+        let mix_items: Vec<HomeItem> = feed_tracks
+            .into_iter()
+            .take(9)
+            .map(HomeItem::Track)
+            .collect();
+        sections.insert(
+            1.min(sections.len()),
+            HomeSection {
+                id: "song-mixes-personal".into(),
+                title: "Song mixes".into(),
+                items: mix_items,
+            },
+        );
+    }
+
+    sections
 }
 
 pub fn explore_sections() -> Vec<HomeSection> {
@@ -221,42 +340,124 @@ pub fn select_home_mood(mood: &str, params: Option<&str>) {
 
     if is_fixture_mode() {
         let m_low = mood.to_lowercase();
-        let filtered: Vec<HomeSection> = fixture_home_sections()
-            .into_iter()
-            .filter_map(|mut sec| {
-                let matching: Vec<HomeItem> = sec
-                    .items
-                    .iter()
-                    .filter(|item| match item {
-                        HomeItem::Track(t) => {
-                            t.title.to_lowercase().contains(&m_low)
-                                || t.artist_display().to_lowercase().contains(&m_low)
-                                || t.album
-                                    .as_ref()
-                                    .is_some_and(|a| a.title.to_lowercase().contains(&m_low))
-                        }
-                        HomeItem::Collection {
-                            title, subtitle, ..
-                        } => {
-                            title.to_lowercase().contains(&m_low)
-                                || subtitle.to_lowercase().contains(&m_low)
-                        }
-                    })
-                    .cloned()
-                    .collect();
-                if !matching.is_empty() {
-                    sec.items = matching;
-                    Some(sec)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let next_sections = if filtered.is_empty() {
-            fixture_home_sections()
-        } else {
-            filtered
+        let keywords: &[&str] = match m_low.as_str() {
+            "podcasts" => &["podcast", "episode", "talk", "stories", "session"],
+            "relax" => &["relax", "chill", "acoustic", "lo-fi", "monsoon", "unplugged"],
+            "workout" => &["workout", "adrenaline", "pulse", "energy", "booster", "concrete"],
+            "energize" => &["energize", "energy", "neon", "synthwave", "party", "pop", "pasoori"],
+            "romance" => &["romance", "love", "heartbreak", "tum hi ho", "kesariya", "raataan", "apna", "maheroo", "mush"],
+            "commute" => &["commute", "indie", "boulevard", "horizon", "supermix", "discover"],
+            "feel good" => &["feel good", "chaleya", "pasoori", "kesariya", "pritam", "sun", "pop"],
+            "party" => &["party", "desi", "chaleya", "neon", "tokyo", "booster", "pop"],
+            "sad" => &["sad", "heartbreak", "tum hi ho", "late night", "jubin", "nocturne"],
+            "focus" => &["focus", "lo-fi", "study", "ambient", "monsoon", "acoustic", "kun faya"],
+            "sleep" => &["sleep", "midnight", "monsoon", "nocturne", "lofi", "late night", "chill"],
+            _ => &[],
         };
+
+        let all_base = fixture_home_sections();
+        let mut matched_tracks: Vec<HomeItem> = Vec::new();
+        let mut matched_collections: Vec<HomeItem> = Vec::new();
+        let mut seen_tracks = std::collections::HashSet::new();
+        let mut seen_cols = std::collections::HashSet::new();
+
+        let matches_kw = |hay: &str| {
+            let h = hay.to_lowercase();
+            h.contains(&m_low) || keywords.iter().any(|kw| h.contains(kw))
+        };
+
+        for sec in &all_base {
+            for item in &sec.items {
+                match item {
+                    HomeItem::Track(t) => {
+                        let hay = format!(
+                            "{} {} {}",
+                            t.title,
+                            t.artist_display(),
+                            t.album.as_ref().map(|a| a.title.as_str()).unwrap_or("")
+                        );
+                        if matches_kw(&hay) && seen_tracks.insert(t.id.clone()) {
+                            matched_tracks.push(HomeItem::Track(t.clone()));
+                        }
+                    }
+                    HomeItem::Collection {
+                        browse_id,
+                        title,
+                        subtitle,
+                        artwork_url,
+                    } => {
+                        let hay = format!("{title} {subtitle}");
+                        if matches_kw(&hay) && seen_cols.insert(browse_id.clone()) {
+                            matched_collections.push(HomeItem::Collection {
+                                browse_id: browse_id.clone(),
+                                title: title.clone(),
+                                subtitle: subtitle.clone(),
+                                artwork_url: artwork_url.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Ensure every mood pill produces a lush, distinct curated feed (never empty or identical)
+        if matched_tracks.len() < 4 {
+            let seed = m_low.bytes().fold(0usize, |acc, b| acc.wrapping_add(b as usize));
+            let pool: Vec<Track> = all_base
+                .iter()
+                .flat_map(|s| s.items.iter())
+                .filter_map(|i| match i {
+                    HomeItem::Track(t) => Some(t.clone()),
+                    HomeItem::Collection { .. } => None,
+                })
+                .collect();
+            if !pool.is_empty() {
+                for idx in 0..pool.len() {
+                    let t = &pool[(seed + idx) % pool.len()];
+                    if seen_tracks.insert(t.id.clone()) {
+                        matched_tracks.push(HomeItem::Track(t.clone()));
+                        if matched_tracks.len() >= 6 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if matched_collections.is_empty() {
+            for sec in &all_base {
+                for item in &sec.items {
+                    if let HomeItem::Collection { browse_id, .. } = item
+                        && seen_cols.insert(browse_id.clone())
+                    {
+                        matched_collections.push(item.clone());
+                        if matched_collections.len() >= 4 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut next_sections = Vec::new();
+        if !matched_tracks.is_empty() {
+            next_sections.push(HomeSection {
+                id: format!("mood-{m_low}-listen"),
+                title: format!("{mood} — Listen again"),
+                items: matched_tracks.iter().take(6).cloned().collect(),
+            });
+            next_sections.push(HomeSection {
+                id: format!("mood-{m_low}-mixes"),
+                title: format!("{mood} mixes"),
+                items: matched_tracks,
+            });
+        }
+        if !matched_collections.is_empty() {
+            next_sections.push(HomeSection {
+                id: format!("mood-{m_low}-playlists"),
+                title: format!("{mood} playlists"),
+                items: matched_collections,
+            });
+        }
         catalog_signal().update(|c| {
             c.selected_mood = Some(mood.to_owned());
             c.home_sections = next_sections;
@@ -307,8 +508,41 @@ pub fn shift_section_page(section_id: &str, delta: isize, total_items: usize, pa
 }
 
 pub fn sidebar_playlists() -> Vec<SidebarPlaylist> {
-    let liked_count = library_signal().with(|l| l.liked_tracks.len());
-    catalog_signal().with(|c| c.sidebar_playlists(liked_count))
+    let (liked_count, user_playlists) =
+        library_signal().with(|l| (l.liked_tracks.len(), l.playlists.clone()));
+    let catalog_items = catalog_signal().with(|c| c.sidebar_playlists(liked_count));
+
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    // Always pin "Liked Music" at index 0
+    if let Some(first) = catalog_items.first() {
+        seen.insert(first.id.clone());
+        out.push(first.clone());
+    }
+    // Follow with user / library playlists (including newly created ones)
+    for pl in user_playlists {
+        if seen.insert(pl.browse_id.clone()) {
+            let sub = pl
+                .track_count
+                .map(|n| format!("{} • {n} tracks", pl.subtitle))
+                .unwrap_or(pl.subtitle);
+            out.push(SidebarPlaylist {
+                id: pl.browse_id,
+                title: pl.title,
+                subtitle: sub,
+                artwork_url: pl.artwork_url,
+                is_liked_auto: false,
+            });
+        }
+    }
+    // Append remaining curated home collections
+    for item in catalog_items.into_iter().skip(1) {
+        if seen.insert(item.id.clone()) {
+            out.push(item);
+        }
+    }
+    out
 }
 
 pub fn refresh_home() {
@@ -541,7 +775,10 @@ pub fn open_artist_entity(channel_id: String) {
                 .first()
                 .map(|t| t.artist_display())
                 .unwrap_or_else(|| "Artist".to_owned());
-            let art = top_songs.first().and_then(|t| t.artwork_url.clone());
+            let banner = Some(resonance_core::artwork_gen::artist_banner_uri(
+                &channel_id,
+                &name,
+            ));
             c.active_artist = Some(ArtistDetail {
                 channel_id: channel_id.clone(),
                 name: name.clone(),
@@ -550,7 +787,7 @@ pub fn open_artist_entity(channel_id: String) {
                 )),
                 subscribers: Some("6.6M subscribers".to_owned()),
                 is_subscribed: false,
-                artwork_url: art.clone(),
+                artwork_url: banner,
                 radio_playlist_id: None,
                 shuffle_playlist_id: None,
                 top_songs,
@@ -560,7 +797,11 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Midnight Acoustics (Deluxe)".into(),
                         subtitle: "Album • 2025".into(),
-                        artwork_url: art.clone(),
+                        artwork_url: Some(resonance_core::artwork_gen::cover_art_uri(
+                            "MPREb_fixture_01",
+                            "Midnight Acoustics",
+                            &name,
+                        )),
                         track_count: Some(12),
                     },
                     LibraryCollectionRef {
@@ -568,7 +809,11 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Monsoon Sessions Live".into(),
                         subtitle: "Album • 2024".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::cover_art_uri(
+                            "MPREb_fixture_02",
+                            "Monsoon Sessions",
+                            "Live Album",
+                        )),
                         track_count: Some(9),
                     },
                     LibraryCollectionRef {
@@ -576,7 +821,11 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Echoes of Raag".into(),
                         subtitle: "Album • 2023".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::cover_art_uri(
+                            "MPREb_fixture_03",
+                            "Echoes of Raag",
+                            "Studio Album",
+                        )),
                         track_count: Some(10),
                     },
                 ],
@@ -586,7 +835,11 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Starlight Drift (Unplugged)".into(),
                         subtitle: "Single • 2026".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::cover_art_uri(
+                            "MPREb_single_01",
+                            "Starlight Drift",
+                            "Single • 2026",
+                        )),
                         track_count: Some(1),
                     },
                     LibraryCollectionRef {
@@ -594,7 +847,11 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Afterglow Horizon".into(),
                         subtitle: "EP • 2025".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::cover_art_uri(
+                            "MPREb_single_02",
+                            "Afterglow Horizon",
+                            "EP • 2025",
+                        )),
                         track_count: Some(4),
                     },
                 ],
@@ -604,7 +861,10 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Shreya Ghoshal".into(),
                         subtitle: "14.2M subscribers".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::artist_avatar_uri(
+                            "UC_related_01",
+                            "Shreya Ghoshal",
+                        )),
                         track_count: None,
                     },
                     LibraryCollectionRef {
@@ -612,7 +872,10 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "A.R. Rahman".into(),
                         subtitle: "11.8M subscribers".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::artist_avatar_uri(
+                            "UC_related_02",
+                            "A.R. Rahman",
+                        )),
                         track_count: None,
                     },
                     LibraryCollectionRef {
@@ -620,7 +883,10 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Vishal Mishra".into(),
                         subtitle: "5.4M subscribers".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::artist_avatar_uri(
+                            "UC_related_03",
+                            "Vishal Mishra",
+                        )),
                         track_count: None,
                     },
                     LibraryCollectionRef {
@@ -628,7 +894,10 @@ pub fn open_artist_entity(channel_id: String) {
                         playlist_id: None,
                         title: "Pritam".into(),
                         subtitle: "8.9M subscribers".into(),
-                        artwork_url: None,
+                        artwork_url: Some(resonance_core::artwork_gen::artist_avatar_uri(
+                            "UC_related_04",
+                            "Pritam",
+                        )),
                         track_count: None,
                     },
                 ],
@@ -672,7 +941,19 @@ pub fn open_album_entity(browse_id: String) {
                         name: "Various Artists".to_owned(),
                     }]
                 });
-            let artwork_url = first.and_then(|t| t.artwork_url.clone());
+            let artist_sub = artists
+                .first()
+                .map(|a| a.name.as_str())
+                .unwrap_or("Various Artists");
+            let artwork_url = first
+                .and_then(|t| t.artwork_url.clone())
+                .or_else(|| {
+                    Some(resonance_core::artwork_gen::cover_art_uri(
+                        &browse_id,
+                        &title,
+                        artist_sub,
+                    ))
+                });
             c.active_album = Some(AlbumDetail {
                 browse_id: browse_id.clone(),
                 audio_playlist_id: None,

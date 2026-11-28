@@ -132,123 +132,21 @@ impl Default for LibrarySlice {
         } else {
             Vec::new()
         };
-        Self::new(fixture, liked_tracks)
+        let mut slice = Self::new(fixture, liked_tracks);
+        if fixture {
+            slice.seed_fixture_collections();
+        }
+        slice
     }
 }
 
 impl LibrarySlice {
     pub fn new(fixture: bool, liked_tracks: Vec<Track>) -> Self {
-        let playlists = if fixture {
-            vec![
-                LibraryCollectionRef {
-                    browse_id: "VLPL_FIX_JO".into(),
-                    title: "Late Night Vibes".into(),
-                    subtitle: "You • 12 tracks".into(),
-                    artwork_url: None,
-                    playlist_id: Some("PL_FIX_JO".into()),
-                    track_count: Some(12),
-                },
-                LibraryCollectionRef {
-                    browse_id: "VLPL_FIX_MUSIC".into(),
-                    title: "Daily Rotation".into(),
-                    subtitle: "You • 34 tracks".into(),
-                    artwork_url: None,
-                    playlist_id: Some("PL_FIX_MUSIC".into()),
-                    track_count: Some(34),
-                },
-                LibraryCollectionRef {
-                    browse_id: "VLPL_FIX_SHORTS".into(),
-                    title: "Sounds from Shorts".into(),
-                    subtitle: "Auto playlist • 16 tracks".into(),
-                    artwork_url: None,
-                    playlist_id: Some("PL_FIX_SHORTS".into()),
-                    track_count: Some(16),
-                },
-                LibraryCollectionRef {
-                    browse_id: "VLPL_COMM_1".into(),
-                    title: "Love and Heartbreak".into(),
-                    subtitle: "YRF • 15 tracks".into(),
-                    artwork_url: None,
-                    playlist_id: Some("PL_COMM_1".into()),
-                    track_count: Some(15),
-                },
-                LibraryCollectionRef {
-                    browse_id: "VLPL_COMM_2".into(),
-                    title: "Adrenaline Boosters".into(),
-                    subtitle: "Sandeep Chahar • 20 tracks".into(),
-                    artwork_url: None,
-                    playlist_id: Some("PL_COMM_2".into()),
-                    track_count: Some(20),
-                },
-                LibraryCollectionRef {
-                    browse_id: "VLPL_COMM_3".into(),
-                    title: "Indian Indie Essentials".into(),
-                    subtitle: "Indie Radar • 32 tracks".into(),
-                    artwork_url: None,
-                    playlist_id: Some("PL_COMM_3".into()),
-                    track_count: Some(32),
-                },
-            ]
-        } else {
-            Vec::new()
-        };
-        let albums = if fixture {
-            vec![
-                LibraryCollectionRef {
-                    browse_id: "MPRE_FIX_1".into(),
-                    title: "Nocturne Telemetry".into(),
-                    subtitle: "Kaelen Vance • 2026".into(),
-                    artwork_url: None,
-                    playlist_id: None,
-                    track_count: Some(10),
-                },
-                LibraryCollectionRef {
-                    browse_id: "MPRE_FIX_2".into(),
-                    title: "ネオン東京 EP 🎧".into(),
-                    subtitle: "星野サクラ • 2026".into(),
-                    artwork_url: None,
-                    playlist_id: None,
-                    track_count: Some(6),
-                },
-            ]
-        } else {
-            Vec::new()
-        };
-        let artists = if fixture {
-            vec![
-                LibraryCollectionRef {
-                    browse_id: "UC_ART_1".into(),
-                    title: "Kaelen Vance".into(),
-                    subtitle: "1.4M subscribers".into(),
-                    artwork_url: None,
-                    playlist_id: None,
-                    track_count: None,
-                },
-                LibraryCollectionRef {
-                    browse_id: "UC_ART_ARIJIT".into(),
-                    title: "Arijit Singh".into(),
-                    subtitle: "652M monthly audience".into(),
-                    artwork_url: None,
-                    playlist_id: None,
-                    track_count: None,
-                },
-                LibraryCollectionRef {
-                    browse_id: "UC_ART_3".into(),
-                    title: "星野サクラ 🌸".into(),
-                    subtitle: "840K subscribers".into(),
-                    artwork_url: None,
-                    playlist_id: None,
-                    track_count: None,
-                },
-            ]
-        } else {
-            Vec::new()
-        };
         Self {
             liked_tracks,
-            playlists,
-            albums,
-            artists,
+            playlists: Vec::new(),
+            albums: Vec::new(),
+            artists: Vec::new(),
             library_loading: false,
             library_hydrated_at: None,
             disliked_ids: Vec::new(),
@@ -265,6 +163,105 @@ impl LibrarySlice {
             downloads: HashMap::new(),
             pinned_collections: Vec::new(),
         }
+    }
+
+    pub fn seed_fixture_collections(&mut self) {
+        use resonance_core::artwork_gen::{artist_avatar_uri, cover_art_uri};
+
+        self.playlists = vec![
+            LibraryCollectionRef {
+                browse_id: "VLPL_FIX_JO".into(),
+                title: "Late Night Vibes".into(),
+                subtitle: "You • 12 tracks".into(),
+                artwork_url: Some(cover_art_uri("VLPL_FIX_JO", "Late Night Vibes", "12 tracks")),
+                playlist_id: Some("PL_FIX_JO".into()),
+                track_count: Some(12),
+            },
+            LibraryCollectionRef {
+                browse_id: "VLPL_FIX_MUSIC".into(),
+                title: "Daily Rotation".into(),
+                subtitle: "You • 34 tracks".into(),
+                artwork_url: Some(cover_art_uri("VLPL_FIX_MUSIC", "Daily Rotation", "34 tracks")),
+                playlist_id: Some("PL_FIX_MUSIC".into()),
+                track_count: Some(34),
+            },
+            LibraryCollectionRef {
+                browse_id: "VLPL_FIX_SHORTS".into(),
+                title: "Sounds from Shorts".into(),
+                subtitle: "Auto playlist • 16 tracks".into(),
+                artwork_url: Some(cover_art_uri("VLPL_FIX_SHORTS", "Sounds from Shorts", "16 tracks")),
+                playlist_id: Some("PL_FIX_SHORTS".into()),
+                track_count: Some(16),
+            },
+            LibraryCollectionRef {
+                browse_id: "VLPL_COMM_1".into(),
+                title: "Love and Heartbreak".into(),
+                subtitle: "YRF • 15 tracks".into(),
+                artwork_url: Some(cover_art_uri("VLPL_COMM_1", "Love & Heartbreak", "YRF")),
+                playlist_id: Some("PL_COMM_1".into()),
+                track_count: Some(15),
+            },
+            LibraryCollectionRef {
+                browse_id: "VLPL_COMM_2".into(),
+                title: "Adrenaline Boosters".into(),
+                subtitle: "Sandeep Chahar • 20 tracks".into(),
+                artwork_url: Some(cover_art_uri("VLPL_COMM_2", "Adrenaline Boosters", "Workout")),
+                playlist_id: Some("PL_COMM_2".into()),
+                track_count: Some(20),
+            },
+            LibraryCollectionRef {
+                browse_id: "VLPL_COMM_3".into(),
+                title: "Indian Indie Essentials".into(),
+                subtitle: "Indie Radar • 32 tracks".into(),
+                artwork_url: Some(cover_art_uri("VLPL_COMM_3", "Indian Indie", "Indie Radar")),
+                playlist_id: Some("PL_COMM_3".into()),
+                track_count: Some(32),
+            },
+        ];
+        self.albums = vec![
+            LibraryCollectionRef {
+                browse_id: "MPRE_FIX_1".into(),
+                title: "Nocturne Telemetry".into(),
+                subtitle: "Kaelen Vance • 2026".into(),
+                artwork_url: Some(cover_art_uri("MPRE_FIX_1", "Nocturne Telemetry", "Kaelen Vance")),
+                playlist_id: None,
+                track_count: Some(10),
+            },
+            LibraryCollectionRef {
+                browse_id: "MPRE_FIX_2".into(),
+                title: "ネオン東京 EP 🎧".into(),
+                subtitle: "星野サクラ • 2026".into(),
+                artwork_url: Some(cover_art_uri("MPRE_FIX_2", "ネオン東京 EP", "星野サクラ")),
+                playlist_id: None,
+                track_count: Some(6),
+            },
+        ];
+        self.artists = vec![
+            LibraryCollectionRef {
+                browse_id: "UC_ART_1".into(),
+                title: "Kaelen Vance".into(),
+                subtitle: "1.4M subscribers".into(),
+                artwork_url: Some(artist_avatar_uri("UC_ART_1", "Kaelen Vance")),
+                playlist_id: None,
+                track_count: None,
+            },
+            LibraryCollectionRef {
+                browse_id: "UC_ART_ARIJIT".into(),
+                title: "Arijit Singh".into(),
+                subtitle: "652M monthly audience".into(),
+                artwork_url: Some(artist_avatar_uri("UC_ART_ARIJIT", "Arijit Singh")),
+                playlist_id: None,
+                track_count: None,
+            },
+            LibraryCollectionRef {
+                browse_id: "UC_ART_3".into(),
+                title: "星野サクラ 🌸".into(),
+                subtitle: "840K subscribers".into(),
+                artwork_url: Some(artist_avatar_uri("UC_ART_3", "星野サクラ")),
+                playlist_id: None,
+                track_count: None,
+            },
+        ];
     }
 
     pub fn apply_snapshot(&mut self, snap: LibrarySnapshot, current_track: Option<&mut Track>) {

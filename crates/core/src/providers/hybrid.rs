@@ -100,9 +100,16 @@ impl HybridMusicProvider {
 
         #[cfg(feature = "provider-rustypipe")]
         let (rp_browse, secondary_playback) = {
-            let browse = Arc::new(RustyPipeBrowseAdapter::new(None));
-            let playback: Arc<dyn PlaybackResolver> =
-                Arc::new(RustyPipePlaybackAdapter::new(browse.shared_client()));
+            let browse = Arc::new(RustyPipeBrowseAdapter::with_innertube(
+                None,
+                Some(Arc::clone(&inner)),
+            ));
+            let playback: Arc<dyn PlaybackResolver> = Arc::new(
+                RustyPipePlaybackAdapter::with_visitor_data(
+                    browse.shared_client(),
+                    browse.shared_visitor_data(),
+                ),
+            );
             (Some(browse), Some(playback))
         };
         #[cfg(not(feature = "provider-rustypipe"))]

@@ -6,12 +6,12 @@
 
 use std::rc::Rc;
 
-use nsh_base::{button, input, theme};
+use nsh_base::{SliderValue, button, input, slider, theme};
 use nsh_core::prelude::*;
 use resonance_contract::{CredentialBackendKind, PoTokenHealthStatus};
 
 use crate::screens::settings_updater_card::{UpdaterCardProps, settings_updater_card};
-use crate::store::{self, SettingsSection, ThemeChoice};
+use crate::store::{self, AppearancePreset, SettingsSection, ThemeChoice};
 use crate::ui::controls::{
     confirm_destructive, destructive_button, diagnostics_badge, glass_pill_button, labeled_input,
     secondary_button, set_text_input_focused, setting_switch,
@@ -19,9 +19,9 @@ use crate::ui::controls::{
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::text_format::pluralize;
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_status_ok, frosted_settings_card,
-    glass_hairline, is_desktop_layout, pill_glass_hover, pill_glass_surface, radius_card,
-    radius_pill, sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_on_cover, color_player_accent,
+    color_status_ok, cover_gradient_pair, frosted_settings_card, glass_hairline, is_desktop_layout,
+    pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
 };
 
 fn format_mb(bytes: u64) -> String {
@@ -346,14 +346,15 @@ fn account_card(cookie_draft: Signal<String>) -> impl IntoElement {
 // ── 2. Playback Section ─────────────────────────────────────────────────────
 
 fn playback_section() -> impl IntoElement {
-    let smart_shuffle = signal(true);
+    let crossfade_enabled = move || store::dsp_config().crossfade_ms > 0;
+    let crossfade_secs = move || (store::dsp_config().crossfade_ms / 1000).clamp(1, 12) as f64;
 
     view()
         .gap_4()
         .child(
             glass_card()
                 .child(
-                    text("Queue & Playback")
+                    text("Queue & Transitions")
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
@@ -365,9 +366,176 @@ fn playback_section() -> impl IntoElement {
                 ))
                 .child(setting_switch(
                     "Smart shuffle (avoid repeating artists back-to-back)",
-                    move || smart_shuffle.get(),
-                    move |v| smart_shuffle.set(v),
+                    || store::settings_snapshot().smart_shuffle,
+                    store::set_smart_shuffle,
                 ))
+                .child(setting_switch(
+                    "Gapless playback (seamless album transitions)",
+                    || store::settings_snapshot().gapless_playback,
+                    store::set_gapless_playback,
+                ))
+                .child(setting_switch(
+                    "Crossfade songs",
+                    crossfade_enabled,
+                    |on| {
+                        if on {
+                            let cur = store::dsp_config().crossfade_ms;
+                            store::set_crossfade_ms(if cur == 0 { 4_000 } else { cur });
+                        } else {
+                            store::set_crossfade_ms(0);
+                        }
+                    },
+                ))
+                .child(
+                    view()
+                        .test_id("settings-crossfade-length")
+                        .px_4()
+                        .py_3()
+                        .gap_2()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap_3()
+                                .child(
+                                    text("Crossfade length")
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    text(move || {
+                                        let ms = store::dsp_config().crossfade_ms;
+                                        if ms == 0 {
+                                            SharedString::from("Off")
+                                        } else {
+                                            SharedString::from(format!("{}s", ms / 1000))
+                                        }
+                                    })
+                                    .test_id("settings-crossfade-readout")
+                                    .text_xs()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color_player_accent),
+                                ),
+                        )
+                        .child(
+                            slider()
+                                .test_id("settings-crossfade-slider")
+                                .accessibility_label("Crossfade length in seconds")
+                                .min(1.0)
+                                .max(12.0)
+                                .step(1.0)
+                                .value(move || Some(SliderValue::Single(crossfade_secs())))
+                                .on_change(|v: &SliderValue| {
+                                    let clamped = v.start().round().clamp(1.0, 12.0) as u32;
+                                    store::set_crossfade_ms(clamped * 1000);
+                                })
+                                .track_class("w-full h-6 justify-center")
+                                .indicator_class("w-full h-1.5 rounded-full bg-muted")
+                                .range_class("h-1.5 rounded-full bg-primary")
+                                .thumb_class("size-4 rounded-full bg-primary"),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .justify_between()
+                                .child(
+                                    text("1s")
+                                        .text_xs()
+                                        .tabular_nums()
+                                        .text_color(move || theme().muted_foreground),
+                                )
+                                .child(
+                                    text("6s")
+                                        .text_xs()
+                                        .tabular_nums()
+                                        .text_color(move || theme().muted_foreground),
+                                )
+                                .child(
+                                    text("12s")
+                                        .text_xs()
+                                        .tabular_nums()
+                                        .text_color(move || theme().muted_foreground),
+                                ),
+                        ),
+                )
+                .child(setting_switch(
+                    "Crossfade when skipping tracks",
+                    || store::settings_snapshot().crossfade_on_skip,
+                    store::set_crossfade_on_skip,
+                ))
+                .child(setting_switch(
+                    "Skip silence at the end of tracks",
+                    || store::dsp_config().silence_skip_enabled,
+                    store::set_silence_skip,
+                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_4()
+                        .py_2p5()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            text("Playback speed")
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .children(
+                                    [(0.75_f32, "0.75x"), (1.0, "1x"), (1.25, "1.25x"), (1.5, "1.5x")]
+                                        .into_iter()
+                                        .map(|(spd, lbl)| {
+                                            let is_sel = move || {
+                                                (store::playback_speed_config().speed - spd).abs()
+                                                    < 0.03
+                                            };
+                                            button()
+                                                .accessibility_label(lbl)
+                                                .selected(is_sel)
+                                                .min_h(px(34.0))
+                                                .px_3()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(radius_pill)
+                                                .bg(move || {
+                                                    if is_sel() {
+                                                        sidebar_active_surface()
+                                                    } else {
+                                                        pill_glass_surface()
+                                                    }
+                                                })
+                                                .border_1()
+                                                .border_color(glass_hairline)
+                                                .on_press(move || store::set_playback_speed(spd))
+                                                .child(
+                                                    text(lbl)
+                                                        .text_xs()
+                                                        .tabular_nums()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(move || theme().foreground),
+                                                )
+                                        }),
+                                ),
+                        ),
+                )
                 .child(setting_switch(
                     "SponsorBlock (auto-skip non-music)",
                     || store::player_snapshot().sponsorblock_enabled,
@@ -385,13 +553,6 @@ fn playback_section() -> impl IntoElement {
 // ── 3. Lyrics Section ───────────────────────────────────────────────────────
 
 fn lyrics_section() -> impl IntoElement {
-    let romanization = signal(false);
-    let translation = signal(false);
-    let target_lang = signal("English");
-    let lyrics_style = signal("Karaoke");
-    let text_size = signal(22u32);
-    let line_weight = signal("Bold");
-
     view()
         .gap_4()
         .child(
@@ -404,13 +565,13 @@ fn lyrics_section() -> impl IntoElement {
                 )
                 .child(setting_switch(
                     "Romanization (show Latin script for non-Latin lyrics)",
-                    move || romanization.get(),
-                    move |v| romanization.set(v),
+                    || store::settings_snapshot().lyrics_romanization,
+                    store::set_lyrics_romanization,
                 ))
                 .child(setting_switch(
                     "Translation (display translated lines below original)",
-                    move || translation.get(),
-                    move |v| translation.set(v),
+                    || store::settings_snapshot().lyrics_translation,
+                    store::set_lyrics_translation,
                 ))
                 .child(
                     view()
@@ -431,7 +592,9 @@ fn lyrics_section() -> impl IntoElement {
                                 .gap_1p5()
                                 .children(["English", "Hindi", "Spanish", "Japanese"].into_iter().map(
                                     move |lang| {
-                                        let is_sel = move || target_lang.get() == lang;
+                                        let is_sel = move || {
+                                            store::settings_snapshot().lyrics_target_lang == lang
+                                        };
                                         button()
                                             .accessibility_label(lang)
                                             .selected(is_sel)
@@ -449,7 +612,9 @@ fn lyrics_section() -> impl IntoElement {
                                             })
                                             .border_1()
                                             .border_color(glass_hairline)
-                                            .on_press(move || target_lang.set(lang))
+                                            .on_press(move || {
+                                                store::set_lyrics_target_lang(lang.to_owned())
+                                            })
                                             .child(
                                                 text(lang)
                                                     .text_xs()
@@ -469,6 +634,11 @@ fn lyrics_section() -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
+                .child(setting_switch(
+                    "Blur inactive lyrics lines (depth-of-field karaoke focus)",
+                    store::lyrics_blur_inactive,
+                    store::set_lyrics_blur_inactive,
+                ))
                 .child(
                     view()
                         .flex_row()
@@ -487,7 +657,9 @@ fn lyrics_section() -> impl IntoElement {
                                 .gap_1p5()
                                 .children(["Karaoke", "Compact", "Classic"].into_iter().map(
                                     move |st| {
-                                        let is_sel = move || lyrics_style.get() == st;
+                                        let is_sel = move || {
+                                            store::settings_snapshot().lyrics_style == st
+                                        };
                                         button()
                                             .accessibility_label(st)
                                             .selected(is_sel)
@@ -505,7 +677,9 @@ fn lyrics_section() -> impl IntoElement {
                                             })
                                             .border_1()
                                             .border_color(glass_hairline)
-                                            .on_press(move || lyrics_style.set(st))
+                                            .on_press(move || {
+                                                store::set_lyrics_style(st.to_owned())
+                                            })
                                             .child(
                                                 text(st)
                                                     .text_xs()
@@ -532,18 +706,25 @@ fn lyrics_section() -> impl IntoElement {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(glass_pill_button("−", None, move || {
-                                    text_size.set(text_size.get_untracked().saturating_sub(2).max(14));
+                                .child(glass_pill_button("−", None, || {
+                                    let cur = store::settings_snapshot().lyrics_text_size_pct;
+                                    store::set_lyrics_text_size_pct(cur.saturating_sub(10));
                                 }))
                                 .child(
-                                    text(move || SharedString::from(format!("{} px", text_size.get())))
-                                        .text_xs()
-                                        .tabular_nums()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
+                                    text(move || {
+                                        SharedString::from(format!(
+                                            "{}%",
+                                            store::settings_snapshot().lyrics_text_size_pct
+                                        ))
+                                    })
+                                    .text_xs()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().foreground),
                                 )
-                                .child(glass_pill_button("+", None, move || {
-                                    text_size.set((text_size.get_untracked() + 2).min(36));
+                                .child(glass_pill_button("+", None, || {
+                                    let cur = store::settings_snapshot().lyrics_text_size_pct;
+                                    store::set_lyrics_text_size_pct(cur.saturating_add(10));
                                 })),
                         ),
                 )
@@ -564,7 +745,9 @@ fn lyrics_section() -> impl IntoElement {
                                 .gap_1p5()
                                 .children(["Regular", "Semibold", "Bold"].into_iter().map(
                                     move |w| {
-                                        let is_sel = move || line_weight.get() == w;
+                                        let is_sel = move || {
+                                            store::settings_snapshot().lyrics_line_weight == w
+                                        };
                                         button()
                                             .accessibility_label(w)
                                             .selected(is_sel)
@@ -582,7 +765,9 @@ fn lyrics_section() -> impl IntoElement {
                                             })
                                             .border_1()
                                             .border_color(glass_hairline)
-                                            .on_press(move || line_weight.set(w))
+                                            .on_press(move || {
+                                                store::set_lyrics_line_weight(w.to_owned())
+                                            })
                                             .child(
                                                 text(w)
                                                     .text_xs()
@@ -598,80 +783,376 @@ fn lyrics_section() -> impl IntoElement {
 
 // ── 4. Appearance Section ───────────────────────────────────────────────────
 
-fn appearance_section() -> impl IntoElement {
-    let dynamic_bg = signal(true);
+fn theme_gallery_card(preset: AppearancePreset) -> impl IntoElement {
+    let is_selected = move || store::appearance_preset() == preset;
+    let (grad_from, grad_to) = cover_gradient_pair(preset.id());
 
-    glass_card()
+    button()
+        .test_id(&format!("theme-preset-{}", preset.id()))
+        .accessibility_label(preset.label())
+        .selected(is_selected)
+        .flex_1()
+        .min_w(px(210.0))
+        .p_3()
+        .gap_2p5()
+        .rounded(radius_card)
+        .bg(move || {
+            if is_selected() {
+                sidebar_active_surface()
+            } else {
+                pill_glass_surface()
+            }
+        })
+        .border_1()
+        .border_color(move || {
+            if is_selected() {
+                color_player_accent()
+            } else {
+                glass_hairline()
+            }
+        })
+        .hover(|s| s.bg(pill_glass_hover))
+        .active(|s| s.opacity(0.84))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .on_press(move || store::set_appearance_preset(preset))
+        // Mini-app visual preview matching 06_settings_04_appearance_1.png
         .child(
             view()
+                .w_full()
+                .h(px(76.0))
+                .p_2()
+                .gap_1p5()
+                .rounded(move || theme().radius)
+                .bg_linear_to_br()
+                .gradient_from(move || grad_from)
+                .gradient_to(move || grad_to)
+                .border_1()
+                .border_color(glass_hairline)
+                .overflow_hidden()
+                .child(
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .gap_1p5()
+                        // Mini sidebar strip
+                        .child(
+                            view()
+                                .w(px(26.0))
+                                .h_full()
+                                .p_1()
+                                .gap_1()
+                                .rounded(px(4.0))
+                                .bg(frosted_settings_card)
+                                .child(
+                                    view()
+                                        .w_full()
+                                        .h(px(4.0))
+                                        .rounded_full()
+                                        .bg(color_on_cover)
+                                        .opacity(0.75),
+                                )
+                                .child(
+                                    view()
+                                        .w(percentage(0.7))
+                                        .h(px(4.0))
+                                        .rounded_full()
+                                        .bg(color_on_cover)
+                                        .opacity(0.4),
+                                ),
+                        )
+                        // Mini content canvas with cards
+                        .child(
+                            view()
+                                .flex_1()
+                                .gap_1()
+                                .child(
+                                    view()
+                                        .flex_row()
+                                        .gap_1()
+                                        .child(
+                                            view()
+                                                .w(px(24.0))
+                                                .h(px(24.0))
+                                                .rounded(px(4.0))
+                                                .bg(frosted_settings_card)
+                                                .border_1()
+                                                .border_color(glass_hairline),
+                                        )
+                                        .child(
+                                            view()
+                                                .w(px(24.0))
+                                                .h(px(24.0))
+                                                .rounded(px(4.0))
+                                                .bg(frosted_settings_card)
+                                                .border_1()
+                                                .border_color(glass_hairline),
+                                        )
+                                        .child(
+                                            view()
+                                                .w(px(24.0))
+                                                .h(px(24.0))
+                                                .rounded(px(4.0))
+                                                .bg(frosted_settings_card)
+                                                .border_1()
+                                                .border_color(glass_hairline),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .w(percentage(0.62))
+                                        .h(px(5.0))
+                                        .rounded_full()
+                                        .bg(color_on_cover)
+                                        .opacity(0.82),
+                                ),
+                        ),
+                )
+                // Mini bottom player hairline
+                .child(
+                    view()
+                        .w_full()
+                        .h(px(12.0))
+                        .px_1p5()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .rounded(px(4.0))
+                        .bg(frosted_settings_card)
+                        .child(
+                            view()
+                                .w(px(26.0))
+                                .h(px(3.0))
+                                .rounded_full()
+                                .bg(color_on_cover)
+                                .opacity(0.75),
+                        )
+                        .child(
+                            view()
+                                .w(px(8.0))
+                                .h(px(8.0))
+                                .rounded_full()
+                                .bg(color_on_cover),
+                        ),
+                ),
+        )
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
                 .gap_2()
                 .child(
-                    text("Theme")
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .gap_0p5()
+                        .child(
+                            text(preset.label())
+                                .number_of_lines(1)
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(preset.tagline())
+                                .number_of_lines(1)
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                )
+                .child(when(is_selected, || {
+                    icon(IconKind::CheckCircle, 16.0, color_player_accent)
+                })),
+        )
+}
+
+fn appearance_section() -> impl IntoElement {
+    let presets = AppearancePreset::all();
+
+    view()
+        .gap_4()
+        .child(
+            glass_card()
+                .child(
+                    view()
+                        .gap_2()
+                        .child(
+                            view()
+                                .gap_0p5()
+                                .child(
+                                    text("Color Scheme & Background")
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    text("Switch between System, Dark, or Light — or turn off the dynamic background for clean solid surfaces.")
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .test_id("settings-color-scheme-row")
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(secondary_button(
+                                    move || {
+                                        if store::theme_choice() == ThemeChoice::System {
+                                            SharedString::from("✓ System")
+                                        } else {
+                                            SharedString::from("System")
+                                        }
+                                    },
+                                    || store::set_theme_choice(ThemeChoice::System),
+                                ))
+                                .child(secondary_button(
+                                    move || {
+                                        if store::theme_choice() == ThemeChoice::Dark {
+                                            SharedString::from("✓ Dark")
+                                        } else {
+                                            SharedString::from("Dark")
+                                        }
+                                    },
+                                    || store::set_theme_choice(ThemeChoice::Dark),
+                                ))
+                                .child(secondary_button(
+                                    move || {
+                                        if store::theme_choice() == ThemeChoice::Light {
+                                            SharedString::from("✓ Light")
+                                        } else {
+                                            SharedString::from("Light")
+                                        }
+                                    },
+                                    || store::set_theme_choice(ThemeChoice::Light),
+                                )),
+                        ),
                 )
                 .child(
                     view()
+                        .test_id("settings-dynamic-bg-row")
+                        .child(setting_switch(
+                            "Dynamic background (moving album-art aurora & translucent glass)",
+                            store::dynamic_background,
+                            store::set_dynamic_background,
+                        )),
+                )
+                .child(
+                    view()
+                        .test_id("settings-simple-schemes-row")
                         .flex_row()
                         .flex_wrap()
-                        .gap_2()
-                        .child(secondary_button(
-                            move || {
-                                if store::theme_choice() == ThemeChoice::System {
-                                    SharedString::from("✓ System Theme")
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_4()
+                        .py_2p5()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_w(px(160.0))
+                                .gap_0p5()
+                                .child(
+                                    text("Simple Schemes (No Dynamic Background)")
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    text("Clean, solid obsidian dark or warm porcelain light surfaces.")
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                ),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(secondary_button(
+                                    move || {
+                                        if !store::dynamic_background()
+                                            && store::theme_choice() == ThemeChoice::Dark
+                                        {
+                                            SharedString::from("✓ Simple Dark")
+                                        } else {
+                                            SharedString::from("Simple Dark")
+                                        }
+                                    },
+                                    || store::apply_simple_scheme(ThemeChoice::Dark),
+                                ))
+                                .child(secondary_button(
+                                    move || {
+                                        if !store::dynamic_background()
+                                            && store::theme_choice() == ThemeChoice::Light
+                                        {
+                                            SharedString::from("✓ Simple Light")
+                                        } else {
+                                            SharedString::from("Simple Light")
+                                        }
+                                    },
+                                    || store::apply_simple_scheme(ThemeChoice::Light),
+                                )),
+                        ),
+                )
+                .child(setting_switch(
+                    "Reduce motion (pause ambient drift & UI spring animations)",
+                    store::reduced_motion,
+                    store::set_reduced_motion,
+                )),
+        )
+        .child(
+            glass_card()
+                .child(
+                    view()
+                        .gap_0p5()
+                        .child(
+                            text("Dynamic Theme Gallery")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(move || {
+                                if store::dynamic_background() {
+                                    SharedString::from(
+                                        "Choose an ambient glass style — live background colors adapt immediately.",
+                                    )
                                 } else {
-                                    SharedString::from("System Theme")
+                                    SharedString::from(
+                                        "Dynamic background is currently off. Selecting a style below turns it back on.",
+                                    )
                                 }
-                            },
-                            || store::set_theme_choice(ThemeChoice::System),
-                        ))
-                        .child(secondary_button(
-                            move || {
-                                if store::theme_choice() == ThemeChoice::Dark {
-                                    SharedString::from("✓ Dark Theme")
-                                } else {
-                                    SharedString::from("Dark Theme")
-                                }
-                            },
-                            || store::set_theme_choice(ThemeChoice::Dark),
-                        ))
-                        .child(secondary_button(
-                            move || {
-                                if store::theme_choice() == ThemeChoice::Light {
-                                    SharedString::from("✓ Light Theme")
-                                } else {
-                                    SharedString::from("Light Theme")
-                                }
-                            },
-                            || store::set_theme_choice(ThemeChoice::Light),
-                        )),
+                            })
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                        ),
+                )
+                .child(
+                    view()
+                        .test_id("settings-theme-gallery")
+                        .w_full()
+                        .gap_3()
+                        .children(presets.chunks(2).map(|pair| {
+                            let mut row = view().w_full().flex_row().flex_wrap().gap_3();
+                            for &preset in pair {
+                                row = row.child(theme_gallery_card(preset));
+                            }
+                            row
+                        })),
                 ),
         )
-        .child(setting_switch(
-            "Dynamic ambient background (extract palette from active album art)",
-            move || dynamic_bg.get(),
-            move |v| {
-                dynamic_bg.set(v);
-                store::set_reduced_motion(!v);
-            },
-        ))
-        .child(setting_switch(
-            "Reduce Motion",
-            store::reduced_motion,
-            store::set_reduced_motion,
-        ))
 }
 
 // ── 5. Connections Section ──────────────────────────────────────────────────
 
 fn connections_section() -> impl IntoElement {
-    let stream_deck = signal(false);
-    let lastfm = signal(false);
-    let listenbrainz = signal(false);
-    let lb_token = signal(String::new());
-    let discord_rpc = signal(true);
-
     view()
         .gap_4()
         .child(
@@ -706,8 +1187,8 @@ fn connections_section() -> impl IntoElement {
                 )
                 .child(setting_switch(
                     "Stream Deck bridge (local WebSocket transport control)",
-                    move || stream_deck.get(),
-                    move |v| stream_deck.set(v),
+                    || store::settings_snapshot().stream_deck_enabled,
+                    store::set_stream_deck_enabled,
                 )),
         )
         .child(
@@ -720,30 +1201,30 @@ fn connections_section() -> impl IntoElement {
                 )
                 .child(setting_switch(
                     "Last.fm scrobbling",
-                    move || lastfm.get(),
-                    move |v| lastfm.set(v),
+                    || store::settings_snapshot().lastfm_connected,
+                    store::set_lastfm_connected,
                 ))
                 .child(setting_switch(
                     "ListenBrainz scrobbling",
-                    move || listenbrainz.get(),
-                    move |v| listenbrainz.set(v),
+                    || store::settings_snapshot().listenbrainz_connected,
+                    store::set_listenbrainz_connected,
                 ))
                 .child(when(
-                    move || listenbrainz.get(),
+                    || store::settings_snapshot().listenbrainz_connected,
                     move || {
                         labeled_input(
                             "ListenBrainz User Token",
                             "settings-listenbrainz-token",
                             "Paste your ListenBrainz user token",
-                            move || lb_token.get(),
-                            move |v: &str| lb_token.set(v.to_owned()),
+                            || store::settings_snapshot().listenbrainz_token,
+                            |v: &str| store::set_listenbrainz_token(v.to_owned()),
                         )
                     },
                 ))
                 .child(setting_switch(
                     "Discord Rich Presence (show active track on your Discord profile)",
-                    move || discord_rpc.get(),
-                    move |v| discord_rpc.set(v),
+                    || store::settings_snapshot().discord_rpc_enabled,
+                    store::set_discord_rpc_enabled,
                 )),
         )
 }
@@ -808,9 +1289,6 @@ fn cache_card() -> impl IntoElement {
 }
 
 fn general_section() -> impl IntoElement {
-    let open_startup = signal(false);
-    let close_tray = signal(true);
-
     view()
         .gap_4()
         .child(
@@ -835,20 +1313,76 @@ fn general_section() -> impl IntoElement {
         .child(
             glass_card()
                 .child(
-                    text("Desktop Behavior")
+                    text("Startup & Window Behavior")
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(setting_switch(
-                    "Open on startup",
-                    move || open_startup.get(),
-                    move |v| open_startup.set(v),
-                ))
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_4()
+                        .py_2p5()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            text("Open on startup")
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_1p5()
+                                .children(
+                                    ["Home", "Explore", "Library", "Listen together"]
+                                        .into_iter()
+                                        .map(|scr| {
+                                            let is_sel = move || {
+                                                store::settings_snapshot().startup_screen == scr
+                                            };
+                                            button()
+                                                .accessibility_label(scr)
+                                                .selected(is_sel)
+                                                .min_h(px(34.0))
+                                                .px_3()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(radius_pill)
+                                                .bg(move || {
+                                                    if is_sel() {
+                                                        sidebar_active_surface()
+                                                    } else {
+                                                        pill_glass_surface()
+                                                    }
+                                                })
+                                                .border_1()
+                                                .border_color(glass_hairline)
+                                                .on_press(move || {
+                                                    store::set_startup_screen(scr.to_owned())
+                                                })
+                                                .child(
+                                                    text(scr)
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(move || theme().foreground),
+                                                )
+                                        }),
+                                ),
+                        ),
+                )
                 .child(setting_switch(
                     "Close to system tray (keep playing in background)",
-                    move || close_tray.get(),
-                    move |v| close_tray.set(v),
+                    || store::settings_snapshot().close_to_tray,
+                    store::set_close_to_tray,
                 )),
         )
         .child(cache_card())

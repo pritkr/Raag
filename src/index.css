@@ -43,55 +43,119 @@
   background: transparent;
 }
 
-.nsh-input:focus-visible,
+.nsh-input:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.28);
+  outline-offset: -1px;
+}
+
 .nsh-pressable:focus-visible,
 .host-focus:focus-visible {
   outline: 2px solid var(--host-ring);
   outline-offset: 2px;
 }
 
+@keyframes nsh-ambient-sheen-spin {
+  0%   { transform: rotate(0deg) scale(1.04); }
+  50%  { transform: rotate(180deg) scale(1.14); }
+  100% { transform: rotate(360deg) scale(1.04); }
+}
+
 @keyframes nsh-ambient-drift-a {
-  0% { transform: translate3d(-6%, -4%, 0) scale(1); }
-  50% { transform: translate3d(8%, 6%, 0) scale(1.12); }
-  100% { transform: translate3d(-6%, -4%, 0) scale(1); }
+  0%   { transform: translate3d(-22%, -18%, 0) scale(1.00) rotate(0deg); }
+  33%  { transform: translate3d(28%, -6%, 0)  scale(1.24) rotate(18deg); }
+  66%  { transform: translate3d(10%, 26%, 0)  scale(0.92) rotate(-14deg); }
+  100% { transform: translate3d(-22%, -18%, 0) scale(1.00) rotate(0deg); }
 }
 
 @keyframes nsh-ambient-drift-b {
-  0% { transform: translate3d(7%, 5%, 0) scale(1.06); }
-  50% { transform: translate3d(-9%, -6%, 0) scale(0.95); }
-  100% { transform: translate3d(7%, 5%, 0) scale(1.06); }
+  0%   { transform: translate3d(24%, 20%, 0)   scale(1.12) rotate(0deg); }
+  33%  { transform: translate3d(-24%, 24%, 0)  scale(0.90) rotate(-18deg); }
+  66%  { transform: translate3d(-16%, -22%, 0) scale(1.26) rotate(14deg); }
+  100% { transform: translate3d(24%, 20%, 0)   scale(1.12) rotate(0deg); }
 }
 
 @keyframes nsh-ambient-drift-c {
-  0% { transform: translate3d(-4%, 8%, 0) scale(0.98); }
-  50% { transform: translate3d(6%, -7%, 0) scale(1.1); }
-  100% { transform: translate3d(-4%, 8%, 0) scale(0.98); }
+  0%   { transform: translate3d(-14%, 24%, 0)  scale(0.96) rotate(0deg); }
+  40%  { transform: translate3d(28%, -20%, 0)  scale(1.22) rotate(22deg); }
+  75%  { transform: translate3d(-26%, -10%, 0) scale(1.08) rotate(-14deg); }
+  100% { transform: translate3d(-14%, 24%, 0)  scale(0.96) rotate(0deg); }
+}
+
+@keyframes nsh-ambient-drift-d {
+  0%   { transform: translate3d(18%, -24%, 0)  scale(1.06) rotate(0deg); }
+  50%  { transform: translate3d(-24%, 18%, 0)  scale(1.28) rotate(-24deg); }
+  100% { transform: translate3d(18%, -24%, 0)  scale(1.06) rotate(0deg); }
+}
+
+@keyframes nsh-ambient-drift-e {
+  0%   { transform: translate3d(-16%, -10%, 0) scale(0.94); opacity: 0.72; }
+  50%  { transform: translate3d(20%, 16%, 0)   scale(1.26); opacity: 1.00; }
+  100% { transform: translate3d(-16%, -10%, 0) scale(0.94); opacity: 0.72; }
+}
+
+.nsh-ambient-sheen {
+  animation: nsh-ambient-sheen-spin 18s linear infinite;
+  transition: background 700ms ease, opacity 700ms ease;
+  will-change: transform;
 }
 
 .nsh-ambient-blob-a {
-  animation: nsh-ambient-drift-a 22s ease-in-out infinite;
-  transition: background-color 850ms ease, opacity 850ms ease;
+  animation: nsh-ambient-drift-a 9.5s ease-in-out infinite;
+  transition: background 700ms ease, opacity 600ms ease;
+  will-change: transform;
 }
 
 .nsh-ambient-blob-b {
-  animation: nsh-ambient-drift-b 28s ease-in-out infinite;
-  transition: background-color 850ms ease, opacity 850ms ease;
+  animation: nsh-ambient-drift-b 12.5s ease-in-out infinite;
+  transition: background 700ms ease, opacity 600ms ease;
+  will-change: transform;
 }
 
 .nsh-ambient-blob-c {
-  animation: nsh-ambient-drift-c 25s ease-in-out infinite;
-  transition: background-color 850ms ease, opacity 850ms ease;
+  animation: nsh-ambient-drift-c 11s ease-in-out infinite;
+  transition: background 700ms ease, opacity 600ms ease;
+  will-change: transform;
+}
+
+.nsh-ambient-blob-d {
+  animation: nsh-ambient-drift-d 14s ease-in-out infinite;
+  transition: background 700ms ease, opacity 600ms ease;
+  will-change: transform;
+}
+
+.nsh-ambient-blob-e {
+  animation: nsh-ambient-drift-e 10.5s ease-in-out infinite;
+  transition: background 700ms ease, opacity 600ms ease;
+  will-change: transform;
+}
+
+.nsh-ambient-calm {
+  animation-duration: 34s !important;
+  opacity: 0.80;
 }
 
 .nsh-ambient-paused {
-  animation-play-state: paused !important;
+  animation: none !important;
+}
+
+.nsh-lyric-inactive {
+  filter: blur(2.4px);
+  transition: filter 220ms ease, opacity 220ms ease;
+}
+
+.nsh-lyric-inactive:hover,
+.nsh-lyric-inactive:focus-visible {
+  filter: blur(0px);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .host-spin,
+  .nsh-ambient-sheen,
   .nsh-ambient-blob-a,
   .nsh-ambient-blob-b,
-  .nsh-ambient-blob-c {
+  .nsh-ambient-blob-c,
+  .nsh-ambient-blob-d,
+  .nsh-ambient-blob-e {
     animation: none !important;
   }
   .host-transition {

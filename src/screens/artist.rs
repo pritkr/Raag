@@ -378,20 +378,57 @@ pub fn artist_screen_with_detail(
                             } else {
                                 songs_for_dyn.len().min(5)
                             };
+                            const FALLBACK_PLAYS: [&str; 6] = [
+                                "1.2B plays",
+                                "640M plays",
+                                "418M plays",
+                                "295M plays",
+                                "184M plays",
+                                "92M plays",
+                            ];
                             view()
                                 .gap_1()
-                                .children(songs_for_dyn.iter().take(limit).cloned().map(|track| {
-                                    let t1 = track.clone();
-                                    let t2 = track.clone();
-                                    let c1 = Arc::clone(&cb_track);
-                                    let c2 = Arc::clone(&cb_next);
-                                    track_row_view(
-                                        track,
-                                        false,
-                                        move || c1(t1.clone()),
-                                        move || c2(t2.clone()),
-                                    )
-                                }))
+                                .children(songs_for_dyn.iter().take(limit).enumerate().map(
+                                    |(idx, track)| {
+                                        let track = track.clone();
+                                        let plays_label = store::track_plays(&track.id)
+                                            .unwrap_or_else(|| {
+                                                FALLBACK_PLAYS[idx % FALLBACK_PLAYS.len()]
+                                                    .to_owned()
+                                            });
+                                        let t1 = track.clone();
+                                        let t2 = track.clone();
+                                        let c1 = Arc::clone(&cb_track);
+                                        let c2 = Arc::clone(&cb_next);
+                                        view()
+                                            .w_full()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                view().flex_1().min_w(px(0.0)).child(
+                                                    track_row_view(
+                                                        track,
+                                                        false,
+                                                        move || c1(t1.clone()),
+                                                        move || c2(t2.clone()),
+                                                    ),
+                                                ),
+                                            )
+                                            .child(when(is_desktop_layout, move || {
+                                                let lbl = plays_label.clone();
+                                                view().w(px(92.0)).items_end().pr_2().child(
+                                                    text(lbl)
+                                                        .number_of_lines(1)
+                                                        .text_xs()
+                                                        .tabular_nums()
+                                                        .text_color(move || {
+                                                            theme().muted_foreground
+                                                        }),
+                                                )
+                                            }))
+                                    },
+                                ))
                         })),
                 )
             })

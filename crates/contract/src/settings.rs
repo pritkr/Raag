@@ -79,6 +79,7 @@ pub enum OfflineQualityPreference {
 pub struct SettingsV1 {
     pub schema_version: u32,
     pub theme: PersistedTheme,
+    pub dynamic_background: bool,
     pub reduced_motion: bool,
     pub sponsorblock_enabled: bool,
     pub sponsorblock_categories: Vec<String>,
@@ -106,6 +107,7 @@ impl Default for SettingsV1 {
         Self {
             schema_version: 1,
             theme: PersistedTheme::System,
+            dynamic_background: true,
             reduced_motion: false,
             sponsorblock_enabled: true,
             sponsorblock_categories: vec!["music_offtopic".into(), "sponsor".into()],
