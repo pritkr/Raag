@@ -13,6 +13,11 @@ Targets Android API 26+ (`compileSdk = 35`, `targetSdk = 35`, `arm64-v8a`), pair
   - `WebViewSignInActivity.kt` — Ephemeral Google Sign-In WebView (`; wv` / `Version/X.Y` UA stripping, cookie capture to Rust, immediate wipe/destroy).
   - `BotGuardAttestationBridge.kt` — Hidden ephemeral WebView for zero-setup PO-token attestation (strictly `*.youtube.com`/`*.google.com`/`*.gstatic.com`, no disk persistence/logging).
   - `SafFolderPicker.kt` — Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) persistable read-only folder picker for local music.
+
+## How It Works
+- **JNI & Audio loop:** Rust `AndroidMediaBridge` implements `AudioBackend` by invoking Kotlin `ResonanceNativeBridge` (`@Keep`) via `AndroidBridgeInvoker` (`MockAndroidBridgeInvoker` in desktop tests). Outbound `LoadAndPlay` passes only a `127.0.0.1` `LoopbackProxy` URL + `generation` to `PlaybackForegroundService` (Media3 ExoPlayer), which pipes decoded PCM direct `ByteBuffer`s through `ResonanceDspAudioProcessor` into Rust `DspPipeline` and sends progress/state/media-key opcodes back into Rust channels (`AudioTelemetry` / `MediaCommand`).
+- **Auth, BotGuard, Auto & SAF:** `WebViewSignInActivity` strips `; wv` UA, hands `SAPISID`/`SID` cookies to Rust via `nativeOnAuthCookiesCaptured`, then wipes/destroys the WebView; `AndroidKeystoreAuthStore` encrypts sessions via `KeystoreBridge` (`0o600` fallback). `BotGuardAttestationBridge` runs ephemeral host-allowlisted attestation, `SafFolderPicker` grants persistable read-only URIs, and store updates sync Home/Downloads/Library/Queue into `AndroidAutoBrowseTree`.
+
 - **Security & Contract Gates (`tests/phase4_hardening_and_qa.rs`, `tests/st4_android_jni_contract_test.rs`, `tests/w1e_android_jni_contract_test.rs`, `tests/lt3_auto_casting_test.rs`):** Keep `usesCleartextTraffic="false"` in `AndroidManifest.xml`, cleartext restricted to `127.0.0.1` in `res/xml/network_security_config.xml`, `RECEIVER_NOT_EXPORTED`, `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `.nomedia` in downloads dir, and 1:1 JNI opcodes.
 - **Build, Shrink & Install:**
   ```sh

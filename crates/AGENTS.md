@@ -17,4 +17,10 @@
   - `lyrics/`, `lyrics_enrich.rs`, `sponsorblock/` — Synced lyrics cascade (YTM -> LRCLIB -> Better Lyrics), offline romanization/translation, and `music_offtopic` auto-skip.
   - `updater/`, `integrations.rs`, `palette.rs`, `artwork_gen.rs`, `fixture.rs`, `walking_skeleton.rs` — Ed25519 manifest/SHA-256 downloader/installer; background ListenBrainz/Last.fm/Discord IPC/Stream Deck (`127.0.0.1:28491`); WCAG AA ambient palette extraction; monogram art; deterministic `--fixture` dataset.
 - **`crates/room-relay/` (`resonance-room-relay` binary):** Self-hostable zero-DB in-RAM Listen Together relay (`RESONANCE_RELAY_ADDR`, default `0.0.0.0:8787`), WS (`/v1/rooms/:code/ws`) + HTTP Long-Poll (`/poll`, `/cmd`, `/vote-skip`, `/kick`, `/reaction`), 256-bit `host_secret`, 32 peers/room, 60 msg/min limit, 45s host promotion, 30m idle eviction.
+
+## How It Works
+- **Playback loop:** `PlaybackController` bumps a monotonic `play_generation`, builds a `LoopbackProxy` URL (`http://127.0.0.1:<port>/stream/<id>?itag=...&gen=<n>` or `/local/<id>`), and hands it to `AudioBackend`. Generation-fenced `AudioTelemetry::Progress` drives `PlaybackFsm` (single-shot SponsorBlock skip, 50% next-track resolve, 75% 4-chunk proxy pre-warm, SQLite resume save).
+- **Proxy & acquisition:** `LoopbackProxy` serves completed `OfflineVault` files straight from disk, else 256 KB `ChunkCache` blocks (single-flight range coalescing via `ChunkCoalescer`), cancels stale `?gen=` with `409`, and transparently re-resolves mid-stream `403`s through `HybridMusicProvider` -> `InnerTubeClient` (`ClientMatrix` + circuit breaker -> `QuickJsSolver` `n`/`sig` memo -> `ChainedPoTokenProvider`).
+- **Rooms & casting:** `RoomController` syncs JSON-only control state via `resonance-room-relay` (WS + HTTP Long-Poll fallback, NTP clock sync, 3-zone drift control; peers stream audio independently). `CastManager` pauses local playback and serves a session-scoped, IP-pinned, bearer-token `LanCastRelay` URL to Chromecast/DLNA/AirPlay receivers.
+
 - **Verify:** `cargo test --test core_unit_and_snapshots --test proxy_and_fault_injection --test architecture_gates_v2 --test architecture_v3_verification`

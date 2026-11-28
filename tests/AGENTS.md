@@ -24,3 +24,7 @@ Run targeted suites matching changed subsystems (`cargo test --test <name>`); he
   - Entities, Vault, Auth/Local & Rooms: `h2_differentiation_test`, `w2b_entity_vault_test`, `h3_ecosystem_auth_local_test`, `w2c_auth_local_media_test`, `w2d_listen_together_rooms_test`.
   - PO-Token, Auto-Updater, Android Auto & LAN Casting: `lt1_potoken_config_test`, `w3a_potoken_test`, `lt2_updater_test`, `w3b_updater_test`, `lt3_auto_casting_test`, `w3c_auto_casting_test`.
 - **Web Preview Bridge Tests:** `bunx tsx --test src/previewState.test.ts` (reducer, tree versioning, host error formatting).
+
+## How It Works
+- **Deterministic UI & audio harnesses:** UI suites call `resonance::store::enable_fixture_mode(true)` (skipping `AppEngine` boot and seeding `crates/core/src/fixture.rs`) and drive `nsh_testing::Headless` across Mobile (`390x844`), Compact (`320x640`), and Desktop (`1200x800`) viewports; `nsh_native_audio` injects a recording `nsh_core::audio::AudioBackend` via `EngineConfig::audio`.
+- **Offline isolation:** Proxy, offline-vault, room, updater, and PO-token suites spin up in-process `hyper` loopback servers (and `resonance_room_relay::spawn_relay`), while Android JNI/Keystore suites swap in `MockAndroidBridgeInvoker` and static-check `AndroidManifest.xml` + Kotlin sources—keeping all suites offline except `live_smoke`.
