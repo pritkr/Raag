@@ -170,12 +170,20 @@ impl MockInnerTubeServer {
                                                 "playabilityStatus": { "status": "OK" },
                                                 "streamingData": {
                                                     "expiresInSeconds": "21540",
-                                                    "adaptiveFormats": [{
-                                                        "itag": 251,
-                                                        "mimeType": "audio/webm; codecs=\"opus\"",
-                                                        "bitrate": 160000,
-                                                        "url": player_url,
-                                                    }]
+                                                    "adaptiveFormats": [
+                                                        {
+                                                            "itag": 140,
+                                                            "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                                                            "bitrate": 128000,
+                                                            "url": player_url.clone(),
+                                                        },
+                                                        {
+                                                            "itag": 251,
+                                                            "mimeType": "audio/webm; codecs=\"opus\"",
+                                                            "bitrate": 160000,
+                                                            "url": player_url,
+                                                        }
+                                                    ]
                                                 }
                                             }))
                                         } else {

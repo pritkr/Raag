@@ -228,15 +228,15 @@ fn settings_v1_persists_via_put_metadata_and_survives_clear_all_caches() {
 fn download_action_surface_reflects_queued_downloading_offline_and_failed_states() {
     store::enable_fixture_mode(true);
     let mut app = Headless::start(EngineConfig {
-        viewport: Size::new(Points(1200.0), Points(800.0)),
+        viewport: Size::new(Points(390.0), Points(844.0)),
         ..EngineConfig::new(Root::of::<resonance::App>())
     })
     .unwrap();
 
     app.wait_for("Listen again").unwrap();
-    app.press("id:nav-now-playing").unwrap();
-    app.wait_for("now-playing-download-btn").unwrap();
-    app.press("now-playing-download-btn").unwrap();
+    app.press("id:mini-player-open").unwrap();
+    app.wait_for("id:now-playing-download-btn").unwrap();
+    app.press("id:now-playing-download-btn").unwrap();
     app.wait_for("Offline").unwrap();
 }
 

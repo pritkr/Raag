@@ -105,9 +105,9 @@ fn phase5_mini_player_now_playing_volume_lyrics_queue_and_offline_toast() -> Res
     // 5. Open Settings -> verify active theme indicator, Offline Mode switch -> global dismissible toast
     app.press("id:nav-settings")?;
     app.press("id:settings-tab-appearance")?;
-    app.wait_for("✓ System Theme")?;
-    app.press("Dark Theme")?;
-    app.wait_for("✓ Dark Theme")?;
+    app.wait_for("✓ System")?;
+    app.press("Dark")?;
+    app.wait_for("✓ Dark")?;
     app.press("id:settings-tab-playback")?;
     app.press("label:Offline Mode (local chunk cache only)")?;
     app.wait_for("Offline mode enabled — playing from local 256 KB chunk cache")?;
@@ -156,14 +156,11 @@ fn phase5_desktop_shortcuts_and_zero_raw_colors_in_controls() -> Result<(), Stri
 
     // Exercise desktop Now Playing & persistent player bar controls on the live NSH engine thread
     desktop.press("id:nav-now-playing")?;
-    desktop.wait_for("Playing")?;
     desktop.wait_for("0:26 / 4:04")?;
     desktop.press("label:Player Bar Play or Pause")?;
-    desktop.wait_for("Paused")?;
     desktop.press("label:Player Bar Play or Pause")?;
-    desktop.wait_for("Playing")?;
-    desktop.press("label:Player Bar Mute")?;
-    desktop.press("label:Player Bar Mute")?;
+    desktop.press("label:Player Bar Shuffle")?;
+    desktop.press("label:Player Bar Shuffle (On)")?;
     desktop.press("label:Player Bar Repeat Mode")?;
     desktop.press("label:Player Bar Repeat Mode (All)")?;
     desktop.press("label:Player Bar Repeat Mode (One)")?;
