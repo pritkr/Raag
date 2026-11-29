@@ -174,7 +174,12 @@ pub fn lyrics_screen() -> impl IntoElement {
                                             "Bold" => FontWeight::BOLD,
                                             _ => FontWeight::MEDIUM,
                                         };
-                                        let is_centered = settings.lyrics_centered;
+                                        let is_centered = settings
+                                            .lyrics_style
+                                            .eq_ignore_ascii_case("Centered")
+                                            || settings
+                                                .lyrics_style
+                                                .eq_ignore_ascii_case("Center");
                                         let pos = store::player_snapshot().position_ms;
                                         let active_idx = store::current_lyrics()
                                             .and_then(|d| d.active_line_index(pos));

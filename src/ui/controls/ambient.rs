@@ -231,6 +231,56 @@ pub fn latest_ambient_snapshot() -> AmbientBackdropSnapshot {
     ambient_mirror().read().map(|g| *g).unwrap_or_default()
 }
 
+/// Thread-safe playback clock & toast snapshot mirrored from the NSH engine thread for preview hosts.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewTelemetrySnapshot {
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub rate: f32,
+    pub is_playing: bool,
+    pub toast_key: Option<String>,
+}
+
+fn telemetry_mirror() -> &'static std::sync::RwLock<PreviewTelemetrySnapshot> {
+    static MIRROR: OnceLock<std::sync::RwLock<PreviewTelemetrySnapshot>> = OnceLock::new();
+    MIRROR.get_or_init(|| {
+        std::sync::RwLock::new(PreviewTelemetrySnapshot {
+            rate: 1.0,
+            ..PreviewTelemetrySnapshot::default()
+        })
+    })
+}
+
+pub fn latest_preview_telemetry() -> PreviewTelemetrySnapshot {
+    telemetry_mirror()
+        .read()
+        .map(|g| g.clone())
+        .unwrap_or(PreviewTelemetrySnapshot {
+            rate: 1.0,
+            ..PreviewTelemetrySnapshot::default()
+        })
+}
+
+fn update_preview_telemetry(
+    position_ms: u64,
+    duration_ms: u64,
+    rate: f32,
+    is_playing: bool,
+    toast_key: Option<String>,
+) {
+    if let Ok(mut guard) = telemetry_mirror().write() {
+        guard.position_ms = position_ms;
+        guard.duration_ms = duration_ms;
+        guard.rate = if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            1.0
+        };
+        guard.is_playing = is_playing;
+        guard.toast_key = toast_key;
+    }
+}
+
 fn theme_choice_override(choice: store::ThemeChoice) -> Option<&'static str> {
     match choice {
         store::ThemeChoice::Light => Some("light"),
@@ -406,6 +456,27 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
     let blend = animated_value(1.0);
     let intensity = animated_value(if initial_immersive { 1.0 } else { 0.72 });
     let last_immersive = signal(initial_immersive);
+
+    let initial_snap = store::player_snapshot();
+    update_preview_telemetry(
+        initial_snap.position_ms,
+        initial_snap.duration_ms,
+        store::playback_speed_config().speed,
+        initial_snap.state.is_playing(),
+        store::status_banner(),
+    );
+    effect(move || {
+        let snap = store::player_snapshot();
+        let speed = store::playback_speed_config().speed;
+        let toast_key = store::status_banner();
+        update_preview_telemetry(
+            snap.position_ms,
+            snap.duration_ms,
+            speed,
+            snap.state.is_playing(),
+            toast_key,
+        );
+    });
 
     let blend_effect = blend.clone();
     let intensity_effect = intensity.clone();

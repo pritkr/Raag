@@ -74,6 +74,16 @@ export interface NshAmbientPayload {
   isPlaying: boolean;
 }
 
+export interface NshPlaybackTelemetry {
+  positionMs: number;
+  durationMs: number;
+  rate: number;
+  isPlaying: boolean;
+  serverTimeMs: number;
+  hasToast: boolean;
+  toastKey: string | null;
+}
+
 export interface NshTreeResponse {
   version: number;
   engine: string;
@@ -84,6 +94,7 @@ export interface NshTreeResponse {
   apkAvailable: boolean;
   apkSizeBytes: number;
   ambient?: NshAmbientPayload;
+  playback?: NshPlaybackTelemetry;
   root: NshNode | null;
 }
 
@@ -97,7 +108,7 @@ export function formatHostError(status: number, rawBody: string): string {
     try {
       const parsed = JSON.parse(trimmed) as { error?: string; detail?: string };
       if (status === 503) {
-        return 'The Pure Rust NSH preview engine is still starting up. Wait a moment or select Retry Connection.';
+        return 'Raag is still starting up. Wait a moment or select Retry Connection.';
       }
       if (parsed.error && typeof parsed.error === 'string') {
         const clean = parsed.error.trim().replace(/\.+$/, '');
@@ -278,6 +289,14 @@ export function computeDragVelocityPxMs(samples: readonly DragSample[]): number 
 }
 
 /**
+ * Apple WWDC exponential deceleration projection (`d = 0.998` default, `v` in px/ms).
+ */
+export function projectMomentumPx(velocityPxMs: number, decel = 0.998): number {
+  if (!Number.isFinite(velocityPxMs) || velocityPxMs === 0) return 0;
+  return (velocityPxMs * decel) / (1 - decel);
+}
+
+/**
  * Decides whether releasing a pointer-captured sheet drag should dismiss it based on
  * either committed travel distance (> 96px) or deliberate downward flick velocity (> 0.11 px/ms).
  */
@@ -305,6 +324,8 @@ export function overlayAnimationClass(
       return 'nsh-popover-enter nsh-popover-from-top';
     case 'global-status-toast':
       return 'nsh-toast-enter';
+    case 'desktop-side-panel':
+      return 'nsh-drawer-right';
     case 'modal-sheet-panel':
       return isPhoneViewport
         ? 'nsh-drawer-mobile'
@@ -475,5 +496,36 @@ export function opticalTypeMetrics(fontPx: number): OpticalTypeMetrics {
   if (fontPx >= 13) return { lineHeight: 1.45, letterSpacing: '0em' };
   return { lineHeight: 1.35, letterSpacing: '0.015em' };
 }
+
+/**
+ * Formats a scrub hover/drag preview position in milliseconds into crisp tabular `m:ss` or `h:mm:ss`.
+ */
+export function formatScrubTimestamp(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0:00';
+  const totalSeconds = Math.floor(ms / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+/**
+ * Extrapolates live playback progress ratio `[0, 1]` smoothly between server ticks
+ * so progress bars animate via GPU `scaleX()` at 60/120fps without React state churn.
+ */
+export function extrapolateProgressRatio(
+  playback: Pick<NshPlaybackTelemetry, 'positionMs' | 'durationMs' | 'rate' | 'isPlaying'> | null | undefined,
+  elapsedSinceSyncMs: number,
+): number {
+  if (!playback || playback.durationMs <= 0) return 0;
+  const clampedElapsed = Math.max(0, Math.min(5000, elapsedSinceSyncMs));
+  const rate = playback.isPlaying ? Math.max(0.25, Math.min(3.0, playback.rate || 1)) : 0;
+  const estMs = playback.positionMs + clampedElapsed * rate;
+  return Math.max(0, Math.min(1, estMs / playback.durationMs));
+}
+
 
 

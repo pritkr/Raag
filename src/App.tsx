@@ -9,10 +9,13 @@ import {
   INITIAL_PREVIEW_STATE,
   clampBackdropBlurPx,
   computeDragVelocityPxMs,
+  extrapolateProgressRatio,
   formatHostError,
+  formatScrubTimestamp,
   opticalTypeMetrics,
   overlayAnimationClass,
   previewReducer,
+  projectMomentumPx,
   resolveAmbientPlaybackRate,
   resolveInputHints,
   resolveScrollPolicy,
@@ -423,13 +426,14 @@ function NshNodeView({
 }: NodeViewProps) {
   const [draft, setDraft] = useState(node.inputValue);
   const scrollRaf = useRef<number | null>(null);
+  const sheetOverlayRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
     startY: number;
+    panelHeight: number;
+    committed: boolean;
     samples: DragSample[];
   } | null>(null);
-  const [dragOffsetY, setDragOffsetY] = useState(0);
-  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
 
   useEffect(() => {
     setDraft(node.inputValue);
@@ -612,6 +616,7 @@ function NshNodeView({
               : computedLineHeight,
           letterSpacing: optical.letterSpacing,
           fontOpticalSizing: 'auto',
+          textWrap: baseFontPx >= 20 ? 'balance' : undefined,
           ...clampStyle,
         }}
       >
@@ -763,6 +768,7 @@ function NshNodeView({
 
   return (
     <div
+      ref={isSwipeableSheet ? sheetOverlayRef : undefined}
       data-testid={node.testId ?? undefined}
       data-frosted-glass={useBackdropBlur ? 'true' : undefined}
       role={
@@ -789,18 +795,33 @@ function NshNodeView({
               if (target?.closest('button, input, textarea, select, a, [role="button"]')) {
                 return;
               }
+              const overlayEl = sheetOverlayRef.current;
+              const panelEl = overlayEl?.querySelector<HTMLElement>(
+                '[data-testid="modal-sheet-panel"]',
+              );
               try {
                 e.currentTarget.setPointerCapture(e.pointerId);
               } catch {
-                // Synthetic pointer events in tests may not support capture
+                // Synthetic pointer events may not support capture
+              }
+              if (panelEl) {
+                panelEl.style.transition = 'none';
+              }
+              if (overlayEl) {
+                overlayEl.style.transition = 'none';
               }
               const now = performance.now();
+              const panelHeight = Math.max(
+                240,
+                panelEl?.getBoundingClientRect().height || node.h * 0.55,
+              );
               dragStateRef.current = {
                 pointerId: e.pointerId,
                 startY: e.clientY,
+                panelHeight,
+                committed: false,
                 samples: [{ y: e.clientY, t: now }],
               };
-              setIsDraggingSheet(true);
             }
           : undefined
       }
@@ -809,13 +830,32 @@ function NshNodeView({
           ? (e) => {
               const st = dragStateRef.current;
               if (!st || st.pointerId !== e.pointerId) return;
+              const rawDelta = e.clientY - st.startY;
+              if (!st.committed && Math.abs(rawDelta) < 8) return;
+              st.committed = true;
+
               const now = performance.now();
               st.samples.push({ y: e.clientY, t: now });
               if (st.samples.length > 6) {
                 st.samples.shift();
               }
-              const rawDelta = e.clientY - st.startY;
-              setDragOffsetY(rubberBandOffset(rawDelta, Math.max(240, node.h)));
+              const offsetY = rubberBandOffset(rawDelta, st.panelHeight);
+              const overlayEl = sheetOverlayRef.current;
+              const panelEl = overlayEl?.querySelector<HTMLElement>(
+                '[data-testid="modal-sheet-panel"]',
+              );
+              if (panelEl) {
+                panelEl.style.transform = `translate3d(0, ${offsetY.toFixed(1)}px, 0)`;
+              } else if (overlayEl) {
+                overlayEl.style.transform = `translate3d(0, ${offsetY.toFixed(1)}px, 0)`;
+              }
+              if (overlayEl && offsetY > 0) {
+                const scrimAlpha = Math.max(
+                  0.35,
+                  1 - offsetY / (st.panelHeight * 1.15),
+                );
+                overlayEl.style.opacity = scrimAlpha.toFixed(3);
+              }
             }
           : undefined
       }
@@ -825,7 +865,6 @@ function NshNodeView({
               const st = dragStateRef.current;
               if (!st || st.pointerId !== e.pointerId) return;
               dragStateRef.current = null;
-              setIsDraggingSheet(false);
               try {
                 if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                   e.currentTarget.releasePointerCapture(e.pointerId);
@@ -838,13 +877,32 @@ function NshNodeView({
                 ...st.samples,
                 { y: e.clientY, t: performance.now() },
               ]);
-              if (shouldDismissSheetWithVelocity(rawDelta, velocity)) {
+              const projectedY =
+                Math.max(0, rawDelta) + projectMomentumPx(Math.max(0, velocity), 0.998);
+              const shouldDismiss =
+                st.committed &&
+                (shouldDismissSheetWithVelocity(rawDelta, velocity) ||
+                  projectedY > st.panelHeight * 0.42);
+
+              const overlayEl = sheetOverlayRef.current;
+              const panelEl = overlayEl?.querySelector<HTMLElement>(
+                '[data-testid="modal-sheet-panel"]',
+              );
+              if (shouldDismiss) {
                 const closeId = findCloseButtonId(node);
                 if (closeId !== null) {
                   onPress(closeId);
                 }
               }
-              setDragOffsetY(0);
+              if (panelEl) {
+                panelEl.style.transition = 'transform 260ms var(--ease-drawer)';
+                panelEl.style.transform = '';
+              }
+              if (overlayEl) {
+                overlayEl.style.transition = 'opacity 220ms var(--ease-out)';
+                overlayEl.style.opacity = String(node.opacity);
+                overlayEl.style.transform = '';
+              }
             }
           : undefined
       }
@@ -854,8 +912,19 @@ function NshNodeView({
               const st = dragStateRef.current;
               if (!st || st.pointerId !== e.pointerId) return;
               dragStateRef.current = null;
-              setIsDraggingSheet(false);
-              setDragOffsetY(0);
+              const overlayEl = sheetOverlayRef.current;
+              const panelEl = overlayEl?.querySelector<HTMLElement>(
+                '[data-testid="modal-sheet-panel"]',
+              );
+              if (panelEl) {
+                panelEl.style.transition = 'transform 260ms var(--ease-drawer)';
+                panelEl.style.transform = '';
+              }
+              if (overlayEl) {
+                overlayEl.style.transition = 'opacity 220ms var(--ease-out)';
+                overlayEl.style.opacity = String(node.opacity);
+                overlayEl.style.transform = '';
+              }
             }
           : undefined
       }
@@ -885,16 +954,6 @@ function NshNodeView({
         ...baseStyle,
         cursor: node.pressable ? 'pointer' : undefined,
         touchAction: isSwipeableSheet ? 'none' : undefined,
-        opacity:
-          isSwipeableSheet && dragOffsetY > 0
-            ? Math.max(0.45, 1 - dragOffsetY / Math.max(260, node.h * 1.15))
-            : baseStyle.opacity,
-        transform:
-          dragOffsetY !== 0 ? `translateY(${dragOffsetY.toFixed(1)}px)` : undefined,
-        transition:
-          isSwipeableSheet && !isDraggingSheet
-            ? 'transform 260ms var(--ease-drawer), opacity 220ms var(--ease-out)'
-            : undefined,
       }}
     >
       {renderChildren()}
@@ -981,16 +1040,26 @@ export default function App() {
   const busy = preview.inFlightCount > 0;
   const inFlightRef = useRef(preview.inFlightCount);
   const treeVersionRef = useRef<number>(tree?.version ?? -1);
+  const stageRootRef = useRef<HTMLDivElement | null>(null);
+  const scrubTooltipRef = useRef<HTMLDivElement | null>(null);
+  const treeReceivedAtRef = useRef<number>(
+    typeof performance !== 'undefined' ? performance.now() : 0,
+  );
   inFlightRef.current = preview.inFlightCount;
+  if (tree && tree.version !== treeVersionRef.current) {
+    treeReceivedAtRef.current =
+      typeof performance !== 'undefined' ? performance.now() : 0;
+  }
   treeVersionRef.current = tree?.version ?? -1;
 
-  // Keep live playback clock, synced lyrics, and auto-advance transitions in sync
-  // while a song is playing, without dispatching redundant state updates or racing inputs.
-  const isPlayingLive = Boolean(tree?.ambient?.isPlaying);
+  // Replace blind 300ms HTTP polling with live Server-Sent Events push from nsh_preview.
   useEffect(() => {
-    if (!isPlayingLive) return;
+    if (typeof EventSource === 'undefined') return;
     let cancelled = false;
-    const poll = async () => {
+    let es: EventSource | null = null;
+    let reconnectTimer: number | null = null;
+
+    const pullLatest = async () => {
       if (cancelled || inFlightRef.current > 0) return;
       const seq = ++reqSeqRef.current;
       try {
@@ -999,20 +1068,118 @@ export default function App() {
         const data: NshTreeResponse = await res.json();
         if (cancelled) return;
         if (data.version !== treeVersionRef.current) {
+          treeReceivedAtRef.current = performance.now();
           dispatch({ type: 'tree_received', seq, tree: data });
         }
       } catch {
-        // Transient network hiccup; ignore on background poll
+        // Ignore transient reconnect fetch failures
       }
     };
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 300);
+
+    const connect = () => {
+      if (cancelled) return;
+      es = new EventSource('/api/nsh/events');
+      es.onmessage = (event) => {
+        if (cancelled) return;
+        try {
+          const msg = JSON.parse(event.data) as {
+            version?: number;
+            refresh?: boolean;
+          };
+          if (
+            msg.refresh ||
+            (typeof msg.version === 'number' && msg.version !== treeVersionRef.current)
+          ) {
+            void pullLatest();
+          }
+        } catch {
+          void pullLatest();
+        }
+      };
+      es.onerror = () => {
+        es?.close();
+        es = null;
+        if (!cancelled && reconnectTimer === null) {
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+          }, 2500);
+        }
+      };
+    };
+
+    connect();
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      es?.close();
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
     };
-  }, [isPlayingLive]);
+  }, []);
+
+  // Sync browser prefers-reduced-motion automatically with the Pure Rust NSH store (#19).
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncReduced = (matches: boolean) => {
+      void sendAction('/api/nsh/config', { reducedMotion: matches });
+    };
+    if (mq.matches) {
+      syncReduced(true);
+    }
+    const onChange = (e: MediaQueryListEvent) => syncReduced(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [sendAction]);
+
+  // 4000ms auto-dismiss timer for global status toasts, paused while hovered (#18).
+  const toastKey = tree?.playback?.toastKey ?? null;
+  useEffect(() => {
+    if (!toastKey) return;
+    let remainingMs = 4000;
+    let startedAt = performance.now();
+    let timerId: number | null = null;
+    let hovered = false;
+
+    const schedule = () => {
+      startedAt = performance.now();
+      timerId = window.setTimeout(() => {
+        timerId = null;
+        void sendAction('/api/nsh/dismiss-toast', {});
+      }, remainingMs);
+    };
+
+    const onPointerOver = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!hovered && target?.closest('[data-testid="global-status-toast"]')) {
+        hovered = true;
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          timerId = null;
+          remainingMs = Math.max(400, remainingMs - (performance.now() - startedAt));
+        }
+      }
+    };
+    const onPointerOut = (e: PointerEvent) => {
+      const related = e.relatedTarget as HTMLElement | null;
+      if (hovered && !related?.closest('[data-testid="global-status-toast"]')) {
+        hovered = false;
+        schedule();
+      }
+    };
+
+    schedule();
+    document.addEventListener('pointerover', onPointerOver);
+    document.addEventListener('pointerout', onPointerOut);
+    return () => {
+      if (timerId !== null) window.clearTimeout(timerId);
+      document.removeEventListener('pointerover', onPointerOver);
+      document.removeEventListener('pointerout', onPointerOut);
+    };
+  }, [toastKey, sendAction]);
 
   const device: PreviewDevice = tree?.device ?? 'android';
   const isPhone = device === 'android' || device === 'compact';
@@ -1022,6 +1189,96 @@ export default function App() {
     : null;
   const nextThemeLabel = scheme === 'dark' ? 'Light theme' : 'Dark theme';
   const stageGlow = resolveStageGlow(scheme, tree?.ambient);
+
+  // 60fps GPU compositor scaleX extrapolation for playback progress fills (#9).
+  const playback = tree?.playback;
+  const reducedMotionActive = Boolean(tree?.ambient?.reducedMotion);
+  useEffect(() => {
+    if (!playback || !playback.isPlaying || playback.durationMs <= 0 || reducedMotionActive || IS_HEADLESS_BROWSER) {
+      return;
+    }
+    const baseRatio = Math.max(0, Math.min(1, playback.positionMs / playback.durationMs));
+    let rafId = 0;
+
+    const tick = () => {
+      const rootEl = stageRootRef.current;
+      if (rootEl) {
+        const elapsed = performance.now() - treeReceivedAtRef.current;
+        const liveRatio = extrapolateProgressRatio(playback, elapsed);
+        const fills = rootEl.querySelectorAll<HTMLElement>(
+          isPhone
+            ? '[data-testid="floating-miniplayer-progress-fill"], [data-testid="mini-player-progress"]'
+            : '[data-testid="floating-miniplayer-progress-fill"]',
+        );
+        for (const el of fills) {
+          if (baseRatio > 0.005) {
+            const scale = Math.min(1 / baseRatio, Math.max(1, liveRatio / baseRatio));
+            el.style.transformOrigin = 'left center';
+            el.style.transform = `scaleX(${scale.toFixed(4)})`;
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      const rootEl = stageRootRef.current;
+      if (rootEl) {
+        const fills = rootEl.querySelectorAll<HTMLElement>(
+          '[data-testid="floating-miniplayer-progress-fill"], [data-testid="mini-player-progress"]',
+        );
+        for (const el of fills) {
+          el.style.transform = '';
+        }
+      }
+    };
+  }, [playback, isPhone, reducedMotionActive]);
+
+  // 1:1 floating hover/scrub timestamp tooltip on desktop seek bar — zero React re-renders (#8).
+  useEffect(() => {
+    const rootEl = stageRootRef.current;
+    const tipEl = scrubTooltipRef.current;
+    if (!rootEl || !tipEl) return;
+
+    const durationMs = playback?.durationMs ?? 0;
+    const hide = () => {
+      tipEl.style.opacity = '0';
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (isPhone || durationMs <= 0) {
+        hide();
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const bar = target?.closest<HTMLElement>('[data-testid="mini-player-progress"]');
+      if (!bar) {
+        hide();
+        return;
+      }
+      const rect = bar.getBoundingClientRect();
+      if (rect.width <= 0) {
+        hide();
+        return;
+      }
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const hoverMs = ratio * durationMs;
+      tipEl.textContent = formatScrubTimestamp(hoverMs);
+      const clampedX = Math.max(rect.left + 26, Math.min(rect.right - 26, e.clientX));
+      tipEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${(rect.top - 30).toFixed(1)}px, 0) translateX(-50%)`;
+      tipEl.style.opacity = '1';
+    };
+
+    rootEl.addEventListener('pointermove', onMove);
+    rootEl.addEventListener('pointerleave', hide);
+    return () => {
+      rootEl.removeEventListener('pointermove', onMove);
+      rootEl.removeEventListener('pointerleave', hide);
+      hide();
+    };
+  }, [playback?.durationMs, isPhone]);
 
   // Keep mobile browser status bar & color-scheme synced with live theme and cover-art ambient base
   useEffect(() => {
@@ -1196,6 +1453,7 @@ export default function App() {
             }
           >
             <div
+              ref={stageRootRef}
               style={{
                 width: tree.width,
                 height: tree.height,
@@ -1274,9 +1532,15 @@ export default function App() {
             aria-live="polite"
             className="text-xs text-[var(--host-muted-fg)]"
           >
-            Booting Pure Rust NSH Engine…
+            Starting Raag…
           </div>
         )}
+        <div
+          ref={scrubTooltipRef}
+          className="nsh-scrub-tooltip"
+          aria-hidden="true"
+          data-testid="seek-scrub-tooltip"
+        />
       </main>
     </div>
   );

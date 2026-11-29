@@ -44,6 +44,7 @@ html {
   background-color: var(--host-bg);
   font-family: var(--font-raag-sans);
   font-optical-sizing: auto;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -266,13 +267,52 @@ body {
   transform-origin: center center;
 }
 
+@keyframes nsh-drawer-in-right {
+  0% {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
 .nsh-drawer-mobile {
   animation: nsh-drawer-up 360ms var(--ease-drawer) both;
   will-change: transform, opacity;
 }
 
+.nsh-drawer-right {
+  animation: nsh-drawer-in-right 220ms var(--ease-drawer) both;
+  will-change: transform, opacity;
+}
+
 .nsh-toast-enter {
   animation: nsh-toast-in 400ms var(--ease-out) both;
+  will-change: transform, opacity;
+}
+
+.nsh-scrub-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  pointer-events: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--host-fg);
+  background: rgba(18, 17, 16, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  opacity: 0;
+  transition: opacity 110ms var(--ease-out);
   will-change: transform, opacity;
 }
 
@@ -289,6 +329,7 @@ body {
   .nsh-ambient-blob-d,
   .nsh-popover-enter,
   .nsh-drawer-mobile,
+  .nsh-drawer-right,
   .nsh-toast-enter {
     animation: none !important;
   }

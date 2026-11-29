@@ -168,122 +168,145 @@ fn collection_detail_view() -> impl IntoElement {
                                                 .text_xs()
                                                 .text_color(move || theme().muted_foreground),
                                         )
-                                        // Primary action pills row
-                                        .child(
+                                        // Primary action row: Play + Shuffle + Save + clean `···` overflow disclosure
+                                        .child({
+                                            let more_open = signal(false);
+                                            let tracks_dl = playlist.tracks.clone();
+                                            let title_copy = playlist.title.clone();
                                             view()
                                                 .pt_2()
-                                                .flex_row()
-                                                .flex_wrap()
-                                                .items_center()
                                                 .gap_2()
-                                                .child(hero_pill_button(
-                                                    "Play",
-                                                    Some(IconKind::Play),
+                                                .child(
+                                                    view()
+                                                        .flex_row()
+                                                        .flex_wrap()
+                                                        .items_center()
+                                                        .gap_2()
+                                                        .child(hero_pill_button(
+                                                            "Play",
+                                                            Some(IconKind::Play),
+                                                            move || {
+                                                                store::play_queue(
+                                                                    tracks_for_play_all.clone(),
+                                                                    0,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child(glass_pill_button(
+                                                            "Shuffle",
+                                                            Some(IconKind::Shuffle),
+                                                            move || {
+                                                                store::play_all_shuffled(
+                                                                    tracks_for_shuffle.clone(),
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child(glass_pill_button(
+                                                            if is_pinned {
+                                                                "In library"
+                                                            } else {
+                                                                "Save to library"
+                                                            },
+                                                            None,
+                                                            move || {
+                                                                if is_pinned {
+                                                                    store::unpin_collection(
+                                                                        &pin_id,
+                                                                    );
+                                                                    store::set_status_banner(
+                                                                        "Removed playlist from offline library",
+                                                                    );
+                                                                } else {
+                                                                    store::pin_collection(
+                                                                        dl_id.clone(),
+                                                                        PinnedCollectionKind::Playlist,
+                                                                        dl_title.clone(),
+                                                                        dl_sub.clone(),
+                                                                        dl_art.clone(),
+                                                                        tracks_for_download.clone(),
+                                                                    );
+                                                                    store::set_status_banner(
+                                                                        "Saved playlist to library",
+                                                                    );
+                                                                }
+                                                            },
+                                                        ))
+                                                        .child(svg_icon_button(
+                                                            IconKind::MoreHorizontal,
+                                                            16.0,
+                                                            if desktop {
+                                                                38.0
+                                                            } else {
+                                                                MOBILE_MIN_TOUCH_TARGET
+                                                            },
+                                                            "More playlist actions",
+                                                            true,
+                                                            move || theme().foreground,
+                                                            move || {
+                                                                more_open.set(
+                                                                    !more_open.get_untracked(),
+                                                                );
+                                                            },
+                                                        )),
+                                                )
+                                                .child(when(
+                                                    move || more_open.get(),
                                                     move || {
-                                                        store::play_queue(
-                                                            tracks_for_play_all.clone(),
-                                                            0,
-                                                        );
+                                                        let tracks_radio = tracks_for_radio.clone();
+                                                        let r_title = radio_title.clone();
+                                                        let tracks_for_dl = tracks_dl.clone();
+                                                        let copy_t = title_copy.clone();
+                                                        view()
+                                                            .flex_row()
+                                                            .flex_wrap()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(glass_pill_button(
+                                                                "Start Radio",
+                                                                Some(IconKind::Radio),
+                                                                move || {
+                                                                    more_open.set(false);
+                                                                    store::set_autoplay_radio(true);
+                                                                    store::play_queue(
+                                                                        tracks_radio.clone(),
+                                                                        0,
+                                                                    );
+                                                                    store::set_status_banner(
+                                                                        format!(
+                                                                            "Radio started from {}",
+                                                                            quote_term(&r_title)
+                                                                        ),
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(glass_pill_button(
+                                                                "Download",
+                                                                Some(IconKind::Download),
+                                                                move || {
+                                                                    more_open.set(false);
+                                                                    for t in
+                                                                        tracks_for_dl.iter().cloned()
+                                                                    {
+                                                                        store::enqueue_download(t);
+                                                                    }
+                                                                    store::set_status_banner(
+                                                                        "Queued playlist tracks for offline download",
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(glass_pill_button(
+                                                                "Copy title",
+                                                                Some(IconKind::Link),
+                                                                move || {
+                                                                    more_open.set(false);
+                                                                    store::copy_text_to_clipboard(
+                                                                        "playlist", &copy_t,
+                                                                    );
+                                                                },
+                                                            ))
                                                     },
                                                 ))
-                                                .child(glass_pill_button(
-                                                    "Shuffle",
-                                                    Some(IconKind::Shuffle),
-                                                    move || {
-                                                        store::play_all_shuffled(
-                                                            tracks_for_shuffle.clone(),
-                                                        );
-                                                    },
-                                                ))
-                                                .child(glass_pill_button(
-                                                    "Radio",
-                                                    Some(IconKind::Radio),
-                                                    move || {
-                                                        store::set_autoplay_radio(true);
-                                                        store::play_queue(
-                                                            tracks_for_radio.clone(),
-                                                            0,
-                                                        );
-                                                        store::set_status_banner(format!(
-                                                            "Radio started from {}",
-                                                            quote_term(&radio_title)
-                                                        ));
-                                                    },
-                                                )),
-                                        )
-                                        // Secondary library/download pills row
-                                        .child(
-                                            view()
-                                                .pt_1()
-                                                .flex_row()
-                                                .flex_wrap()
-                                                .items_center()
-                                                .gap_2()
-                                                .child(glass_pill_button(
-                                                    if is_pinned {
-                                                        "Remove from library"
-                                                    } else {
-                                                        "Save to library"
-                                                    },
-                                                    None,
-                                                    move || {
-                                                        if is_pinned {
-                                                            store::unpin_collection(&pin_id);
-                                                            store::set_status_banner(
-                                                                "Removed playlist from offline library",
-                                                            );
-                                                        } else {
-                                                            store::pin_collection(
-                                                                dl_id.clone(),
-                                                                PinnedCollectionKind::Playlist,
-                                                                dl_title.clone(),
-                                                                dl_sub.clone(),
-                                                                dl_art.clone(),
-                                                                tracks_for_download.clone(),
-                                                            );
-                                                            store::set_status_banner(
-                                                                "Saved playlist to library",
-                                                            );
-                                                        }
-                                                    },
-                                                ))
-                                                .child(glass_pill_button(
-                                                    "Download",
-                                                    Some(IconKind::Download),
-                                                    {
-                                                        let tracks_dl = playlist.tracks.clone();
-                                                        move || {
-                                                            for t in tracks_dl.iter().cloned() {
-                                                                store::enqueue_download(t);
-                                                            }
-                                                            store::set_status_banner(
-                                                                "Queued playlist tracks for offline download",
-                                                            );
-                                                        }
-                                                    },
-                                                ))
-                                                .child(svg_icon_button(
-                                                    IconKind::MoreVertical,
-                                                    16.0,
-                                                    if desktop {
-                                                        38.0
-                                                    } else {
-                                                        MOBILE_MIN_TOUCH_TARGET
-                                                    },
-                                                    "Playlist options",
-                                                    true,
-                                                    move || theme().foreground,
-                                                    {
-                                                        let title_copy = playlist.title.clone();
-                                                        move || {
-                                                            store::copy_text_to_clipboard(
-                                                                "playlist",
-                                                                &title_copy,
-                                                            );
-                                                        }
-                                                    },
-                                                )),
-                                        )
+                                        })
                                         // Sort + Find in this list row
                                         .child(
                                             view()

@@ -19,16 +19,20 @@ mod host {
     use std::convert::Infallible;
     use std::net::SocketAddr;
     use std::path::Path;
+    use std::pin::Pin;
     use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll};
     use std::time::{Duration, Instant};
 
     use bytes::Bytes;
     use crossbeam_channel::{Receiver, Sender};
     use http_body_util::{BodyExt, Full};
+    use hyper::body::{Body as HttpBody, Frame};
     use hyper::server::conn::http1;
     use hyper::service::service_fn;
     use hyper::{Method, Request, Response, StatusCode, header};
     use hyper_util::rt::TokioIo;
+    use tokio::sync::{broadcast, mpsc};
     use nsh_core::audio::{AudioBackend as NshAudioTrait, AudioCommand, AudioEvent, AudioSink};
     use nsh_core::platform::Os;
     use nsh_core::{
@@ -802,6 +806,18 @@ mod host {
 
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
+    struct PlaybackTelemetryPayload {
+        position_ms: u64,
+        duration_ms: u64,
+        rate: f32,
+        is_playing: bool,
+        server_time_ms: u64,
+        has_toast: bool,
+        toast_key: Option<String>,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct TreeResponse {
         version: u64,
         engine: &'static str,
@@ -812,11 +828,19 @@ mod host {
         apk_available: bool,
         apk_size_bytes: u64,
         ambient: AmbientPayload,
+        playback: PlaybackTelemetryPayload,
         root: Option<SerializedNode>,
     }
 
     fn rgb_css(c: [u8; 3]) -> String {
         format!("rgb({},{},{})", c[0], c[1], c[2])
+    }
+
+    fn unix_time_ms() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
     }
 
     struct HostState {
@@ -882,6 +906,8 @@ mod host {
             } else {
                 (amb.dark_base, amb.dark_accent, amb.dark_comp)
             };
+            let tel = resonance::ui::controls::latest_preview_telemetry();
+            let host_reduced = resonance::store::host_reduced_motion();
             TreeResponse {
                 version: self.scene.version,
                 engine: "Pure Rust NSH 0.7.0 (nsh-engine + nsh-core + nsh-base)",
@@ -896,9 +922,18 @@ mod host {
                     accent: rgb_css(accent_rgb),
                     complementary: rgb_css(comp_rgb),
                     dynamic_enabled: amb.dynamic_enabled,
-                    reduced_motion: amb.reduced_motion,
+                    reduced_motion: amb.reduced_motion || host_reduced,
                     is_playing: amb.is_playing,
                     immersive_stage: amb.immersive_stage,
+                },
+                playback: PlaybackTelemetryPayload {
+                    position_ms: tel.position_ms,
+                    duration_ms: tel.duration_ms,
+                    rate: tel.rate,
+                    is_playing: tel.is_playing,
+                    server_time_ms: unix_time_ms(),
+                    has_toast: tel.toast_key.is_some(),
+                    toast_key: tel.toast_key,
                 },
                 root: self.scene.serialize_node(ROOT_ID),
             }
@@ -928,14 +963,40 @@ mod host {
     }
 
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct ConfigReq {
         device: Option<String>,
         scheme: Option<String>,
         width: Option<f32>,
         height: Option<f32>,
+        reduced_motion: Option<bool>,
     }
 
-    fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response<Full<Bytes>> {
+    enum PreviewBody {
+        Full(Full<Bytes>),
+        Sse(mpsc::Receiver<Bytes>),
+    }
+
+    impl HttpBody for PreviewBody {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+            match self.get_mut() {
+                Self::Full(full) => Pin::new(full).poll_frame(cx),
+                Self::Sse(rx) => match Pin::new(rx).poll_recv(cx) {
+                    Poll::Ready(Some(chunk)) => Poll::Ready(Some(Ok(Frame::data(chunk)))),
+                    Poll::Ready(None) => Poll::Ready(None),
+                    Poll::Pending => Poll::Pending,
+                },
+            }
+        }
+    }
+
+    fn json_response<T: Serialize>(status: StatusCode, body: &T) -> Response<PreviewBody> {
         let bytes = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
         Response::builder()
             .status(status)
@@ -943,8 +1004,24 @@ mod host {
             .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
             .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type")
             .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, OPTIONS")
-            .body(Full::new(Bytes::from(bytes)))
-            .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"{}"))))
+            .body(PreviewBody::Full(Full::new(Bytes::from(bytes))))
+            .unwrap_or_else(|_| {
+                Response::new(PreviewBody::Full(Full::new(Bytes::from_static(b"{}"))))
+            })
+    }
+
+    fn sse_response(rx: mpsc::Receiver<Bytes>) -> Response<PreviewBody> {
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .header(header::CACHE_CONTROL, "no-cache, no-transform")
+            .header(header::CONNECTION, "keep-alive")
+            .header("x-accel-buffering", "no")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(PreviewBody::Sse(rx))
+            .unwrap_or_else(|_| {
+                Response::new(PreviewBody::Full(Full::new(Bytes::from_static(b""))))
+            })
     }
 
     fn make_environment(device: &str, scheme: &str) -> (Size<Points>, Environment) {
@@ -1005,7 +1082,8 @@ mod host {
     async fn handle_request(
         req: Request<hyper::body::Incoming>,
         state: Arc<Mutex<HostState>>,
-    ) -> Result<Response<Full<Bytes>>, Infallible> {
+        version_tx: broadcast::Sender<u64>,
+    ) -> Result<Response<PreviewBody>, Infallible> {
         if req.method() == Method::OPTIONS {
             return Ok(json_response(
                 StatusCode::NO_CONTENT,
@@ -1014,6 +1092,53 @@ mod host {
         }
         let path = req.uri().path().to_string();
         let method = req.method().clone();
+
+        if method == Method::GET && path == "/api/nsh/events" {
+            let initial_ver = {
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                st.drain_ready();
+                st.scene.version
+            };
+            let (tx, rx) = mpsc::channel::<Bytes>(32);
+            let mut sub = version_tx.subscribe();
+            tokio::spawn(async move {
+                let first = format!("data: {{\"version\":{initial_ver}}}\n\n");
+                if tx.send(Bytes::from(first)).await.is_err() {
+                    return;
+                }
+                let mut keepalive = tokio::time::interval(Duration::from_secs(15));
+                keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let _ = keepalive.tick().await;
+                loop {
+                    tokio::select! {
+                        recv = sub.recv() => {
+                            match recv {
+                                Ok(ver) => {
+                                    let msg = format!("data: {{\"version\":{ver}}}\n\n");
+                                    if tx.send(Bytes::from(msg)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Lagged(_)) => {
+                                    let msg = "data: {\"refresh\":true}\n\n";
+                                    if tx.send(Bytes::from_static(msg.as_bytes())).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Closed) => break,
+                            }
+                        }
+                        _ = keepalive.tick() => {
+                            if tx.send(Bytes::from_static(b": keepalive\n\n")).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+            return Ok(sse_response(rx));
+        }
+
         let body_bytes = req
             .into_body()
             .collect()
@@ -1085,7 +1210,9 @@ mod host {
                         .dispatch_event(p.id, EventKind::PressUp, payload.clone());
                     st.control.dispatch_event(p.id, EventKind::Press, payload);
                     st.sync_flush();
-                    json_response(StatusCode::OK, &st.snapshot())
+                    let snap = st.snapshot();
+                    let _ = version_tx.send(snap.version);
+                    json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
                         StatusCode::BAD_REQUEST,
@@ -1099,7 +1226,9 @@ mod host {
                     st.control
                         .dispatch_event(p.id, EventKind::Focus, EventPayload::None);
                     st.sync_flush();
-                    json_response(StatusCode::OK, &st.snapshot())
+                    let snap = st.snapshot();
+                    let _ = version_tx.send(snap.version);
+                    json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
                         StatusCode::BAD_REQUEST,
@@ -1126,7 +1255,9 @@ mod host {
                         },
                     );
                     st.sync_flush();
-                    json_response(StatusCode::OK, &st.snapshot())
+                    let snap = st.snapshot();
+                    let _ = version_tx.send(snap.version);
+                    json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
                         StatusCode::BAD_REQUEST,
@@ -1152,7 +1283,9 @@ mod host {
                         },
                     );
                     st.sync_flush();
-                    json_response(StatusCode::OK, &st.snapshot())
+                    let snap = st.snapshot();
+                    let _ = version_tx.send(snap.version);
+                    json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
                         StatusCode::BAD_REQUEST,
@@ -1173,13 +1306,38 @@ mod host {
                     st.control
                         .scroll(sc.id, Point::new(Points(sc.x), Points(sc.y)), applied);
                     st.sync_flush();
-                    json_response(StatusCode::OK, &st.snapshot())
+                    let snap = st.snapshot();
+                    let _ = version_tx.send(snap.version);
+                    json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
                         StatusCode::BAD_REQUEST,
                         &serde_json::json!({"error": "invalid scroll payload"}),
                     )
                 }
+            }
+            (Method::POST, "/api/nsh/dismiss-toast") => {
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                st.drain_ready();
+                let dismiss_id = st
+                    .scene
+                    .nodes
+                    .values()
+                    .find(|n| n.test_id.as_deref() == Some("dismiss-toast"))
+                    .map(|n| n.id);
+                if let Some(id) = dismiss_id {
+                    let payload = EventPayload::Press(PressEvent {
+                        position: Point::new(Points(8.0), Points(8.0)),
+                        page_position: Point::new(Points(8.0), Points(8.0)),
+                        modifiers: Default::default(),
+                        clicks: 1,
+                    });
+                    st.control.dispatch_event(id, EventKind::Press, payload);
+                    st.sync_flush();
+                }
+                let snap = st.snapshot();
+                let _ = version_tx.send(snap.version);
+                json_response(StatusCode::OK, &snap)
             }
             (Method::POST, "/api/nsh/config") => {
                 if let Ok(cfg) = serde_json::from_slice::<ConfigReq>(&body_bytes) {
@@ -1189,6 +1347,9 @@ mod host {
                     }
                     if let Some(s) = cfg.scheme {
                         st.scene.scheme = s;
+                    }
+                    if let Some(rm) = cfg.reduced_motion {
+                        resonance::store::set_host_reduced_motion(rm);
                     }
                     let (mut size, mut env) = make_environment(&st.scene.device, &st.scene.scheme);
                     if let Some(w) = cfg.width {
@@ -1214,7 +1375,9 @@ mod host {
                         st.control.set_root_size(rid, size, env.safe_area);
                     }
                     st.sync_flush();
-                    json_response(StatusCode::OK, &st.snapshot())
+                    let snap = st.snapshot();
+                    let _ = version_tx.send(snap.version);
+                    json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
                         StatusCode::BAD_REQUEST,
@@ -1272,6 +1435,32 @@ mod host {
         host.sync_flush();
 
         let shared = Arc::new(Mutex::new(host));
+        let (version_tx, _initial_rx) = broadcast::channel::<u64>(64);
+
+        // Push SSE version notifications whenever the NSH engine commits new MountBatches
+        // (e.g., playback clock ticks, synced lyric highlights, track auto-advance).
+        let watcher_state = Arc::clone(&shared);
+        let watcher_tx = version_tx.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(500));
+            let mut last_broadcast = 0u64;
+            loop {
+                ticker.tick().await;
+                if watcher_tx.receiver_count() == 0 {
+                    continue;
+                }
+                let next_ver = {
+                    let mut st = watcher_state.lock().unwrap_or_else(|e| e.into_inner());
+                    st.drain_ready();
+                    st.scene.version
+                };
+                if next_ver != last_broadcast {
+                    last_broadcast = next_ver;
+                    let _ = watcher_tx.send(next_ver);
+                }
+            }
+        });
+
         let port: u16 = std::env::var("NSH_PREVIEW_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1284,8 +1473,10 @@ mod host {
             let (stream, _) = listener.accept().await?;
             let io = TokioIo::new(stream);
             let st = Arc::clone(&shared);
+            let vtx = version_tx.clone();
             tokio::spawn(async move {
-                let svc = service_fn(move |req| handle_request(req, Arc::clone(&st)));
+                let svc =
+                    service_fn(move |req| handle_request(req, Arc::clone(&st), vtx.clone()));
                 if let Err(err) = http1::Builder::new().serve_connection(io, svc).await {
                     eprintln!("[nsh_preview] HTTP connection error: {err}");
                 }

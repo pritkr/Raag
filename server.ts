@@ -121,6 +121,50 @@ async function main(): Promise<void> {
     res.json({ ok: true, nshReady });
   });
 
+  // Stream live SSE scene version notifications from the Pure Rust NSH Engine
+  app.get('/api/nsh/events', async (req, res) => {
+    const controller = new AbortController();
+    req.on('close', () => controller.abort());
+    try {
+      if (!(await isNshReady())) {
+        await ensureNshPreviewRunning();
+      }
+      const upstream = await fetch(`${NSH_ORIGIN}/api/nsh/events`, {
+        headers: { accept: 'text/event-stream' },
+        signal: controller.signal,
+      });
+      if (!upstream.ok || !upstream.body) {
+        res.status(503).end();
+        return;
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders();
+
+      const reader = upstream.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done || res.writableEnded) break;
+          res.write(Buffer.from(value));
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    } catch {
+      if (!res.headersSent) {
+        res.status(503).end();
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
   // Proxy live Pure Rust NSH Engine MountBatch & Event API
   app.all('/api/nsh/*', async (req, res) => {
     try {

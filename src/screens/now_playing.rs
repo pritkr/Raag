@@ -175,7 +175,7 @@ fn top_header_bar(desktop: bool) -> impl IntoElement {
                                 }) {
                                     SharedString::from("Local Audio")
                                 } else if snap.active_proxy_url.is_some() {
-                                    SharedString::from("Standard Stream")
+                                    SharedString::from("High Quality")
                                 } else {
                                     SharedString::from("Audio")
                                 }
@@ -274,18 +274,56 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
     let init_playing = store::player_snapshot().state.is_playing();
     let init_reduced = store::reduced_motion();
     let art_scale = animated_value(if init_playing || init_reduced { 1.0 } else { 0.90 });
+    let art_offset_x = animated_value(0.0_f32);
+    let art_opacity = animated_value(1.0_f32);
     let halo_opacity = animated_value(if init_playing { 0.56 } else { 0.22 });
     let halo_scale = animated_value(if init_playing || init_reduced { 1.04 } else { 0.94 });
 
+    let last_track_id = Rc::new(std::cell::RefCell::new(
+        store::player_snapshot().current_track.map(|t| t.id),
+    ));
+    let last_queue_idx = Rc::new(Cell::new(store::player_snapshot().queue.current_index));
+
     let art_scale_eff = art_scale.clone();
+    let art_x_eff = art_offset_x.clone();
+    let art_op_eff = art_opacity.clone();
     let halo_op_eff = halo_opacity.clone();
     let halo_sc_eff = halo_scale.clone();
     effect(move || {
-        let playing = store::player_snapshot().state.is_playing();
+        let snap = store::player_snapshot();
+        let playing = snap.state.is_playing();
         let reduced = store::reduced_motion();
         let target_art = if playing || reduced { 1.0 } else { 0.90 };
         let target_halo_op = if playing { 0.56 } else { 0.22 };
         let target_halo_sc = if playing || reduced { 1.04 } else { 0.94 };
+
+        let cur_id = snap.current_track.as_ref().map(|t| t.id.clone());
+        let cur_idx = snap.queue.current_index;
+        let track_changed = *last_track_id.borrow() != cur_id;
+        if track_changed {
+            let prev_idx = last_queue_idx.get();
+            *last_track_id.borrow_mut() = cur_id;
+            last_queue_idx.set(cur_idx);
+            if reduced {
+                art_x_eff.set(0.0);
+                art_op_eff.set(1.0);
+            } else {
+                let slide_dir = match (prev_idx, cur_idx) {
+                    (Some(prev), Some(next)) if next < prev => -24.0_f32,
+                    _ => 24.0_f32,
+                };
+                art_x_eff.set(slide_dir);
+                art_op_eff.set(0.55);
+                let skip_spring = Spring {
+                    stiffness: 320.0,
+                    damping: 30.0,
+                    ..Spring::default()
+                };
+                art_x_eff.spring(0.0, skip_spring);
+                art_op_eff.timing(1.0, 240.0, Easing::EaseOut);
+            }
+        }
+
         if reduced {
             art_scale_eff.set(target_art);
             halo_op_eff.set(target_halo_op);
@@ -328,6 +366,8 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
                 .rounded(radius_card)
                 .shadow_xl()
                 .bind_scale(&art_scale)
+                .bind_translate_x(&art_offset_x)
+                .bind_opacity(&art_opacity)
                 .bg_linear_to_br()
                 .gradient_from(move || {
                     let seed = store::player_snapshot()
@@ -1841,7 +1881,8 @@ fn mobile_now_playing_tabs_card() -> impl IntoElement {
                 let show_roman = settings.lyrics_romanization;
                 let show_trans = settings.lyrics_translation;
                 let target_lang = settings.lyrics_target_lang;
-                let is_centered = settings.lyrics_centered;
+                let is_centered = settings.lyrics_style.eq_ignore_ascii_case("Centered")
+                    || settings.lyrics_style.eq_ignore_ascii_case("Center");
                 let pos_ms = store::player_snapshot().position_ms;
                 let active_idx = doc.active_line_index(pos_ms);
 

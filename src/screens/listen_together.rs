@@ -153,14 +153,9 @@ pub fn listen_together_screen(
                                                     .text_color(move || theme().foreground),
                                             )
                                             .child(
-                                                text(format!(
-                                                    "{role_label} • {} • Synced ±{} ms",
-                                                    snap.transport.label(),
-                                                    snap.clock_offset_ms.abs()
-                                                ))
-                                                .text_xs()
-                                                .tabular_nums()
-                                                .text_color(move || theme().muted_foreground),
+                                                text(format!("{role_label} • In sync"))
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground),
                                             ),
                                     )
                                     .child(

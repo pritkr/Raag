@@ -68,7 +68,7 @@ fn mobile_dark_fixture_journey_covers_now_playing_lyrics_queue_search_and_librar
     // Tap persistent Mini-Player to open Now Playing (Priority Surface #1)
     app.press("id:mini-player-open")?;
     app.wait_for("Now Playing")?;
-    app.wait_for("Standard Stream")?;
+    app.wait_for("High Quality")?;
 
     // Pause -> Resume transport toggle
     app.press("label:Play or Pause")?;

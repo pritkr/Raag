@@ -62,7 +62,7 @@ fn phase5_mini_player_now_playing_volume_lyrics_queue_and_offline_toast() -> Res
 
     // 2. Open Now Playing -> verify Stream badge + Volume 100% -> Decrease -> Mute
     app.press("id:mini-player-open")?;
-    app.wait_for("Standard Stream")?;
+    app.wait_for("High Quality")?;
     app.wait_for("Volume 100%")?;
     app.press("label:Decrease Volume")?;
     app.wait_for("Volume 90%")?;

@@ -506,8 +506,19 @@ pub fn set_appearance_preset(preset: AppearancePreset) {
     set_status_banner(format!("Theme applied: {}", preset.label()));
 }
 
+static HOST_REDUCED_MOTION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_host_reduced_motion(enabled: bool) {
+    HOST_REDUCED_MOTION.store(enabled, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn host_reduced_motion() -> bool {
+    HOST_REDUCED_MOTION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 pub fn reduced_motion() -> bool {
-    settings_signal().with(|s| s.reduced_motion)
+    settings_signal().with(|s| s.reduced_motion) || host_reduced_motion()
 }
 
 pub fn set_reduced_motion(enabled: bool) {

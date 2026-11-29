@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 import {
   clampBackdropBlurPx,
   computeDragVelocityPxMs,
+  extrapolateProgressRatio,
   formatHostError,
+  formatScrubTimestamp,
   INITIAL_PREVIEW_STATE,
   opticalTypeMetrics,
   overlayAnimationClass,
@@ -273,6 +275,48 @@ test('opticalTypeMetrics applies inverse leading and size-tiered tracking', () =
   assert.equal(body.letterSpacing, '0em');
   assert.equal(caption.letterSpacing, '0.015em');
 });
+
+test('formatScrubTimestamp formats mm:ss and h:mm:ss cleanly for seek tooltips', () => {
+  assert.equal(formatScrubTimestamp(0), '0:00');
+  assert.equal(formatScrubTimestamp(-500), '0:00');
+  assert.equal(formatScrubTimestamp(65_000), '1:05');
+  assert.equal(formatScrubTimestamp(102_000), '1:42');
+  assert.equal(formatScrubTimestamp(3_661_000), '1:01:01');
+});
+
+test('extrapolateProgressRatio projects smooth 60fps progress while playing and freezes when paused', () => {
+  const playing = {
+    positionMs: 30_000,
+    durationMs: 120_000,
+    rate: 1.5,
+    isPlaying: true,
+    serverTimeMs: 0,
+    hasToast: false,
+    toastKey: null,
+  };
+  // After 2000ms at 1.5x -> 33_000 / 120_000 = 0.275
+  assert.ok(Math.abs(extrapolateProgressRatio(playing, 2000) - 0.275) < 1e-6);
+  // Safety-capped to max 5000ms extrapolation if server sync pauses (37_500 / 120_000 = 0.3125)
+  assert.ok(Math.abs(extrapolateProgressRatio(playing, 200_000) - 0.3125) < 1e-6);
+  // Clamped to 1.0 at end of track
+  const nearEnd = { ...playing, positionMs: 118_000 };
+  assert.equal(extrapolateProgressRatio(nearEnd, 3000), 1);
+
+  const paused = { ...playing, isPlaying: false };
+  assert.equal(extrapolateProgressRatio(paused, 5000), 0.25);
+});
+
+test('overlayAnimationClass maps desktop-side-panel to GPU slide-in right drawer', () => {
+  assert.equal(
+    overlayAnimationClass('desktop-side-panel', false, false),
+    'nsh-drawer-right',
+  );
+  assert.equal(
+    overlayAnimationClass('desktop-side-panel', false, true),
+    undefined,
+  );
+});
+
 
 
 

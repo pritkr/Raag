@@ -31,17 +31,6 @@ fn btn_press_scale() -> f32 {
     }
 }
 
-fn trigger_panel_layout_animation() {
-    if !store::reduced_motion()
-        && std::panic::catch_unwind(|| {
-            animate_layout(nsh_core::LayoutAnimation::EASE_IN_EASE_OUT);
-        })
-        .is_err()
-    {
-        log::debug!("panel layout animation skipped outside active NSH frame");
-    }
-}
-
 /// Interactive `nsh_base::slider` for track seeking (used in player bar & Now Playing).
 pub fn seek_slider(
     position_ms: impl Fn() -> f64 + 'static,
@@ -159,13 +148,13 @@ pub fn desktop_player_bar() -> impl IntoElement {
                         })
                         .step(500.0)
                         .accessibility_label("Desktop Playback Seek Bar")
-                        .track_class("w-full h-2.5 justify-start")
-                        .indicator_class("w-full h-0.5 group-hover:h-1 bg-muted")
-                        .range_class("h-0.5 group-hover:h-1")
+                        .track_class("w-full h-5 justify-start")
+                        .indicator_class("w-full h-0.5 group-hover:h-1.5 bg-muted")
+                        .range_class("h-0.5 group-hover:h-1.5")
                         .range_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })
-                        .thumb_class("size-0 group-hover:size-2.5 group-focus-within:size-2.5 rounded-full")
+                        .thumb_class("size-0 group-hover:size-3 group-focus-within:size-3 rounded-full")
                         .thumb_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })
@@ -749,7 +738,6 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 })
                                 .on_press(|| {
                                     if is_desktop_panel_visible() {
-                                        trigger_panel_layout_animation();
                                         store::toggle_desktop_side_panel(DesktopSidePanel::Queue);
                                     } else {
                                         store::set_tab(AppTab::Queue);

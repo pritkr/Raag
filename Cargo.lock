@@ -3839,6 +3839,7 @@ dependencies = [
  "log",
  "lru",
  "mdns-sd",
+ "png",
  "prost",
  "rand 0.9.5",
  "reqwest 0.12.28",

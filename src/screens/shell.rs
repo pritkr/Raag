@@ -55,18 +55,6 @@ fn shell_press_scale() -> f32 {
     }
 }
 
-fn trigger_shell_layout_animation() {
-    if !store::reduced_motion()
-        && !last_interaction_was_keyboard()
-        && std::panic::catch_unwind(|| {
-            animate_layout(nsh_core::LayoutAnimation::EASE_IN_EASE_OUT);
-        })
-        .is_err()
-    {
-        log::debug!("shell layout animation skipped outside active NSH frame");
-    }
-}
-
 fn side_panel_queue_artwork(
     track: Memo<Option<resonance_contract::Track>>,
     is_active: impl Fn() -> bool + Copy + 'static,
@@ -819,16 +807,21 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
                         ),
                 )
                 .child(view().h(px(1.0)).w_full().bg(glass_hairline))
+                .child(eyebrow_label("Playback"))
                 .child(shortcut_legend_row("Space", "Play / Pause"))
                 .child(shortcut_legend_row("← / →", "Seek ±5 seconds"))
                 .child(shortcut_legend_row("Shift + ← / →", "Seek ±15 seconds"))
                 .child(shortcut_legend_row("N / P", "Next / Previous track"))
-                .child(shortcut_legend_row("↑ / ↓", "Volume up / down"))
-                .child(shortcut_legend_row("L", "Like current track"))
-                .child(shortcut_legend_row("M", "Mute / Unmute"))
                 .child(shortcut_legend_row("S / R", "Shuffle / Repeat"))
+                .child(view().h(px(1.0)).w_full().bg(glass_hairline))
+                .child(eyebrow_label("Audio & Library"))
+                .child(shortcut_legend_row("↑ / ↓", "Volume up / down"))
+                .child(shortcut_legend_row("M", "Mute / Unmute"))
+                .child(shortcut_legend_row("L", "Like current track"))
+                .child(view().h(px(1.0)).w_full().bg(glass_hairline))
+                .child(eyebrow_label("Navigation"))
                 .child(shortcut_legend_row("⌘K / /", "Focus search"))
-                .child(shortcut_legend_row("Esc", "Close overlay")),
+                .child(shortcut_legend_row("Esc", "Close active overlay")),
         )
 }
 
@@ -873,10 +866,7 @@ fn desktop_sidebar() -> impl IntoElement {
                         .hover(|s| s.bg(pill_glass_hover))
                         .active(|s| s.scale(shell_press_scale))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                        .on_press(|| {
-                            trigger_shell_layout_animation();
-                            store::toggle_sidebar();
-                        })
+                        .on_press(store::toggle_sidebar)
                         .child(icon(IconKind::Menu, 18.0, move || theme().foreground)),
                 )
                 .child(when(
@@ -1517,6 +1507,7 @@ fn desktop_side_panel() -> impl IntoElement {
     when(show_panel, move || {
         view()
             .test_id("desktop-side-panel")
+            .z_index(30)
             .w(px(344.0))
             .h_full()
             .p_3()
@@ -1587,7 +1578,6 @@ fn desktop_side_panel() -> impl IntoElement {
                                 true,
                                 move || theme().muted_foreground,
                                 move || {
-                                    trigger_shell_layout_animation();
                                     store::toggle_desktop_side_panel(store::desktop_side_panel());
                                 },
                             )),
@@ -2156,6 +2146,7 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
             .child(
                 view().w_full().h(px(2.0)).bg(move || theme().muted).child(
                     view()
+                        .test_id("floating-miniplayer-progress-fill")
                         .h_full()
                         .w(move || {
                             let snap = store::player_snapshot();
