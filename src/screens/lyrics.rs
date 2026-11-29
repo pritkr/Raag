@@ -8,18 +8,15 @@ use std::rc::Rc;
 
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
-use resonance_contract::{LyricSyncKind, format_duration_ms};
+use resonance_contract::LyricSyncKind;
 
 use crate::store::{self, AppTab};
-use crate::ui::controls::{
-    ambient_shader_backdrop, secondary_button, status_card, svg_icon_button,
-};
+use crate::ui::controls::{secondary_button, status_card, svg_icon_button};
 use crate::ui::icons::IconKind;
 use crate::ui::text_format::pluralize;
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, color_lyric_active, color_lyric_inactive, color_player_accent,
-    frosted_card_surface, glass_hairline, pill_glass_hover, pill_glass_surface, radius_card,
-    radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, color_lyric_active, color_lyric_inactive, frosted_card_surface,
+    glass_hairline, pill_glass_hover, pill_glass_surface, radius_card, radius_pill,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -109,7 +106,6 @@ pub fn lyrics_screen() -> impl IntoElement {
         .overflow_hidden()
         .items_center()
         .p_4()
-        .child(ambient_shader_backdrop())
         .child(
             view()
                 .relative()
@@ -147,11 +143,7 @@ pub fn lyrics_screen() -> impl IntoElement {
                                     .px_4()
                                     .py_3()
                                     .rounded(radius_card)
-                                    .style_when(is_active, |s| {
-                                        s.bg(pill_glass_surface)
-                                            .border_1()
-                                            .border_color(color_player_accent)
-                                    })
+                                    .style_when(is_active, |s| s.bg(pill_glass_surface))
                                     .hover(|s| s.bg(pill_glass_hover))
                                     .active(|s| s.opacity(0.85))
                                     .focus_visible(|s| {
@@ -165,95 +157,148 @@ pub fn lyrics_screen() -> impl IntoElement {
                                             store::seek_ms(l.start_ms);
                                         }
                                     })
-                                    .child(
-                                        view()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_3p5()
-                                            .child(
-                                                text(move || {
-                                                    line.with(|l| {
-                                                        SharedString::from(match l.as_ref() {
-                                                            Some(x) if x.end_ms > 0 => {
-                                                                format_duration_ms(x.start_ms)
-                                                            }
-                                                            _ => "••:••".into(),
-                                                        })
-                                                    })
-                                                })
-                                                .text_xs()
-                                                .tabular_nums()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || {
-                                                    if is_active() {
-                                                        color_player_accent()
-                                                    } else {
-                                                        theme().muted_foreground
-                                                    }
-                                                }),
+                                    .child(dynamic(move || {
+                                        let l_opt = line.get();
+                                        let Some(l) = l_opt else {
+                                            return view().w_full().into_element();
+                                        };
+                                        let settings = store::settings_snapshot();
+                                        let scale = (settings.lyrics_text_size_pct as f32 / 100.0)
+                                            .clamp(0.75, 1.5);
+                                        let active_px = 24.0 * scale;
+                                        let inactive_px = 18.0 * scale;
+                                        let sub_px = (13.0 * scale).clamp(11.0, 18.0);
+                                        let base_weight = match settings.lyrics_line_weight.as_str() {
+                                            "Light" => FontWeight::LIGHT,
+                                            "Normal" => FontWeight::NORMAL,
+                                            "Bold" => FontWeight::BOLD,
+                                            _ => FontWeight::MEDIUM,
+                                        };
+                                        let is_centered = settings.lyrics_centered;
+                                        let pos = store::player_snapshot().position_ms;
+                                        let active_idx = store::current_lyrics()
+                                            .and_then(|d| d.active_line_index(pos));
+                                        let active_now = active_idx == Some(at.index());
+                                        let dist =
+                                            active_idx.map(|a| at.index().abs_diff(a)).unwrap_or(1);
+                                        let inactive_opacity = match dist {
+                                            0 => 1.0_f32,
+                                            1 => 0.64_f32,
+                                            2 => 0.46_f32,
+                                            _ => 0.32_f32,
+                                        };
+                                        let trimmed = l.text.trim();
+                                        let is_instrumental = l.is_instrumental || trimmed.is_empty();
+                                        let roman_sub = if settings.lyrics_romanization
+                                            && !is_instrumental
+                                        {
+                                            resonance_core::lyrics_enrich::romanize_line(trimmed)
+                                        } else {
+                                            None
+                                        };
+                                        let trans_sub = if settings.lyrics_translation
+                                            && !is_instrumental
+                                        {
+                                            resonance_core::lyrics_enrich::translate_line(
+                                                trimmed,
+                                                &settings.lyrics_target_lang,
                                             )
-                                            .child(
-                                                dynamic(move || {
-                                                    let l_opt = line.get();
-                                                    let Some(l) = l_opt else {
-                                                        return view().flex_1().into_element();
-                                                    };
-                                                    let active_now = is_active();
-                                                    let is_word = active_now
-                                                        && store::current_lyrics().is_some_and(
-                                                            |d| d.sync_kind == LyricSyncKind::Word,
-                                                        )
-                                                        && !l.words.is_empty();
-                                                    if is_word {
-                                                        let pos = store::player_snapshot()
-                                                            .position_ms;
-                                                        view()
-                                                            .flex_1()
-                                                            .flex_row()
-                                                            .flex_wrap()
-                                                            .gap_1p5()
-                                                            .children(l.words.into_iter().map(
-                                                                move |w| {
-                                                                    let lit = pos >= w.start_ms;
-                                                                    text(w.text)
-                                                                        .text_xl()
-                                                                        .font_weight(FontWeight::BOLD)
-                                                                        .opacity(if lit {
-                                                                            1.0_f32
-                                                                        } else {
-                                                                            0.42_f32
-                                                                        })
-                                                                        .text_color(move || {
-                                                                            if lit {
-                                                                                color_lyric_active()
-                                                                            } else {
-                                                                                color_lyric_inactive()
-                                                                            }
-                                                                        })
-                                                                },
-                                                            ))
-                                                            .into_element()
-                                                    } else {
-                                                        text(l.text)
-                                                            .flex_1()
-                                                            .text_base()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .when(active_now, |t| {
-                                                                t.text_xl()
-                                                                    .font_weight(FontWeight::BOLD)
-                                                            })
-                                                            .text_color(move || {
-                                                                if active_now {
-                                                                    color_lyric_active()
-                                                                } else {
-                                                                    color_lyric_inactive()
-                                                                }
-                                                            })
-                                                            .into_element()
-                                                    }
+                                        } else {
+                                            None
+                                        };
+
+                                        let mut stack = view().w_full().gap_1();
+                                        if is_centered {
+                                            stack = stack.items_center();
+                                        }
+
+                                        let is_word = active_now
+                                            && store::current_lyrics().is_some_and(|d| {
+                                                d.sync_kind == LyricSyncKind::Word
+                                            })
+                                            && !l.words.is_empty();
+                                        if is_word {
+                                            let mut word_row = view()
+                                                .w_full()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .gap_1p5();
+                                            if is_centered {
+                                                word_row = word_row.justify_center();
+                                            }
+                                            stack = stack.child(word_row.children(
+                                                l.words.into_iter().map(move |w| {
+                                                    let lit = pos >= w.start_ms;
+                                                    text(w.text)
+                                                        .text_size(px(active_px))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .opacity(if lit {
+                                                            1.0_f32
+                                                        } else {
+                                                            0.42_f32
+                                                        })
+                                                        .text_color(move || {
+                                                            if lit {
+                                                                color_lyric_active()
+                                                            } else {
+                                                                color_lyric_inactive()
+                                                            }
+                                                        })
                                                 }),
-                                            ),
-                                    )
+                                            ));
+                                        } else {
+                                            let display = if is_instrumental {
+                                                "♪".to_owned()
+                                            } else {
+                                                trimmed.to_owned()
+                                            };
+                                            stack = stack.child(
+                                                text(display)
+                                                    .text_size(px(if active_now {
+                                                        active_px
+                                                    } else {
+                                                        inactive_px
+                                                    }))
+                                                    .font_weight(if active_now {
+                                                        FontWeight::BOLD
+                                                    } else {
+                                                        base_weight
+                                                    })
+                                                    .opacity(if active_now {
+                                                        1.0_f32
+                                                    } else {
+                                                        inactive_opacity
+                                                    })
+                                                    .text_color(move || {
+                                                        if active_now {
+                                                            color_lyric_active()
+                                                        } else {
+                                                            color_lyric_inactive()
+                                                        }
+                                                    }),
+                                            );
+                                        }
+
+                                        if let Some(rom) = roman_sub {
+                                            stack = stack.child(
+                                                text(rom)
+                                                    .text_size(px(sub_px))
+                                                    .text_color(color_lyric_inactive)
+                                                    .opacity(if active_now { 0.84 } else { 0.56 }),
+                                            );
+                                        }
+                                        if let Some(tr) = trans_sub {
+                                            stack = stack.child(
+                                                text(tr)
+                                                    .text_size(px(sub_px))
+                                                    .italic()
+                                                    .text_color(color_lyric_inactive)
+                                                    .opacity(if active_now { 0.80 } else { 0.52 }),
+                                            );
+                                        }
+
+                                        stack.into_element()
+                                    }))
                             },
                         )
                         .element_ref(&list_ref)

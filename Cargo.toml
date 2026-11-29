@@ -89,6 +89,7 @@ prost = "0.13"
 tokio-rustls = "0.26"
 rupnp = "2.0"
 jni = "0.21"
+png = { version = "0.18", default-features = false }
 
 [package]
 name = "resonance"

@@ -14,14 +14,14 @@ use crate::screens::settings_updater_card::{UpdaterCardProps, settings_updater_c
 use crate::store::{self, AppearancePreset, SettingsSection, ThemeChoice};
 use crate::ui::controls::{
     confirm_destructive, destructive_button, diagnostics_badge, glass_pill_button, labeled_input,
-    secondary_button, set_text_input_focused, setting_switch,
+    secondary_button, set_text_input_focused, setting_switch, setting_switch_with_description,
 };
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::text_format::{format_mb, pluralize};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_on_cover, color_player_accent, color_status_ok,
-    cover_gradient_pair, frosted_settings_card, glass_hairline, is_desktop_layout,
-    pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, ambient_preset_preview_pair, color_on_cover,
+    color_player_accent, color_status_ok, frosted_settings_card, glass_hairline, is_desktop_layout,
+    motion, pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
 };
 
 fn backend_badge_label(kind: CredentialBackendKind) -> &'static str {
@@ -517,13 +517,15 @@ fn playback_section() -> impl IntoElement {
                             ),
                         ),
                 )
-                .child(setting_switch(
-                    "SponsorBlock (auto-skip non-music)",
+                .child(setting_switch_with_description(
+                    "SponsorBlock",
+                    "Automatically skip non-music segments.",
                     || store::player_snapshot().sponsorblock_enabled,
                     store::set_sponsorblock_enabled,
                 ))
-                .child(setting_switch(
-                    "Offline Mode (local chunk cache only)",
+                .child(setting_switch_with_description(
+                    "Offline Mode",
+                    "Play only from your local chunk cache.",
                     || store::player_snapshot().offline_mode,
                     store::set_offline_mode,
                 )),
@@ -544,13 +546,15 @@ fn lyrics_section() -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(setting_switch(
-                    "Romanization (show Latin script for non-Latin lyrics)",
+                .child(setting_switch_with_description(
+                    "Romanization",
+                    "Show Latin script beneath non-Latin lyrics.",
                     || store::settings_snapshot().lyrics_romanization,
                     store::set_lyrics_romanization,
                 ))
-                .child(setting_switch(
-                    "Translation (display translated lines below original)",
+                .child(setting_switch_with_description(
+                    "Translation",
+                    "Display translated lines below the original.",
                     || store::settings_snapshot().lyrics_translation,
                     store::set_lyrics_translation,
                 ))
@@ -611,8 +615,9 @@ fn lyrics_section() -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(setting_switch(
-                    "Blur inactive lyrics lines (depth-of-field karaoke focus)",
+                .child(setting_switch_with_description(
+                    "Focus Blur",
+                    "Softly blur inactive lyrics lines for karaoke depth.",
                     store::lyrics_blur_inactive,
                     store::set_lyrics_blur_inactive,
                 ))
@@ -752,7 +757,6 @@ fn lyrics_section() -> impl IntoElement {
 
 fn theme_gallery_card(preset: AppearancePreset) -> impl IntoElement {
     let is_selected = move || store::appearance_preset() == preset;
-    let (grad_from, grad_to) = cover_gradient_pair(preset.id());
 
     button()
         .test_id(&format!("theme-preset-{}", preset.id()))
@@ -778,11 +782,21 @@ fn theme_gallery_card(preset: AppearancePreset) -> impl IntoElement {
                 glass_hairline()
             }
         })
+        .transition()
+        .duration(move || motion::transition_ms(motion::PRESS_MS, store::reduced_motion()))
+        .ease_out()
         .hover(|s| s.bg(pill_glass_hover))
-        .active(|s| s.opacity(0.84))
+        .active(|s| {
+            s.scale(if store::reduced_motion() {
+                1.0
+            } else {
+                motion::PRESS_SCALE
+            })
+            .opacity(0.84)
+        })
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .on_press(move || store::set_appearance_preset(preset))
-        // Mini-app visual preview matching 06_settings_04_appearance_1.png
+        // Mini-app visual preview tinted live by the currently playing song's extracted OKLab palette
         .child(
             view()
                 .w_full()
@@ -791,8 +805,12 @@ fn theme_gallery_card(preset: AppearancePreset) -> impl IntoElement {
                 .gap_1p5()
                 .rounded(move || theme().radius)
                 .bg_linear_to_br()
-                .gradient_from(move || grad_from)
-                .gradient_to(move || grad_to)
+                .gradient_from(move || {
+                    ambient_preset_preview_pair(store::active_ambient_palette(), preset).0
+                })
+                .gradient_to(move || {
+                    ambient_preset_preview_pair(store::active_ambient_palette(), preset).1
+                })
                 .border_1()
                 .border_color(glass_hairline)
                 .overflow_hidden()
@@ -1000,8 +1018,9 @@ fn appearance_section() -> impl IntoElement {
                 .child(
                     view()
                         .test_id("settings-dynamic-bg-row")
-                        .child(setting_switch(
-                            "Dynamic background (moving album-art aurora & translucent glass)",
+                        .child(setting_switch_with_description(
+                            "Dynamic Background",
+                            "Moving cover-art aurora and translucent glass chrome.",
                             store::dynamic_background,
                             store::set_dynamic_background,
                         )),
@@ -1068,8 +1087,9 @@ fn appearance_section() -> impl IntoElement {
                                 )),
                         ),
                 )
-                .child(setting_switch(
-                    "Reduce motion (pause ambient drift & UI spring animations)",
+                .child(setting_switch_with_description(
+                    "Reduce Motion",
+                    "Pause ambient drift and UI spring animations.",
                     store::reduced_motion,
                     store::set_reduced_motion,
                 )),
@@ -1152,8 +1172,9 @@ fn connections_section() -> impl IntoElement {
                             || store::set_cast_sheet_open(true),
                         )),
                 )
-                .child(setting_switch(
-                    "Stream Deck bridge (local WebSocket transport control)",
+                .child(setting_switch_with_description(
+                    "Stream Deck Bridge",
+                    "Local WebSocket transport control on this device.",
                     || store::settings_snapshot().stream_deck_enabled,
                     store::set_stream_deck_enabled,
                 )),
@@ -1188,8 +1209,9 @@ fn connections_section() -> impl IntoElement {
                         )
                     },
                 ))
-                .child(setting_switch(
-                    "Discord Rich Presence (show active track on your Discord profile)",
+                .child(setting_switch_with_description(
+                    "Discord Rich Presence",
+                    "Show the current song on your Discord profile.",
                     || store::settings_snapshot().discord_rpc_enabled,
                     store::set_discord_rpc_enabled,
                 )),
@@ -1361,8 +1383,9 @@ fn shortcuts_section() -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(setting_switch(
-                    "Hardware media keys (MPRIS / macOS Now Playing / SMTC)",
+                .child(setting_switch_with_description(
+                    "Hardware Media Keys",
+                    "Respond to MPRIS, macOS Now Playing, and SMTC keys.",
                     move || global_media_keys.get(),
                     move |v| global_media_keys.set(v),
                 )),

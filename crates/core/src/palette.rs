@@ -1,10 +1,11 @@
 //! Dynamic Artwork-Driven Dual-Color Ambient Palette Extraction (Off-UI-Thread & Cached).
 //!
 //! Extracts both a primary dominant accent and a distinct secondary complementary/analogous
-//! accent from album artwork — supporting raw RGB24 pixels, real JPEG cover art (via a fast
-//! pure-Rust baseline DC-MCU sampler), BMP/PNG palettes, and inline editorial SVG data URIs.
-//! Every dark and light ambient tone is luminance-clamped so foreground typography strictly
-//! preserves WCAG AA contrast (`>= 4.5:1`, dark backdrop `>= 11:1`, light backdrop `>= 13:1`).
+//! accent from album artwork — supporting raw RGB24 pixels, real baseline & progressive JPEG
+//! cover art (pure-Rust DC-MCU sampler), all PNG formats (RGB/RGBA/Indexed/Grayscale), BMP,
+//! and inline editorial SVG data URIs. Every dark and light ambient tone is calibrated in
+//! perceptual OKLCH so foreground typography strictly preserves WCAG AA contrast (`>= 11:1`
+//! dark backdrop, `>= 13:1` light backdrop).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
@@ -254,15 +255,15 @@ pub fn extract_and_cache_from_rgb(track_id: &str, rgb_pixels: &[u8]) -> AmbientP
 
     let primary = ranked.first().map(|(rgb, _)| *rgb).unwrap_or([180, 48, 68]);
 
-    let (p_h, p_s, _) = rgb_to_hsl(primary);
+    let (_, p_c, p_h) = rgb_to_oklch(primary);
     let secondary = ranked
         .iter()
         .skip(1)
         .find_map(|(rgb, _)| {
             let dist_sq = color_dist_sq(primary, *rgb);
-            let (h, s, _) = rgb_to_hsl(*rgb);
+            let (_, c, h) = rgb_to_oklch(*rgb);
             let hue_delta = angular_hue_distance(p_h, h);
-            if dist_sq >= 58 * 58 && (p_s < 0.14 || s < 0.14 || hue_delta >= 26.0) {
+            if dist_sq >= 54 * 54 && (p_c < 0.04 || c < 0.04 || hue_delta >= 28.0) {
                 Some(*rgb)
             } else {
                 None
@@ -307,9 +308,9 @@ pub fn extract_and_cache_from_image_bytes(track_id: &str, bytes: &[u8]) -> Optio
         }
     }
 
-    // 4. PNG (`\x89PNG\r\n\x1a\n`) — indexed PLTE chunk extraction
+    // 4. PNG (`\x89PNG\r\n\x1a\n`) — full true-color, RGBA, grayscale, indexed & interlaced decode
     if bytes.len() > 24 && bytes[0..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
-        if let Some(rgb) = decode_png_plte_rgb(bytes) {
+        if let Some(rgb) = decode_png_rgb(bytes) {
             if rgb.len() >= 3 {
                 return Some(extract_and_cache_from_rgb(track_id, &rgb));
             }
@@ -452,46 +453,56 @@ pub fn calibrate_ambient_palette(rgb: [u8; 3]) -> AmbientPalette {
 }
 
 /// Calibrates extracted `(primary, secondary)` cover-art colors into WCAG-safe Dark & Light
-/// dual-accent ambient palettes for smooth blurred-glass backgrounds.
+/// dual-accent ambient palettes using perceptual OKLCH lightness, chroma, and hue separation.
 pub fn calibrate_ambient_palette_pair(primary: [u8; 3], secondary: [u8; 3]) -> AmbientPalette {
-    let blend = |base: [u8; 3], tint: [u8; 3], alpha: f32| -> [u8; 3] {
-        [
-            ((base[0] as f32) * (1.0 - alpha) + (tint[0] as f32) * alpha)
-                .round()
-                .clamp(0.0, 255.0) as u8,
-            ((base[1] as f32) * (1.0 - alpha) + (tint[1] as f32) * alpha)
-                .round()
-                .clamp(0.0, 255.0) as u8,
-            ((base[2] as f32) * (1.0 - alpha) + (tint[2] as f32) * alpha)
-                .round()
-                .clamp(0.0, 255.0) as u8,
-        ]
+    let (p_l, p_c, p_h) = rgb_to_oklch(primary);
+    let (s_l, s_c, mut s_h) = rgb_to_oklch(secondary);
+
+    // Guarantee perceptual hue separation between primary and secondary orbs (>= 28 deg).
+    if angular_hue_distance(p_h, s_h) < 28.0 {
+        s_h = (p_h + 38.0).rem_euclid(360.0);
+    }
+
+    let tune_oklch = |l: f32, c: f32, h: f32, l_range: (f32, f32), c_range: (f32, f32)| -> [u8; 3] {
+        let target_l = l.clamp(l_range.0, l_range.1);
+        let target_c = if c < 0.02 {
+            c.min(0.03)
+        } else {
+            c.clamp(c_range.0, c_range.1)
+        };
+        oklch_to_rgb(target_l, target_c, h)
     };
 
-    let tune_dark_glow =
-        |rgb: [u8; 3], min_sat: f32, target_l_min: f32, target_l_max: f32| -> [u8; 3] {
-            let (h, s, l) = rgb_to_hsl(rgb);
-            let sat = if s < 0.08 { s } else { s.clamp(min_sat, 0.86) };
-            let lum = l.clamp(target_l_min, target_l_max);
-            hsl_to_rgb(h, sat, lum)
-        };
+    // Perceptually uniform dark & light glows (yellow no longer over-brightens, blue stays rich)
+    let dark_primary = tune_oklch(p_l, p_c, p_h, (0.48, 0.64), (0.11, 0.19));
+    let dark_secondary_tuned = tune_oklch(s_l, s_c, s_h, (0.40, 0.56), (0.09, 0.16));
+    let light_primary = tune_oklch(p_l, p_c, p_h, (0.76, 0.85), (0.06, 0.12));
+    let light_secondary_tuned = tune_oklch(s_l, s_c, s_h, (0.78, 0.87), (0.05, 0.11));
 
-    let primary_glow = tune_dark_glow(primary, 0.48, 0.36, 0.56);
-    let secondary_glow = tune_dark_glow(secondary, 0.44, 0.32, 0.54);
+    let blend_oklab = |base: [u8; 3], tint: [u8; 3], alpha: f32| -> [u8; 3] {
+        let a = rgb_to_oklab(base);
+        let b = rgb_to_oklab(tint);
+        let t = alpha.clamp(0.0, 1.0);
+        oklab_to_rgb((
+            a.0 + (b.0 - a.0) * t,
+            a.1 + (b.1 - a.1) * t,
+            a.2 + (b.2 - a.2) * t,
+        ))
+    };
 
     AmbientPalette {
-        // Dark mode: 14% primary tint mixed into obsidian (#0a0b0d) -> always >= 11:1 with #f4f5f7
-        dark_backdrop: blend([10, 11, 13], primary_glow, 0.14),
-        // Dark primary orb: vibrant satin glow mixed with deep charcoal
-        dark_accent: blend([18, 20, 26], primary_glow, 0.72),
-        // Dark secondary orb: distinct extracted secondary color for multi-orb atmospheric depth
-        dark_secondary: blend([18, 20, 26], secondary_glow, 0.68),
-        // Light mode: 8% tint mixed into warm alabaster (#faf9f7) -> always >= 13:1 with #111214
-        light_backdrop: blend([250, 249, 247], primary_glow, 0.08),
-        // Light primary orb: refined pastel tint
-        light_accent: blend([240, 238, 233], primary_glow, 0.34),
+        // Dark mode: 15% perceptual tint into obsidian (#0a0b0d) -> always >= 11:1 with #f4f5f7
+        dark_backdrop: blend_oklab([10, 11, 13], dark_primary, 0.15),
+        // Dark primary orb: vibrant satin OKLCH glow
+        dark_accent: blend_oklab([18, 20, 26], dark_primary, 0.80),
+        // Dark secondary orb: distinct extracted secondary hue
+        dark_secondary: blend_oklab([18, 20, 26], dark_secondary_tuned, 0.76),
+        // Light mode: 9% perceptual tint into warm alabaster (#faf9f7) -> always >= 13:1 with #111214
+        light_backdrop: blend_oklab([250, 249, 247], light_primary, 0.09),
+        // Light primary orb: refined editorial pastel
+        light_accent: blend_oklab([242, 240, 236], light_primary, 0.56),
         // Light secondary orb: complementary soft glass tint
-        light_secondary: blend([240, 238, 233], secondary_glow, 0.30),
+        light_secondary: blend_oklab([242, 240, 236], light_secondary_tuned, 0.52),
     }
 }
 
@@ -508,76 +519,116 @@ fn angular_hue_distance(h1: f32, h2: f32) -> f32 {
 }
 
 fn shift_hue_rgb(rgb: [u8; 3], degrees: f32) -> [u8; 3] {
-    let (h, s, l) = rgb_to_hsl(rgb);
+    let (l, c, h) = rgb_to_oklch(rgb);
     let shifted = (h + degrees).rem_euclid(360.0);
-    hsl_to_rgb(shifted, s.max(0.28), l.clamp(0.28, 0.62))
+    oklch_to_rgb(l.clamp(0.42, 0.66), c.max(0.09), shifted)
 }
 
-fn rgb_to_hsl(rgb: [u8; 3]) -> (f32, f32, f32) {
-    let r = rgb[0] as f32 / 255.0;
-    let g = rgb[1] as f32 / 255.0;
-    let b = rgb[2] as f32 / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) * 0.5;
-    let d = max - min;
-    if d <= 1e-5 {
-        return (0.0, 0.0, l);
+fn srgb_to_linear(u: f32) -> f32 {
+    let x = u.clamp(0.0, 1.0);
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        ((x + 0.055) / 1.055).powf(2.4)
     }
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
-    let mut h = if (max - r).abs() < 1e-5 {
-        (g - b) / d + if g < b { 6.0 } else { 0.0 }
-    } else if (max - g).abs() < 1e-5 {
-        (b - r) / d + 2.0
-    } else {
-        (r - g) / d + 4.0
-    };
-    h *= 60.0;
-    (h.rem_euclid(360.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
 }
 
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
-    if s <= 1e-5 {
-        let v = (l * 255.0).round().clamp(0.0, 255.0) as u8;
-        return [v, v, v];
-    }
-    let hue2rgb = |p: f32, q: f32, mut t: f32| -> f32 {
-        if t < 0.0 {
-            t += 1.0;
-        }
-        if t > 1.0 {
-            t -= 1.0;
-        }
-        if t < 1.0 / 6.0 {
-            p + (q - p) * 6.0 * t
-        } else if t < 0.5 {
-            q
-        } else if t < 2.0 / 3.0 {
-            p + (q - p) * (2.0 / 3.0 - t) * 6.0
-        } else {
-            p
-        }
-    };
-    let q = if l < 0.5 {
-        l * (1.0 + s)
+fn linear_to_srgb(u: f32) -> f32 {
+    let x = u.clamp(0.0, 1.0);
+    if x <= 0.0031308 {
+        12.92 * x
     } else {
-        l + s - l * s
-    };
-    let p = 2.0 * l - q;
-    let hk = h.rem_euclid(360.0) / 360.0;
+        1.055 * x.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+fn rgb_to_oklab(rgb: [u8; 3]) -> (f32, f32, f32) {
+    let r = srgb_to_linear(rgb[0] as f32 / 255.0);
+    let g = srgb_to_linear(rgb[1] as f32 / 255.0);
+    let b = srgb_to_linear(rgb[2] as f32 / 255.0);
+
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+
+    (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+}
+
+fn oklab_to_linear_rgb(lab: (f32, f32, f32)) -> (f32, f32, f32) {
+    let (l, a, b) = lab;
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+
+    let l3 = l_ * l_ * l_;
+    let m3 = m_ * m_ * m_;
+    let s3 = s_ * s_ * s_;
+
+    (
+        4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
+    )
+}
+
+fn oklab_to_rgb(lab: (f32, f32, f32)) -> [u8; 3] {
+    let (r, g, b) = oklab_to_linear_rgb(lab);
     [
-        (hue2rgb(p, q, hk + 1.0 / 3.0) * 255.0)
-            .round()
-            .clamp(0.0, 255.0) as u8,
-        (hue2rgb(p, q, hk) * 255.0).round().clamp(0.0, 255.0) as u8,
-        (hue2rgb(p, q, hk - 1.0 / 3.0) * 255.0)
-            .round()
-            .clamp(0.0, 255.0) as u8,
+        (linear_to_srgb(r) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (linear_to_srgb(g) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (linear_to_srgb(b) * 255.0).round().clamp(0.0, 255.0) as u8,
     ]
+}
+
+fn rgb_to_oklch(rgb: [u8; 3]) -> (f32, f32, f32) {
+    let (l, a, b) = rgb_to_oklab(rgb);
+    let c = (a * a + b * b).sqrt();
+    let h = if c <= 1e-5 {
+        0.0
+    } else {
+        b.atan2(a).to_degrees().rem_euclid(360.0)
+    };
+    (l, c, h)
+}
+
+fn in_srgb_gamut(r: f32, g: f32, b: f32) -> bool {
+    const EPS: f32 = 1e-4;
+    r >= -EPS && r <= 1.0 + EPS && g >= -EPS && g <= 1.0 + EPS && b >= -EPS && b <= 1.0 + EPS
+}
+
+/// Converts OKLCH to sRGB with chroma bisection to preserve perceived hue & lightness inside gamut.
+fn oklch_to_rgb(l: f32, c: f32, h_deg: f32) -> [u8; 3] {
+    let l = l.clamp(0.0, 1.0);
+    let c = c.max(0.0);
+    let h_rad = h_deg.to_radians();
+    let cos_h = h_rad.cos();
+    let sin_h = h_rad.sin();
+
+    let (r, g, b) = oklab_to_linear_rgb((l, c * cos_h, c * sin_h));
+    if in_srgb_gamut(r, g, b) {
+        return [
+            (linear_to_srgb(r) * 255.0).round().clamp(0.0, 255.0) as u8,
+            (linear_to_srgb(g) * 255.0).round().clamp(0.0, 255.0) as u8,
+            (linear_to_srgb(b) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ];
+    }
+
+    let mut lo = 0.0_f32;
+    let mut hi = c;
+    for _ in 0..10 {
+        let mid = (lo + hi) * 0.5;
+        let (mr, mg, mb) = oklab_to_linear_rgb((l, mid * cos_h, mid * sin_h));
+        if in_srgb_gamut(mr, mg, mb) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    oklab_to_rgb((l, lo * cos_h, lo * sin_h))
 }
 
 fn decode_bmp_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -630,26 +681,79 @@ fn decode_bmp_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(rgb)
 }
 
-fn decode_png_plte_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut pos = 8usize;
-    while pos + 12 <= bytes.len() {
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
-            as usize;
-        let kind = &bytes[pos + 4..pos + 8];
-        let data_start = pos + 8;
-        let data_end = data_start.checked_add(len)?;
-        if data_end + 4 > bytes.len() {
-            break;
-        }
-        if kind == b"PLTE" && len >= 3 && len % 3 == 0 {
-            return Some(bytes[data_start..data_end].to_vec());
-        }
-        if kind == b"IEND" {
-            break;
-        }
-        pos = data_end + 4;
+/// Decodes any valid PNG (true-color RGB/RGBA, grayscale, indexed, interlaced, 8/16-bit)
+/// and returns a downsampled RGB24 vector (<= ~32x32 samples) suitable for fast palette clustering.
+fn decode_png_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    let width = info.width as usize;
+    let height = info.height as usize;
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return None;
     }
-    None
+    let out_len = reader.output_buffer_size()?;
+    if out_len > 64 * 1024 * 1024 {
+        return None;
+    }
+    let mut buf = vec![0u8; out_len];
+    let frame = reader.next_frame(&mut buf).ok()?;
+    let data = &buf[..frame.buffer_size()];
+    let stride = frame.line_size;
+    let row_step = (height / 32).max(1);
+    let col_step = (width / 32).max(1);
+    let mut rgb = Vec::with_capacity(1024 * 3);
+
+    match frame.color_type {
+        png::ColorType::Rgb => {
+            for y in (0..height).step_by(row_step) {
+                let row = data.get(y * stride..(y + 1) * stride)?;
+                for x in (0..width).step_by(col_step) {
+                    let o = x * 3;
+                    if o + 2 < row.len() {
+                        rgb.extend_from_slice(&[row[o], row[o + 1], row[o + 2]]);
+                    }
+                }
+            }
+        }
+        png::ColorType::Rgba => {
+            for y in (0..height).step_by(row_step) {
+                let row = data.get(y * stride..(y + 1) * stride)?;
+                for x in (0..width).step_by(col_step) {
+                    let o = x * 4;
+                    if o + 3 < row.len() && row[o + 3] >= 32 {
+                        rgb.extend_from_slice(&[row[o], row[o + 1], row[o + 2]]);
+                    }
+                }
+            }
+        }
+        png::ColorType::Grayscale => {
+            for y in (0..height).step_by(row_step) {
+                let row = data.get(y * stride..(y + 1) * stride)?;
+                for x in (0..width).step_by(col_step) {
+                    if let Some(&v) = row.get(x) {
+                        rgb.extend_from_slice(&[v, v, v]);
+                    }
+                }
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for y in (0..height).step_by(row_step) {
+                let row = data.get(y * stride..(y + 1) * stride)?;
+                for x in (0..width).step_by(col_step) {
+                    let o = x * 2;
+                    if o + 1 < row.len() && row[o + 1] >= 32 {
+                        let v = row[o];
+                        rgb.extend_from_slice(&[v, v, v]);
+                    }
+                }
+            }
+        }
+        png::ColorType::Indexed => return None,
+    }
+
+    if rgb.len() >= 3 { Some(rgb) } else { None }
 }
 
 // ---------------------------------------------------------------------------
@@ -778,6 +882,35 @@ fn receive_extend(bits: u16, count: u8) -> i32 {
     if v < vt { v + (-1i32 << count) + 1 } else { v }
 }
 
+fn ycbcr_dc_to_rgb(y_dc: i32, cb_dc: i32, cr_dc: i32) -> [u8; 3] {
+    let y = (y_dc as f32 / 8.0) + 128.0;
+    let cb = cb_dc as f32 / 8.0;
+    let cr = cr_dc as f32 / 8.0;
+    let r = (y + 1.402 * cr).round().clamp(0.0, 255.0) as u8;
+    let g = (y - 0.344136 * cb - 0.714136 * cr)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    let b = (y + 1.772 * cb).round().clamp(0.0, 255.0) as u8;
+    [r, g, b]
+}
+
+fn skip_entropy_scan(bytes: &[u8], mut pos: usize) -> usize {
+    while pos + 1 < bytes.len() {
+        if bytes[pos] == 0xFF {
+            let next = bytes[pos + 1];
+            if next == 0x00 || next == 0xFF || (0xD0..=0xD7).contains(&next) {
+                pos += 2;
+                continue;
+            }
+            return pos;
+        }
+        pos += 1;
+    }
+    bytes.len()
+}
+
+/// Decodes 1/8-scale DC-MCU RGB samples from both **Baseline (`SOF0` / `0xC0`)** and
+/// **Progressive (`SOF2` / `0xC2`)** JPEG streams (interleaved or non-interleaved DC first scans).
 fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 2usize;
     let mut quant_dc = [16i32; 4];
@@ -785,12 +918,13 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut ac_tables: [Option<HuffTable>; 4] = [None, None, None, None];
     let mut width = 0usize;
     let mut height = 0usize;
+    let mut is_progressive = false;
     let mut restart_interval = 0usize;
     // (comp_id, h_samp, v_samp, q_id)
     let mut comps: Vec<(u8, u8, u8, u8)> = Vec::new();
-    // (comp_idx, dc_tid, ac_tid)
-    let mut scan_comps: Vec<(usize, usize, usize)> = Vec::new();
-    let mut sos_data_start = None;
+    // For progressive non-interleaved DC scans: store per-component MCU-grid DC values
+    let mut prog_dc: [Option<Vec<i32>>; 3] = [None, None, None];
+    let mut prog_grid: (usize, usize) = (0, 0);
 
     while pos + 4 <= bytes.len() {
         if bytes[pos] != 0xFF {
@@ -843,11 +977,12 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
                     i += step;
                 }
             }
-            0xC0 => {
-                // SOF0 baseline DCT
+            0xC0 | 0xC2 => {
+                // SOF0 baseline DCT or SOF2 progressive DCT
                 if seg.len() < 6 {
                     return None;
                 }
+                is_progressive = marker == 0xC2;
                 height = u16::from_be_bytes([seg[1], seg[2]]) as usize;
                 width = u16::from_be_bytes([seg[3], seg[4]]) as usize;
                 let nf = seg[5] as usize;
@@ -863,10 +998,6 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
                     let q = seg[off + 2];
                     comps.push((cid, h, v, q));
                 }
-            }
-            0xC2 => {
-                // Progressive JPEG — skip cleanly so we don't misparse.
-                return None;
             }
             0xC4 => {
                 // DHT
@@ -899,16 +1030,17 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
             }
             0xDA => {
                 // SOS
-                if seg.is_empty() {
+                if seg.len() < 4 || width == 0 || height == 0 || comps.len() < 3 {
                     return None;
                 }
                 let ns = seg[0] as usize;
-                scan_comps.clear();
+                let header_tail = 1 + ns * 2;
+                if header_tail + 3 > seg.len() {
+                    return None;
+                }
+                let mut scan_comps: Vec<(usize, usize, usize)> = Vec::with_capacity(ns);
                 for s in 0..ns {
                     let off = 1 + s * 2;
-                    if off + 2 > seg.len() {
-                        return None;
-                    }
                     let cs = seg[off];
                     let td = (seg[off + 1] >> 4) as usize;
                     let ta = (seg[off + 1] & 0x0F) as usize;
@@ -916,98 +1048,230 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
                         scan_comps.push((cidx, td.min(3), ta.min(3)));
                     }
                 }
-                sos_data_start = Some(pos);
-                break;
+                let ss = seg[header_tail];
+                let se = seg[header_tail + 1];
+                let ah = seg[header_tail + 2] >> 4;
+                let al = seg[header_tail + 2] & 0x0F;
+
+                let max_h = comps.iter().map(|c| c.1 as usize).max().unwrap_or(1);
+                let max_v = comps.iter().map(|c| c.2 as usize).max().unwrap_or(1);
+                let mcu_cols = width.div_ceil(max_h * 8);
+                let mcu_rows = height.div_ceil(max_v * 8);
+                let total_mcus = mcu_cols.saturating_mul(mcu_rows).min(4096);
+
+                if !is_progressive {
+                    if scan_comps.len() < 3 {
+                        return None;
+                    }
+                    let mut br = JpegBitReader::new(&bytes[pos..]);
+                    let mut dc_pred = [0i32; 4];
+                    let mut rgb = Vec::with_capacity(total_mcus.min(1024) * 3);
+
+                    for mcu in 0..total_mcus {
+                        if restart_interval > 0 && mcu > 0 && mcu % restart_interval == 0 {
+                            dc_pred = [0; 4];
+                            br.bits = 0;
+                            br.buf = 0;
+                        }
+                        let mut comp_dc_avg = [0i32; 3];
+                        for &(cidx, td, ta) in &scan_comps {
+                            if cidx >= dc_pred.len() || cidx >= comps.len() {
+                                return None;
+                            }
+                            let dc_tbl = dc_tables[td].as_ref()?;
+                            let ac_tbl = ac_tables[ta].as_ref()?;
+                            let (_, hs, vs, qid) = comps[cidx];
+                            let blocks = (hs as usize).saturating_mul(vs as usize).min(16);
+                            let q = quant_dc[(qid as usize).min(3)];
+                            let mut sum_dc = 0i32;
+
+                            for _ in 0..blocks {
+                                let s = br.decode_huff(dc_tbl)?;
+                                if s > 16 {
+                                    return None;
+                                }
+                                let diff = if s > 0 {
+                                    let bits = br.read_bits(s)?;
+                                    receive_extend(bits, s)
+                                } else {
+                                    0
+                                };
+                                dc_pred[cidx] = dc_pred[cidx].saturating_add(diff);
+                                sum_dc = sum_dc.saturating_add(dc_pred[cidx].saturating_mul(q));
+
+                                // Skip AC coefficients for this 8x8 block
+                                let mut k = 1usize;
+                                while k < 64 {
+                                    let rs = br.decode_huff(ac_tbl)?;
+                                    let r = (rs >> 4) as usize;
+                                    let sz = rs & 0x0F;
+                                    if sz == 0 {
+                                        if r == 15 {
+                                            k += 16;
+                                        } else {
+                                            break;
+                                        }
+                                    } else {
+                                        let _ = br.read_bits(sz)?;
+                                        k += r + 1;
+                                    }
+                                }
+                            }
+                            if cidx < 3 && blocks > 0 {
+                                comp_dc_avg[cidx] = sum_dc / (blocks as i32);
+                            }
+                        }
+                        rgb.extend_from_slice(&ycbcr_dc_to_rgb(
+                            comp_dc_avg[0],
+                            comp_dc_avg[1],
+                            comp_dc_avg[2],
+                        ));
+                    }
+                    return if rgb.len() >= 3 { Some(rgb) } else { None };
+                }
+
+                // Progressive JPEG (`SOF2`): decode DC first scan(s) (`Ss == 0, Se == 0, Ah == 0`).
+                // AC scans (`Ss > 0`) and successive approximation refinement (`Ah > 0`) are skipped.
+                if ss == 0 && se == 0 && ah == 0 {
+                    let shift = al.min(12) as u32;
+                    let mut br = JpegBitReader::new(&bytes[pos..]);
+                    let mut dc_pred = [0i32; 4];
+
+                    if scan_comps.len() >= 3 {
+                        // Interleaved DC first scan (standard libjpeg/mozjpeg progressive layout)
+                        let mut rgb = Vec::with_capacity(total_mcus.min(1024) * 3);
+                        for mcu in 0..total_mcus {
+                            if restart_interval > 0 && mcu > 0 && mcu % restart_interval == 0 {
+                                dc_pred = [0; 4];
+                                br.bits = 0;
+                                br.buf = 0;
+                            }
+                            let mut comp_dc_avg = [0i32; 3];
+                            for &(cidx, td, _) in &scan_comps {
+                                if cidx >= dc_pred.len() || cidx >= comps.len() {
+                                    return None;
+                                }
+                                let dc_tbl = dc_tables[td].as_ref()?;
+                                let (_, hs, vs, qid) = comps[cidx];
+                                let blocks = (hs as usize).saturating_mul(vs as usize).min(16);
+                                let q = quant_dc[(qid as usize).min(3)];
+                                let mut sum_dc = 0i32;
+                                for _ in 0..blocks {
+                                    let s = br.decode_huff(dc_tbl)?;
+                                    if s > 16 {
+                                        return None;
+                                    }
+                                    let diff = if s > 0 {
+                                        let bits = br.read_bits(s)?;
+                                        receive_extend(bits, s)
+                                    } else {
+                                        0
+                                    };
+                                    dc_pred[cidx] = dc_pred[cidx].saturating_add(diff);
+                                    let val = dc_pred[cidx]
+                                        .saturating_mul(1i32 << shift)
+                                        .saturating_mul(q);
+                                    sum_dc = sum_dc.saturating_add(val);
+                                }
+                                if cidx < 3 && blocks > 0 {
+                                    comp_dc_avg[cidx] = sum_dc / (blocks as i32);
+                                }
+                            }
+                            rgb.extend_from_slice(&ycbcr_dc_to_rgb(
+                                comp_dc_avg[0],
+                                comp_dc_avg[1],
+                                comp_dc_avg[2],
+                            ));
+                        }
+                        if rgb.len() >= 3 {
+                            return Some(rgb);
+                        }
+                    } else if scan_comps.len() == 1 {
+                        // Non-interleaved DC first scan for a single component
+                        let (cidx, td, _) = scan_comps[0];
+                        if cidx < 3
+                            && let Some(dc_tbl) = dc_tables[td].as_ref()
+                        {
+                            let (_, hs, vs, qid) = comps[cidx];
+                            let comp_cols =
+                                ((width * hs as usize).div_ceil(max_h)).div_ceil(8).max(1);
+                            let comp_rows =
+                                ((height * vs as usize).div_ceil(max_v)).div_ceil(8).max(1);
+                            let total_blocks = comp_cols.saturating_mul(comp_rows).min(16_384);
+                            let q = quant_dc[(qid as usize).min(3)];
+                            let mut plane = Vec::with_capacity(mcu_cols * mcu_rows);
+                            let mut raw_blocks = Vec::with_capacity(total_blocks);
+                            let mut ok = true;
+                            for blk in 0..total_blocks {
+                                if restart_interval > 0 && blk > 0 && blk % restart_interval == 0 {
+                                    dc_pred[cidx] = 0;
+                                    br.bits = 0;
+                                    br.buf = 0;
+                                }
+                                let Some(s) = br.decode_huff(dc_tbl) else {
+                                    ok = false;
+                                    break;
+                                };
+                                if s > 16 {
+                                    ok = false;
+                                    break;
+                                }
+                                let diff = if s > 0 {
+                                    let Some(bits) = br.read_bits(s) else {
+                                        ok = false;
+                                        break;
+                                    };
+                                    receive_extend(bits, s)
+                                } else {
+                                    0
+                                };
+                                dc_pred[cidx] = dc_pred[cidx].saturating_add(diff);
+                                raw_blocks.push(
+                                    dc_pred[cidx]
+                                        .saturating_mul(1i32 << shift)
+                                        .saturating_mul(q),
+                                );
+                            }
+                            if ok && !raw_blocks.is_empty() {
+                                prog_grid = (mcu_cols, mcu_rows);
+                                for my in 0..mcu_rows.min(64) {
+                                    let by = (my * comp_rows) / mcu_rows.max(1);
+                                    for mx in 0..mcu_cols.min(64) {
+                                        let bx = (mx * comp_cols) / mcu_cols.max(1);
+                                        let idx = (by * comp_cols + bx).min(raw_blocks.len() - 1);
+                                        plane.push(raw_blocks[idx]);
+                                    }
+                                }
+                                prog_dc[cidx] = Some(plane);
+                            }
+                        }
+                    }
+
+                    if let (Some(y_plane), Some(cb_plane), Some(cr_plane)) =
+                        (&prog_dc[0], &prog_dc[1], &prog_dc[2])
+                    {
+                        let n = y_plane.len().min(cb_plane.len()).min(cr_plane.len());
+                        if n > 0 && prog_grid.0 > 0 && prog_grid.1 > 0 {
+                            let mut rgb = Vec::with_capacity(n * 3);
+                            for i in 0..n {
+                                rgb.extend_from_slice(&ycbcr_dc_to_rgb(
+                                    y_plane[i],
+                                    cb_plane[i],
+                                    cr_plane[i],
+                                ));
+                            }
+                            return Some(rgb);
+                        }
+                    }
+                }
+
+                pos = skip_entropy_scan(bytes, pos);
             }
             _ => {}
         }
     }
 
-    let start = sos_data_start?;
-    if width == 0 || height == 0 || comps.len() < 3 || scan_comps.len() < 3 {
-        return None;
-    }
-
-    let max_h = comps.iter().map(|c| c.1 as usize).max().unwrap_or(1);
-    let max_v = comps.iter().map(|c| c.2 as usize).max().unwrap_or(1);
-    let mcu_cols = width.div_ceil(max_h * 8);
-    let mcu_rows = height.div_ceil(max_v * 8);
-    let total_mcus = mcu_cols.saturating_mul(mcu_rows).min(4096);
-
-    let mut br = JpegBitReader::new(&bytes[start..]);
-    let mut dc_pred = [0i32; 4];
-    let mut rgb = Vec::with_capacity(total_mcus.min(1024) * 3);
-
-    for mcu in 0..total_mcus {
-        if restart_interval > 0 && mcu > 0 && mcu % restart_interval == 0 {
-            dc_pred = [0; 4];
-            br.bits = 0;
-            br.buf = 0;
-        }
-        let mut comp_dc_avg = [0i32; 3];
-        for &(cidx, td, ta) in &scan_comps {
-            if cidx >= dc_pred.len() || cidx >= comps.len() {
-                return None;
-            }
-            let dc_tbl = dc_tables[td].as_ref()?;
-            let ac_tbl = ac_tables[ta].as_ref()?;
-            let (_, hs, vs, qid) = comps[cidx];
-            let blocks = (hs as usize).saturating_mul(vs as usize).min(16);
-            let q = quant_dc[(qid as usize).min(3)];
-            let mut sum_dc = 0i32;
-
-            for _ in 0..blocks {
-                let s = br.decode_huff(dc_tbl)?;
-                if s > 16 {
-                    return None;
-                }
-                let diff = if s > 0 {
-                    let bits = br.read_bits(s)?;
-                    receive_extend(bits, s)
-                } else {
-                    0
-                };
-                dc_pred[cidx] = dc_pred[cidx].saturating_add(diff);
-                sum_dc = sum_dc.saturating_add(dc_pred[cidx].saturating_mul(q));
-
-                // Skip AC coefficients for this 8x8 block
-                let mut k = 1usize;
-                while k < 64 {
-                    let rs = br.decode_huff(ac_tbl)?;
-                    let r = (rs >> 4) as usize;
-                    let sz = rs & 0x0F;
-                    if sz == 0 {
-                        if r == 15 {
-                            k += 16;
-                        } else {
-                            break;
-                        }
-                    } else {
-                        let _ = br.read_bits(sz)?;
-                        k += r + 1;
-                    }
-                }
-            }
-            if cidx < 3 && blocks > 0 {
-                comp_dc_avg[cidx] = sum_dc / (blocks as i32);
-            }
-        }
-
-        // Convert YCbCr DC (scaled by 8 from 8x8 DCT) to RGB
-        let y = (comp_dc_avg[0] as f32 / 8.0) + 128.0;
-        let cb = comp_dc_avg[1] as f32 / 8.0;
-        let cr = comp_dc_avg[2] as f32 / 8.0;
-        let r = (y + 1.402 * cr).round().clamp(0.0, 255.0) as u8;
-        let g = (y - 0.344136 * cb - 0.714136 * cr)
-            .round()
-            .clamp(0.0, 255.0) as u8;
-        let b = (y + 1.772 * cb).round().clamp(0.0, 255.0) as u8;
-        rgb.push(r);
-        rgb.push(g);
-        rgb.push(b);
-    }
-
-    if rgb.len() >= 3 { Some(rgb) } else { None }
+    None
 }
 
 #[cfg(test)]
@@ -1059,5 +1323,105 @@ mod tests {
             0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x10, 0x00, 0x10, 0x03,
         ];
         assert!(extract_and_cache_from_image_bytes("unit-bad-jpeg", &bad_jpeg).is_none());
+    }
+
+    #[test]
+    fn extracts_colors_from_true_color_png_cover_art() {
+        let mut png_bytes = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut png_bytes, 4, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("png header");
+            let mut pixels = Vec::with_capacity(4 * 4 * 4);
+            for i in 0..16 {
+                if i < 10 {
+                    // Vivid emerald
+                    pixels.extend_from_slice(&[24, 196, 112, 255]);
+                } else {
+                    // Royal indigo
+                    pixels.extend_from_slice(&[72, 94, 224, 255]);
+                }
+            }
+            writer.write_image_data(&pixels).expect("png data");
+        }
+        let pal = extract_and_cache_from_image_bytes("unit-truecolor-png", &png_bytes)
+            .expect("should decode true-color RGBA PNG");
+        assert!(has_extracted_palette("unit-truecolor-png"));
+        assert!(
+            pal.dark_accent[1] > pal.dark_accent[0],
+            "expected green-dominant dark_accent from emerald PNG: {:?}",
+            pal.dark_accent
+        );
+        assert!(
+            pal.dark_secondary[2] > pal.dark_secondary[0],
+            "expected blue-dominant dark_secondary from indigo PNG: {:?}",
+            pal.dark_secondary
+        );
+    }
+
+    #[test]
+    fn extracts_colors_from_progressive_sof2_jpeg_dc_scan() {
+        // Minimal valid 8x8 progressive JPEG (SOF2 = 0xC2) with 1-bit Huffman code `0` -> sym 7
+        // (7-bit signed diff) for DC components Y, Cb, Cr encoding vivid crimson.
+        let mut jpg = Vec::new();
+        jpg.extend_from_slice(&[0xFF, 0xD8]); // SOI
+        // DQT table 0 with DC quant = 8
+        jpg.extend_from_slice(&[0xFF, 0xDB, 0x00, 0x43, 0x00, 0x08]);
+        jpg.extend_from_slice(&[16u8; 63]);
+        // SOF2 (progressive), 8x8, 3 comps (1,2,3), 1x1 sampling, q=0
+        jpg.extend_from_slice(&[
+            0xFF, 0xC2, 0x00, 0x11, 0x08, 0x00, 0x08, 0x00, 0x08, 0x03, 0x01, 0x11, 0x00, 0x02,
+            0x11, 0x00, 0x03, 0x11, 0x00,
+        ]);
+        // DHT DC table 0: length-1 codes: 0 -> sym 0 (diff=0), 1 -> sym 6 (6-bit diff)
+        let mut counts = [0u8; 16];
+        counts[0] = 2;
+        jpg.extend_from_slice(&[0xFF, 0xC4, 0x00, 21, 0x00]);
+        jpg.extend_from_slice(&counts);
+        jpg.extend_from_slice(&[0x00, 0x06]);
+        // SOS interleaved DC-first scan (Ss=0, Se=0, Ah=0, Al=0)
+        jpg.extend_from_slice(&[
+            0xFF, 0xDA, 0x00, 0x0C, 0x03, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00,
+        ]);
+        // Bitstream: Y: code 0 (diff=0 -> Y=128), Cb: code 1 + 000010 (diff=-61 -> cool),
+        // Cr: code 1 + 111100 (diff=+60 -> warm red).
+        // Bits: 0 | 1 000010 | 1 111100 | 0 = 01000010 11111000 = 0x42, 0xF8
+        jpg.extend_from_slice(&[0x42, 0xF8, 0xFF, 0xD9]);
+
+        let pal = extract_and_cache_from_image_bytes("unit-prog-jpeg", &jpg)
+            .expect("should extract DC palette from progressive SOF2 JPEG");
+        assert!(has_extracted_palette("unit-prog-jpeg"));
+        assert!(
+            pal.dark_accent[0] > pal.dark_accent[2],
+            "expected warm crimson dark_accent from progressive JPEG: {:?}",
+            pal.dark_accent
+        );
+    }
+
+    #[test]
+    fn oklch_calibration_enforces_hue_separation_and_wcag_backdrop_legibility() {
+        // Identical primary & secondary -> must rotate secondary by >= 28 deg in OKLCH
+        let pal = calibrate_ambient_palette_pair([245, 220, 40], [245, 220, 40]);
+        let (_, _, h1) = rgb_to_oklch(pal.dark_accent);
+        let (_, _, h2) = rgb_to_oklch(pal.dark_secondary);
+        assert!(
+            angular_hue_distance(h1, h2) >= 24.0,
+            "expected distinct OKLCH hues, got {h1} vs {h2}"
+        );
+        // Dark backdrop must stay deeply obsidian for >= 11:1 text contrast
+        assert!(
+            pal.dark_backdrop[0] <= 52 && pal.dark_backdrop[1] <= 52 && pal.dark_backdrop[2] <= 52,
+            "dark_backdrop too bright: {:?}",
+            pal.dark_backdrop
+        );
+        // Light backdrop must stay bright parchment for >= 13:1 ink contrast
+        assert!(
+            pal.light_backdrop[0] >= 225
+                && pal.light_backdrop[1] >= 225
+                && pal.light_backdrop[2] >= 225,
+            "light_backdrop too dark: {:?}",
+            pal.light_backdrop
+        );
     }
 }

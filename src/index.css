@@ -30,8 +30,8 @@
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* Motion & typography tokens */
-  --font-raag-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Motion & optical typography tokens */
+  --font-raag-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif;
   --ease-ambient: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-ambient-fade: 680ms;
 }
@@ -43,6 +43,7 @@ html {
   overscroll-behavior: none;
   background-color: var(--host-bg);
   font-family: var(--font-raag-sans);
+  font-optical-sizing: auto;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -114,8 +115,10 @@ body {
 }
 
 .nsh-pressable {
+  touch-action: manipulation;
+  user-select: none;
   transition-property: transform, opacity;
-  transition-duration: 140ms;
+  transition-duration: 100ms;
   transition-timing-function: var(--ease-out);
   -webkit-tap-highlight-color: transparent;
 }
@@ -133,30 +136,27 @@ body {
 
 @media (hover: hover) and (pointer: fine) {
   .nsh-pressable:hover:not(:disabled) {
-    filter: brightness(1.08);
+    opacity: 0.92;
   }
   .nsh-lyric-inactive:hover {
-    filter: blur(0px);
     opacity: 0.92;
+    transform: scale(1);
   }
 }
 
 .nsh-lyric-inactive {
-  filter: blur(2px);
-  transition: filter 200ms var(--ease-out), opacity 200ms var(--ease-out);
+  opacity: 0.48;
+  transform: scale(0.99);
+  transform-origin: left center;
+  transition: opacity 220ms var(--ease-out), transform 260ms var(--ease-out);
 }
 
 .nsh-lyric-inactive:focus-visible {
-  filter: blur(0px);
+  opacity: 0.96;
+  transform: scale(1);
 }
 
 /* Smooth ytm-rs moving blurred-glass ambient layers (compositor-only transform + opacity) */
-@keyframes nsh-ambient-sheen-spin {
-  0%   { transform: rotate(0deg) scale(1.06); }
-  50%  { transform: rotate(180deg) scale(1.14); }
-  100% { transform: rotate(360deg) scale(1.06); }
-}
-
 @keyframes nsh-ambient-drift-a {
   0%   { transform: translate3d(-18%, -14%, 0) scale(1.02) rotate(0deg); }
   33%  { transform: translate3d(22%, -5%, 0)  scale(1.18) rotate(14deg); }
@@ -184,44 +184,31 @@ body {
   100% { transform: translate3d(16%, -20%, 0)  scale(1.04) rotate(0deg); }
 }
 
-@keyframes nsh-ambient-drift-e {
-  0%   { transform: translate3d(-14%, -8%, 0) scale(0.96); opacity: 0.72; }
-  50%  { transform: translate3d(16%, 12%, 0)  scale(1.18); opacity: 0.96; }
-  100% { transform: translate3d(-14%, -8%, 0) scale(0.96); opacity: 0.72; }
-}
-
-.nsh-ambient-sheen {
-  animation: nsh-ambient-sheen-spin 36s linear infinite;
-  will-change: transform;
-}
-
 .nsh-ambient-blob-a {
-  animation: nsh-ambient-drift-a 22s var(--ease-in-out) infinite;
-  will-change: transform;
+  animation: nsh-ambient-drift-a 26s var(--ease-in-out) infinite;
 }
 
 .nsh-ambient-blob-b {
-  animation: nsh-ambient-drift-b 28s var(--ease-in-out) infinite;
-  will-change: transform;
+  animation: nsh-ambient-drift-b 32s var(--ease-in-out) infinite;
 }
 
 .nsh-ambient-blob-c {
-  animation: nsh-ambient-drift-c 25s var(--ease-in-out) infinite;
-  will-change: transform;
+  animation: nsh-ambient-drift-c 29s var(--ease-in-out) infinite;
 }
 
 .nsh-ambient-blob-d {
-  animation: nsh-ambient-drift-d 31s var(--ease-in-out) infinite;
+  animation: nsh-ambient-drift-d 35s var(--ease-in-out) infinite;
+}
+
+[data-ambient-playing="true"] .nsh-ambient-blob-a,
+[data-ambient-playing="true"] .nsh-ambient-blob-b,
+[data-ambient-playing="true"] .nsh-ambient-blob-c,
+[data-ambient-playing="true"] .nsh-ambient-blob-d {
   will-change: transform;
 }
 
-.nsh-ambient-blob-e {
-  animation: nsh-ambient-drift-e 24s var(--ease-in-out) infinite;
-  will-change: transform, opacity;
-}
-
 .nsh-ambient-layer {
-  transition: opacity 750ms var(--ease-out);
+  transition: opacity 720ms var(--ease-out);
   will-change: opacity;
 }
 
@@ -296,12 +283,10 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .host-spin,
-  .nsh-ambient-sheen,
   .nsh-ambient-blob-a,
   .nsh-ambient-blob-b,
   .nsh-ambient-blob-c,
   .nsh-ambient-blob-d,
-  .nsh-ambient-blob-e,
   .nsh-popover-enter,
   .nsh-drawer-mobile,
   .nsh-toast-enter {
@@ -316,5 +301,23 @@ body {
     transition-property: opacity, color, background-color !important;
     transition-duration: 150ms !important;
     transition-timing-function: ease !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-frosted-glass="true"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: var(--host-surface) !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  [data-frosted-glass="true"],
+  [data-testid="modal-sheet-panel"] {
+    border-color: rgba(255, 255, 255, 0.36) !important;
+  }
+  .nsh-lyric-inactive {
+    opacity: 0.78 !important;
   }
 }

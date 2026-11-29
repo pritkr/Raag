@@ -296,19 +296,32 @@ pub fn remove_queue_item(index: usize) {
 
 pub fn clear_up_next() {
     let mut removed = 0usize;
+    let mut removed_tracks: Vec<Track> = Vec::new();
     playback_signal().update(|p| {
+        if let Some(cur) = p.player.queue.current_index
+            && cur + 1 < p.player.queue.items.len()
+        {
+            removed_tracks = p.player.queue.items[cur + 1..].to_vec();
+        }
         removed = p.clear_up_next();
     });
     if !is_fixture_mode() {
         live_engine::dispatch(EngineCommand::ClearUpNext);
     }
-    ui_signal().update(|u| {
-        u.set_status_banner(if removed == 0 {
-            "Up Next is already empty".to_owned()
+    if removed == 0 {
+        crate::store::set_status_banner("Up Next is already empty");
+    } else {
+        let count_label = if removed == 1 {
+            "Cleared 1 upcoming track".to_owned()
         } else {
-            format!("Cleared {removed} upcoming track(s)")
+            format!("Cleared {removed} upcoming tracks")
+        };
+        crate::store::set_status_banner_with_action(count_label, "Undo", move || {
+            for t in &removed_tracks {
+                play_last(t.clone());
+            }
         });
-    });
+    }
 }
 
 pub fn clear_queue() {

@@ -550,6 +550,41 @@ fn status_toast() -> impl IntoElement {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || theme().foreground),
                     )
+                    .child(when(
+                        || store::status_banner_action_label().is_some(),
+                        || {
+                            button()
+                                .test_id("toast-action-btn")
+                                .accessibility_label(move || {
+                                    store::status_banner_action_label().map(SharedString::from)
+                                })
+                                .min_h(px(32.0))
+                                .px_3()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius_pill)
+                                .bg(move || theme().primary)
+                                .transition()
+                                .duration(shell_transition_ms)
+                                .ease_out()
+                                .hover(|s| s.opacity(0.92))
+                                .active(|s| s.scale(shell_press_scale))
+                                .focus_visible(|s| {
+                                    s.outline(px(2.0)).outline_color(move || theme().ring)
+                                })
+                                .on_press(store::invoke_status_banner_action)
+                                .child(
+                                    text(move || {
+                                        SharedString::from(
+                                            store::status_banner_action_label().unwrap_or_default(),
+                                        )
+                                    })
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().primary_foreground),
+                                )
+                        },
+                    ))
                     .child(
                         button()
                             .test_id("dismiss-toast")
@@ -767,9 +802,9 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
         .child(
             view()
                 .test_id("shortcuts-popover")
-                .w(px(264.0))
+                .w(px(288.0))
                 .p_3p5()
-                .gap_2p5()
+                .gap_2()
                 .child(
                     view()
                         .flex_row()
@@ -786,9 +821,14 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
                 .child(view().h(px(1.0)).w_full().bg(glass_hairline))
                 .child(shortcut_legend_row("Space", "Play / Pause"))
                 .child(shortcut_legend_row("← / →", "Seek ±5 seconds"))
+                .child(shortcut_legend_row("Shift + ← / →", "Seek ±15 seconds"))
                 .child(shortcut_legend_row("N / P", "Next / Previous track"))
+                .child(shortcut_legend_row("↑ / ↓", "Volume up / down"))
                 .child(shortcut_legend_row("L", "Like current track"))
-                .child(shortcut_legend_row("M", "Mute / Unmute")),
+                .child(shortcut_legend_row("M", "Mute / Unmute"))
+                .child(shortcut_legend_row("S / R", "Shuffle / Repeat"))
+                .child(shortcut_legend_row("⌘K / /", "Focus search"))
+                .child(shortcut_legend_row("Esc", "Close overlay")),
         )
 }
 
@@ -860,29 +900,93 @@ fn desktop_sidebar() -> impl IntoElement {
                 )),
         )
         // Primary navigation in exact ytm-rs order: Home, Explore, Library, Listen together
-        .child(
+        // Backed by a single spring-driven sliding active indicator (40px row + 4px gap = 44px stride).
+        .child({
+            let primary_index = |tab: AppTab| -> Option<f32> {
+                match tab {
+                    AppTab::Home => Some(0.0),
+                    AppTab::Explore => Some(1.0),
+                    AppTab::Library => Some(2.0),
+                    AppTab::ListenTogether => Some(3.0),
+                    _ => None,
+                }
+            };
+            let init_idx = primary_index(store::active_tab());
+            let indicator_y = animated_value(init_idx.unwrap_or(0.0) * 44.0);
+            let indicator_opacity = animated_value(if init_idx.is_some() { 1.0 } else { 0.0 });
+            let y_eff = indicator_y.clone();
+            let op_eff = indicator_opacity.clone();
+            effect(move || {
+                let target = primary_index(store::active_tab());
+                let instant = store::reduced_motion() || last_interaction_was_keyboard();
+                match target {
+                    Some(idx) => {
+                        let y = idx * 44.0;
+                        if instant {
+                            y_eff.set(y);
+                            op_eff.set(1.0);
+                        } else {
+                            y_eff.spring(
+                                y,
+                                Spring {
+                                    stiffness: 460.0,
+                                    damping: 34.0,
+                                    ..Spring::default()
+                                },
+                            );
+                            op_eff.timing(1.0, motion::PRESS_MS, Easing::EaseOut);
+                        }
+                    }
+                    None => {
+                        if instant {
+                            op_eff.set(0.0);
+                        } else {
+                            op_eff.timing(0.0, motion::PRESS_MS, Easing::EaseOut);
+                        }
+                    }
+                }
+            });
+
             view()
+                .relative()
                 .gap_1()
-                .child(desktop_nav_item(AppTab::Home, "Home", IconKind::Home, true))
+                .child(
+                    view()
+                        .test_id("sidebar-active-indicator")
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(40.0))
+                        .rounded(radius_card)
+                        .bg(sidebar_active_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .pointer_events(PointerEvents::None)
+                        .accessibility_elements_hidden(true)
+                        .bind_translate_y(&indicator_y)
+                        .bind_opacity(&indicator_opacity),
+                )
+                .child(desktop_nav_item(AppTab::Home, "Home", IconKind::Home, false))
                 .child(desktop_nav_item(
                     AppTab::Explore,
                     "Explore",
                     IconKind::Explore,
-                    true,
+                    false,
                 ))
                 .child(desktop_nav_item(
                     AppTab::Library,
                     "Library",
                     IconKind::Library,
-                    true,
+                    false,
                 ))
                 .child(desktop_nav_item(
                     AppTab::ListenTogether,
                     "Listen together",
                     IconKind::ListenTogether,
-                    true,
-                )),
-        )
+                    false,
+                ))
+        })
         // Divider + PLAYLISTS header
         .child(view().h(px(1.0)).w_full().bg(glass_hairline).my_2())
         .child(when(
@@ -1309,27 +1413,27 @@ fn desktop_top_header() -> impl IntoElement {
                                             )
                                         },
                                     ))
-                                    .child(
-                                        button()
-                                            .accessibility_label("Audio Search")
-                                            .w(px(28.0))
-                                            .h(px(28.0))
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded_full()
-                                            .hover(|s| s.bg(pill_glass_hover))
-                                            .focus_visible(|s| {
-                                                s.outline(px(2.0))
-                                                    .outline_color(move || theme().ring)
-                                            })
-                                            .on_press(|| {
-                                                store::set_search_dropdown_open(false);
-                                                store::set_tab(AppTab::Search);
-                                            })
-                                            .child(icon(IconKind::Headphones, 16.0, move || {
-                                                theme().muted_foreground
-                                            })),
-                                    ),
+                                    .child(when(
+                                        move || header_query.get().trim().is_empty(),
+                                        || {
+                                            view()
+                                                .px_1p5()
+                                                .py_0p5()
+                                                .rounded(px(5.0))
+                                                .bg(pill_glass_surface)
+                                                .border_1()
+                                                .border_color(glass_hairline)
+                                                .accessibility_elements_hidden(true)
+                                                .child(
+                                                    text("⌘K")
+                                                        .text_size(px(11.0))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(move || {
+                                                            theme().muted_foreground
+                                                        }),
+                                                )
+                                        },
+                                    )),
                             )
                             .child(search_suggestions_dropdown(header_query)),
                     ),
@@ -1433,7 +1537,7 @@ fn desktop_side_panel() -> impl IntoElement {
                     .gap_2()
                     .child(
                         text(move || match store::desktop_side_panel() {
-                            DesktopSidePanel::Queue => SharedString::from("Up next"),
+                            DesktopSidePanel::Queue => SharedString::from("Up Next"),
                             DesktopSidePanel::Lyrics => SharedString::from("Lyrics"),
                             DesktopSidePanel::Related => SharedString::from("Related"),
                         })

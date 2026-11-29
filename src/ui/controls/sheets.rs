@@ -26,6 +26,33 @@ fn sheet_press_scale() -> f32 {
     }
 }
 
+/// Shared modal backdrop scrim with click/tap-outside dismissal behind the foreground sheet panel.
+/// Automatically anchors sheets to the bottom drawer edge on mobile viewports (`< 820px`).
+pub fn modal_sheet_backdrop(
+    test_id_name: &'static str,
+    on_dismiss: impl Fn() + 'static,
+    panel: impl IntoElement,
+) -> impl IntoElement {
+    view()
+        .test_id(test_id_name)
+        .absolute()
+        .inset_0()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
+        .child(
+            button()
+                .test_id("modal-sheet-scrim")
+                .accessibility_label("Dismiss sheet")
+                .absolute()
+                .inset_0()
+                .bg(overlay_scrim)
+                .on_press(on_dismiss),
+        )
+        .child(view().relative().w_full().items_center().child(panel))
+}
+
 /// Frosted glassmorphism panel container (`BackdropMaterial::Thick`) for modals & sheets.
 /// Adapts into a mobile bottom drawer with drag handle & safe-area inset on phone viewports.
 pub fn modal_panel_container(
@@ -46,6 +73,7 @@ pub fn modal_panel_container(
         .rounded(radius_panel)
         .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
         .backdrop_material(BackdropMaterial::Thick)
+        .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_card_surface)
         .border_1()
         .border_color(glass_hairline)
@@ -146,19 +174,10 @@ pub fn track_action_sheet() -> impl IntoElement {
             let artist_ref = track.artists.first().cloned();
             let vid_remove = track.id.clone();
 
-            view()
-                .test_id("track-action-sheet")
-                .absolute()
-                .inset_0()
-                .bg(overlay_scrim)
-                .items_center()
-                .justify_center()
-                .p_4()
-                .style_when(
-                    || !is_desktop_layout(),
-                    |s| s.justify_end().p_2(),
-                )
-                .child(modal_panel_container(
+            modal_sheet_backdrop(
+                "track-action-sheet",
+                store::close_track_sheet,
+                modal_panel_container(
                     track.title.clone(),
                     track.artist_display(),
                     view()
@@ -218,13 +237,12 @@ pub fn track_action_sheet() -> impl IntoElement {
                                 Some(DownloadStatus::Completed) => {
                                     let id = vid_dl.clone();
                                     let title = t_dl.title.clone();
-                                    confirm_destructive(
-                                        "Remove offline download?",
-                                        format!(
-                                            "Remove “{title}” from offline downloads on this device?"
-                                        ),
-                                        "Remove Download",
-                                        move || store::delete_download(&id),
+                                    let undo_track = t_dl.clone();
+                                    store::delete_download(&id);
+                                    store::set_status_banner_with_action(
+                                        format!("Removed “{title}” from Downloads"),
+                                        "Undo",
+                                        move || store::enqueue_download(undo_track.clone()),
                                     );
                                 }
                             }
@@ -305,8 +323,9 @@ pub fn track_action_sheet() -> impl IntoElement {
                         .child(action_sheet_row(IconKind::Close, "Close", || {
                             store::close_track_sheet();
                         })),
-                ))
-                .into_element()
+                ),
+            )
+            .into_element()
         },
     )
 }
@@ -370,16 +389,10 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                     )
             };
 
-            view()
-                .test_id("add-to-playlist-sheet")
-                .absolute()
-                .inset_0()
-                .bg(overlay_scrim)
-                .items_center()
-                .justify_center()
-                .p_4()
-                .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
-                .child(modal_panel_container(
+            modal_sheet_backdrop(
+                "add-to-playlist-sheet",
+                store::close_add_to_playlist_sheet,
+                modal_panel_container(
                     "Add to Playlist",
                     track.title.clone(),
                     view()
@@ -389,7 +402,7 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                                 .p_3()
                                 .gap_2()
                                 .rounded(radius_card)
-                                .bg(move || theme().card)
+                                .bg(pill_glass_surface)
                                 .border_1()
                                 .border_color(glass_hairline)
                                 .child(
@@ -486,8 +499,9 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                         .child(action_sheet_row(IconKind::Close, "Cancel", || {
                             store::close_add_to_playlist_sheet();
                         })),
-                ))
-                .into_element()
+                ),
+            )
+            .into_element()
         },
     )
 }

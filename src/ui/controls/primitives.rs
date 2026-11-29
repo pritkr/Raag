@@ -557,6 +557,7 @@ pub fn artwork_box(
 }
 
 /// Styled toggle switch with fully styled track & thumb parts.
+/// Uses a clean single-plane inset surface (no double outer border when nested inside glass cards).
 pub fn setting_switch(
     label: &'static str,
     checked: impl Fn() -> bool + 'static,
@@ -567,12 +568,10 @@ pub fn setting_switch(
         .items_center()
         .justify_between()
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-        .px_4()
+        .px_3p5()
         .py_2()
         .rounded(radius_card)
-        .bg(crate::ui::tokens::frosted_settings_card)
-        .border_1()
-        .border_color(glass_hairline)
+        .bg(pill_glass_surface)
         .child(
             text(label)
                 .text_sm()
@@ -602,12 +601,10 @@ pub fn setting_switch_with_description(
         .justify_between()
         .gap_3()
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-        .px_4()
+        .px_3p5()
         .py_2p5()
         .rounded(radius_card)
-        .bg(crate::ui::tokens::frosted_settings_card)
-        .border_1()
-        .border_color(glass_hairline)
+        .bg(pill_glass_surface)
         .child(
             view()
                 .flex_1()

@@ -58,7 +58,6 @@ fn collection_detail_view() -> impl IntoElement {
     let collection_memo = computed(store::selected_collection);
     let current_id_memo = computed(|| store::player_snapshot().current_track.map(|t| t.id));
     let desktop_memo = computed(is_desktop_layout);
-    let select_mode = signal(false);
 
     view()
         .flex_1()
@@ -209,20 +208,6 @@ fn collection_detail_view() -> impl IntoElement {
                                                             "Radio started from {}",
                                                             quote_term(&radio_title)
                                                         ));
-                                                    },
-                                                ))
-                                                .child(glass_pill_button(
-                                                    move || {
-                                                        if select_mode.get() {
-                                                            SharedString::from("Done")
-                                                        } else {
-                                                            SharedString::from("Select")
-                                                        }
-                                                    },
-                                                    Some(IconKind::Check),
-                                                    move || {
-                                                        select_mode
-                                                            .set(!select_mode.get_untracked());
                                                     },
                                                 )),
                                         )

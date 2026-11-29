@@ -82,7 +82,7 @@
       "stripe-4": "#0d9488",
       "stripe-5": "#9333ea",
       "stripe-6": "#e11d48",
-      "font-sans": "Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, Roboto, sans-serif",
+      "font-sans": "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Plus Jakarta Sans, Roboto, sans-serif",
       "font-mono": "JetBrains Mono, ui-monospace, monospace"
     },
     "dark": {
@@ -159,7 +159,7 @@
       "stripe-4": "#34d399",
       "stripe-5": "#c084fc",
       "stripe-6": "#fb7185",
-      "font-sans": "Plus Jakarta Sans, -apple-system, BlinkMacSystemFont, Roboto, sans-serif",
+      "font-sans": "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Plus Jakarta Sans, Roboto, sans-serif",
       "font-mono": "JetBrains Mono, ui-monospace, monospace"
     }
   }

@@ -7,8 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampBackdropBlurPx,
+  computeDragVelocityPxMs,
   formatHostError,
   INITIAL_PREVIEW_STATE,
+  opticalTypeMetrics,
   overlayAnimationClass,
   previewReducer,
   resolveAmbientPlaybackRate,
@@ -16,7 +18,9 @@ import {
   resolveScrollPolicy,
   resolveStageGlow,
   resolveThemeColor,
+  rubberBandOffset,
   shouldDismissSheetSwipe,
+  shouldDismissSheetWithVelocity,
   type NshTreeResponse,
 } from './previewState';
 
@@ -228,4 +232,47 @@ test('resolveStageGlow emits subtle dual-orb radial aura when dynamic ambient is
     undefined,
   );
 });
+
+test('rubberBandOffset tracks 1:1 downward and applies asymptotic resistance upward', () => {
+  assert.equal(rubberBandOffset(0, 320), 0);
+  assert.equal(rubberBandOffset(48, 320), 48);
+  const pullUpSmall = rubberBandOffset(-40, 320);
+  const pullUpLarge = rubberBandOffset(-400, 320);
+  assert.ok(pullUpSmall < 0 && Math.abs(pullUpSmall) < 40);
+  assert.ok(pullUpLarge < pullUpSmall && Math.abs(pullUpLarge) < 320);
+});
+
+test('computeDragVelocityPxMs and shouldDismissSheetWithVelocity reflect release flick momentum', () => {
+  // Slow drag followed by a sharp downward flick in the last 50ms
+  const flickSamples = [
+    { y: 100, t: 0 },
+    { y: 105, t: 300 },
+    { y: 140, t: 350 },
+  ];
+  const velocity = computeDragVelocityPxMs(flickSamples);
+  assert.ok(velocity > 0.4, `expected flick velocity > 0.4 px/ms, got ${velocity}`);
+  assert.equal(shouldDismissSheetWithVelocity(40, velocity), true);
+
+  // Small drift released slowly should snap back
+  assert.equal(shouldDismissSheetWithVelocity(40, 0.05), false);
+  // Committed distance > 96px dismisses even when released stationary
+  assert.equal(shouldDismissSheetWithVelocity(110, 0), true);
+  // Upward pull never dismisses
+  assert.equal(shouldDismissSheetWithVelocity(-20, 0.5), false);
+});
+
+test('opticalTypeMetrics applies inverse leading and size-tiered tracking', () => {
+  const hero = opticalTypeMetrics(32);
+  const heading = opticalTypeMetrics(22);
+  const body = opticalTypeMetrics(14);
+  const caption = opticalTypeMetrics(11);
+
+  assert.ok(hero.lineHeight < heading.lineHeight && heading.lineHeight < body.lineHeight);
+  assert.equal(hero.letterSpacing, '-0.025em');
+  assert.equal(heading.letterSpacing, '-0.015em');
+  assert.equal(body.letterSpacing, '0em');
+  assert.equal(caption.letterSpacing, '0.015em');
+});
+
+
 

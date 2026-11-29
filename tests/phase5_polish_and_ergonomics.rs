@@ -116,7 +116,7 @@ fn phase5_mini_player_now_playing_volume_lyrics_queue_and_offline_toast() -> Res
     app.press("Dark")?;
     app.wait_for("✓ Dark")?;
     app.press("id:settings-tab-playback")?;
-    app.press("label:Offline Mode (local chunk cache only)")?;
+    app.press("label:Offline Mode")?;
     app.wait_for("Offline mode enabled — playing from local 256 KB chunk cache")?;
 
     // Dismiss global status toast cleanly

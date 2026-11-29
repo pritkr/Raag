@@ -797,6 +797,7 @@ mod host {
         dynamic_enabled: bool,
         reduced_motion: bool,
         is_playing: bool,
+        immersive_stage: bool,
     }
 
     #[derive(Serialize)]
@@ -897,6 +898,7 @@ mod host {
                     dynamic_enabled: amb.dynamic_enabled,
                     reduced_motion: amb.reduced_motion,
                     is_playing: amb.is_playing,
+                    immersive_stage: amb.immersive_stage,
                 },
                 root: self.scene.serialize_node(ROOT_ID),
             }

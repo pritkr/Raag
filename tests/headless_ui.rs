@@ -149,6 +149,6 @@ fn desktop_wide_layout_and_mobile_light_theme_render_cleanly() -> Result<(), Str
     light_mobile.wait_for("Listen again")?;
     light_mobile.press("id:nav-settings")?;
     light_mobile.press("Playback")?;
-    light_mobile.wait_for("SponsorBlock (auto-skip non-music)")?;
+    light_mobile.wait_for("SponsorBlock")?;
     Ok(())
 }

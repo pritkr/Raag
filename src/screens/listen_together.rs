@@ -101,7 +101,7 @@ pub fn listen_together_screen(
                                 .text_color(move || theme().foreground),
                         )
                         .child(
-                            text("Start a jam and friends hear what you play, at the same moment. Everyone listens on their own Raag, and anyone can add songs.")
+                            text("Start a jam and friends hear what you play at the same moment. Everyone listens in sync on their own device, and anyone can queue songs.")
                                 .max_w(px(PROSE_MAX_WIDTH))
                                 .text_sm()
                                 .text_color(move || theme().muted_foreground),

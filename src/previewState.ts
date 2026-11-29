@@ -69,6 +69,7 @@ export interface NshAmbientPayload {
   accent: string;
   complementary: string;
   dynamicEnabled?: boolean;
+  immersiveStage?: boolean;
   reducedMotion: boolean;
   isPlaying: boolean;
 }
@@ -237,6 +238,55 @@ export function shouldDismissSheetSwipe(deltaY: number, elapsedMs: number): bool
   if (deltaY <= 0) return false;
   const velocity = deltaY / Math.max(1, elapsedMs);
   return deltaY > 96 || velocity > SHEET_DISMISS_VELOCITY_PX_MS;
+}
+
+export interface DragSample {
+  y: number;
+  t: number;
+}
+
+/**
+ * Apple rubber-band resistance curve (`c = 0.55`) for mobile sheets:
+ * - Downward drag (`deltaY >= 0`) tracks the pointer 1:1.
+ * - Upward pull past the top detent (`deltaY < 0`) yields with asymptotic resistance.
+ */
+export function rubberBandOffset(deltaY: number, dimension = 320): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 0;
+  if (deltaY > 0) return deltaY;
+  const d = Math.abs(deltaY);
+  const dim = Math.max(64, Number.isFinite(dimension) ? dimension : 320);
+  const c = 0.55;
+  return -((c * d * dim) / (dim + c * d));
+}
+
+/**
+ * Computes instantaneous downward pointer velocity in px/ms over a recent rolling window
+ * (up to 100ms) so flick gestures reflect release momentum rather than whole-drag average speed.
+ */
+export function computeDragVelocityPxMs(samples: readonly DragSample[]): number {
+  if (samples.length < 2) return 0;
+  const latest = samples[samples.length - 1];
+  let anchor = samples[samples.length - 2];
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const candidate = samples[i];
+    if (latest.t - candidate.t > 100) break;
+    anchor = candidate;
+  }
+  const dt = latest.t - anchor.t;
+  if (dt <= 0) return 0;
+  return (latest.y - anchor.y) / dt;
+}
+
+/**
+ * Decides whether releasing a pointer-captured sheet drag should dismiss it based on
+ * either committed travel distance (> 96px) or deliberate downward flick velocity (> 0.11 px/ms).
+ */
+export function shouldDismissSheetWithVelocity(
+  deltaY: number,
+  velocityPxMs: number,
+): boolean {
+  if (deltaY <= 0) return false;
+  return deltaY > 96 || (deltaY > 24 && velocityPxMs > SHEET_DISMISS_VELOCITY_PX_MS);
 }
 
 export function overlayAnimationClass(
@@ -408,4 +458,22 @@ export function resolveStageGlow(
   const a2 = scheme === 'dark' ? 0.16 : 0.10;
   return `radial-gradient(62% 54% at 22% 18%, rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${a1}) 0%, transparent 72%), radial-gradient(58% 52% at 80% 82%, rgba(${comp[0]}, ${comp[1]}, ${comp[2]}, ${a2}) 0%, transparent 74%)`;
 }
+
+export interface OpticalTypeMetrics {
+  lineHeight: number;
+  letterSpacing: string;
+}
+
+/**
+ * Apple optical typography scale: tighter leading & negative tracking for display/karaoke titles,
+ * balanced leading for body text, and slight positive tracking for small metadata captions.
+ */
+export function opticalTypeMetrics(fontPx: number): OpticalTypeMetrics {
+  if (fontPx >= 28) return { lineHeight: 1.12, letterSpacing: '-0.025em' };
+  if (fontPx >= 20) return { lineHeight: 1.2, letterSpacing: '-0.015em' };
+  if (fontPx >= 16) return { lineHeight: 1.34, letterSpacing: '-0.008em' };
+  if (fontPx >= 13) return { lineHeight: 1.45, letterSpacing: '0em' };
+  return { lineHeight: 1.35, letterSpacing: '0.015em' };
+}
+
 

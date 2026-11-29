@@ -188,9 +188,31 @@ pub fn status_banner() -> Option<String> {
     ui_signal().with(|u| u.status_banner.clone())
 }
 
+pub fn status_banner_action_label() -> Option<&'static str> {
+    ui_signal().with(|u| u.status_banner_action.as_ref().map(|a| a.label))
+}
+
 pub fn set_status_banner(msg: impl Into<String>) {
     let text = msg.into();
     ui_signal().update(|u| u.set_status_banner(text));
+}
+
+pub fn set_status_banner_with_action(
+    msg: impl Into<String>,
+    action_label: &'static str,
+    on_action: impl Fn() + Send + Sync + 'static,
+) {
+    let text = msg.into();
+    let cb = std::sync::Arc::new(on_action);
+    ui_signal().update(|u| u.set_status_banner_with_action(text, action_label, cb));
+}
+
+pub fn invoke_status_banner_action() {
+    let cb = ui_signal().with(|u| u.status_banner_action.as_ref().map(|a| a.on_action.clone()));
+    dismiss_banner();
+    if let Some(action) = cb {
+        action();
+    }
 }
 
 pub fn dismiss_banner() {

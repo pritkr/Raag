@@ -135,40 +135,44 @@ pub fn desktop_player_bar() -> impl IntoElement {
         .bg(frosted_bar_surface)
         .border_t_1()
         .border_color(glass_hairline)
-        // Thin full-width interactive progress bar flush along the top edge
+        // Thin full-width interactive progress bar flush along the top edge (expands cleanly on hover/focus)
         .child(
-            view().test_id("mini-player-progress").w_full().child(
-                slider()
-                    .value(move || {
-                        let snap = store::player_snapshot();
-                        let d = snap.duration_ms as f64;
-                        if d <= 0.0 {
-                            Some(SliderValue::Single(0.0))
-                        } else {
-                            Some(SliderValue::Single((snap.position_ms as f64).clamp(0.0, d)))
-                        }
-                    })
-                    .min(0.0)
-                    .max(move || {
-                        let d = store::player_snapshot().duration_ms as f64;
-                        if d <= 0.0 { 1000.0 } else { d }
-                    })
-                    .step(500.0)
-                    .accessibility_label("Desktop Playback Seek Bar")
-                    .track_class("w-full h-1 justify-start")
-                    .indicator_class("w-full h-0.5 bg-muted")
-                    .range_class("h-0.5")
-                    .range_style(|s| {
-                        s.bg(|| ambient_progress_color(store::active_ambient_palette()))
-                    })
-                    .thumb_class("size-0 rounded-full")
-                    .thumb_style(|s| {
-                        s.bg(|| ambient_progress_color(store::active_ambient_palette()))
-                    })
-                    .on_change(|v: &SliderValue| {
-                        store::seek_ms(v.start().max(0.0).round() as u64);
-                    }),
-            ),
+            view()
+                .test_id("mini-player-progress")
+                .group()
+                .w_full()
+                .child(
+                    slider()
+                        .value(move || {
+                            let snap = store::player_snapshot();
+                            let d = snap.duration_ms as f64;
+                            if d <= 0.0 {
+                                Some(SliderValue::Single(0.0))
+                            } else {
+                                Some(SliderValue::Single((snap.position_ms as f64).clamp(0.0, d)))
+                            }
+                        })
+                        .min(0.0)
+                        .max(move || {
+                            let d = store::player_snapshot().duration_ms as f64;
+                            if d <= 0.0 { 1000.0 } else { d }
+                        })
+                        .step(500.0)
+                        .accessibility_label("Desktop Playback Seek Bar")
+                        .track_class("w-full h-2.5 justify-start")
+                        .indicator_class("w-full h-0.5 group-hover:h-1 bg-muted")
+                        .range_class("h-0.5 group-hover:h-1")
+                        .range_style(|s| {
+                            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                        })
+                        .thumb_class("size-0 group-hover:size-2.5 group-focus-within:size-2.5 rounded-full")
+                        .thumb_style(|s| {
+                            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                        })
+                        .on_change(|v: &SliderValue| {
+                            store::seek_ms(v.start().max(0.0).round() as u64);
+                        }),
+                ),
         )
         .child(
             view()

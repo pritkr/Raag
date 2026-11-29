@@ -1,0 +1,788 @@
+Raag — Apple Fluid Design & Animation Performance Audit (Top 20 Changes)
+Below is the complete animation-performance diagnostic (Phases 1–3, ordered strictly by rendering cost: layout → paint → busy-main-thread → idle) followed by the Top 20 highest-impact changes applying every rule and numeric value from apple-design and animation-performance, tailored to Raag’s Pure Rust NSH + Web Preview architecture and ytm-rs dynamic ambient glass aesthetic.
+Part I — animation-performance Audit (Phases 1–3)
+Phase 1: Animation Inventory
+Element	Driver	Properties (Expanded)	Plays during
+Desktop sidebar (src/screens/shell.rs:761,795)	NSH animate_layout	width (72px ↔ 236px) — Layout	Sidebar toggle
+Right Up next drawer (src/screens/shell.rs:1385,1447)	NSH animate_layout	width (0 ↔ 344px) — Layout	Drawer toggle / tab view
+Mini-player & floating PiP progress (src/ui/controls/transport.rs:863, src/screens/shell.rs:2020-2029)	Reactive signal	width (percentage(ratio)) — Layout	Every playback clock tick (200–300ms)
+Active karaoke lyric words (src/screens/now_playing.rs:1338-1386)	Reactive dynamic()	font-weight (700 ↔ 800), DOM splice (start_slice) — Layout	Every playback tick
+Ambient sheen layer (src/App.tsx:182-196, src/index.css:57-61,96-100)	CSS @keyframes + CSS transition	transform, filter: blur(42px) (>20px), background (non-compositable gradient), opacity — Paint + Heavy GPU	Continuously (18s loop + track change)
+5 ambient drift blobs (src/App.tsx:197-266, src/index.css:63-130)	CSS @keyframes + CSS transition	transform, background, opacity, mix-blend-mode: screen, 5× will-change: transform — Paint + VRAM	Continuously (9.5s–14s loops)
+Pressable web controls (src/App.tsx:485-491)	CSS transition + Tailwind hover	opacity, filter: brightness(1.1) (hover:brightness-110) — Paint	Every pointer hover/press
+Inactive karaoke lyrics (src/index.css:141-149)	CSS transition	filter: blur(2.4px → 0px), opacity — Paint	Lyric hover/focus
+Full-tree React preview poll (src/App.tsx:642-667)	setInterval + React useReducer	Full NshNodeView tree re-render every 300ms — Main Thread	Continuous during playback
+motion runtime (package.json:24, ^12.23.24)	Motion v12 (< 14.2+)	x/y/scale shorthands stay on Main Thread	Future/gesture animations
+Play/Pause & Like icons (src/ui/controls/ambient.rs:386-489)	NSH animated_value	scale (hard-resets to 0.82/0.72 on re-trigger) — Compositor (non-interruptible)	Play/Pause & Like toggle
+Native ambient WGSL shader (src/ui/controls/ambient.rs:18-68)	GPU fragment shader (mix_t)	Uniform blend prev → next (500ms) — GPU	Continuous + track skip
+Phase 2 & Phase 3: Cost-Ordered Performance Findings (8ms @ 120Hz / 16.7ms @ 60Hz Budget)
+Desktop Sidebar & Right Drawer: src/screens/shell.rs:56-62, 761, 1385
+Cause: Layout property (width) animated on every frame via animate_layout, forcing full-page reflow of all shelves and virtual lists beside it.
+Before: .w(move || if collapsed() { px(72.0) } else { px(236.0) }) with animate_layout(LayoutAnimation::EASE_IN_EASE_OUT)
+After: Overlay drawer with transform: translateX(344px → 0px) (damping: 0.8, response: 0.3) and keep sidebar toggle compositor-driven (translateX + opacity crossfade of labels).
+Verified: from code — needs a device recording on a mid-range 120Hz phone / desktop DevTools Performance panel.
+Progress Bar Fill (Mini-Player & Floating PiP): src/ui/controls/transport.rs:863, src/screens/shell.rs:2020-2029
+Cause: Layout property (width) mutated continuously on every playback tick.
+Before: .w(move || percentage((progress_pct() / 100.0).clamp(0.0, 1.0)))
+After: Fixed w_full() track with compositor-only transform: scaleX(ratio) and transform-origin: left center.
+Verified: from code — needs a device recording.
+Karaoke Active Word Sweep & Line Slicing: src/screens/now_playing.rs:1276-1280, 1338-1386
+Cause: Mid-word FontWeight::BOLD ↔ EXTRA_BOLD swap and start_slice DOM node eviction trigger layout reflow on every tick.
+Before: Splitting active words into EXTRA_BOLD vs base_weight spans + .skip(start_slice)
+After: Constant FontWeight::BOLD across the active line, sweeping opacity (0.40 → 1.0) + GPU-composited translateY scroll centering.
+Verified: from code — needs a device recording.
+Ambient Sheen & 5 Drifting Blobs: src/App.tsx:182-266, src/index.css:57-130
+Cause: Animated filter: blur(42px) exceeds the 20px blur ceiling on a 190%-viewport rotating layer, plus transition: background 700ms ease attempts to paint-transition gradients across 6 will-change: transform layers with mix-blend-mode: screen.
+Before: filter: 'blur(42px)' + 6 layers with transition: background 700ms ease and will-change: transform
+After: Two cross-fading <canvas> / compositor gradient layers pre-softened via multi-stop radial gradients (zero runtime filter: blur() > 20px), transitioning only opacity (700ms ease) on palette change and rotating/drifting at compositor-only transform.
+Verified: from code — needs a device recording (especially Safari & mid-range Android WebView).
+Every Pressable Control Hover: src/App.tsx:489
+Cause: Paint-triggering filter: brightness(1.1) (hover:brightness-110) on every button, and missing pointer-down transform: scale(0.97).
+Before: className="nsh-pressable host-transition hover:brightness-110 active:opacity-80" with transitionProperty: 'opacity'
+After: Explicit transition: transform 100ms ease-out, opacity 120ms ease-out, pointer-down transform: scale(0.97), and subtle overlay/opacity highlight without filter.
+Verified: from code — needs a device recording.
+Playback Sync Polling in React: src/App.tsx:642-667
+Cause: Busy main thread / React state re-render every 300ms across the entire NshNodeView tree while playing.
+Before: setInterval(..., 300) dispatching full NshTreeResponse into useReducer
+After: Interpolate progress/lyrics smoothly between ticks via requestAnimationFrame writing directly to ref.current.style.transform, and diff/patch only mutated node IDs (or stream deltas via SSE).
+Verified: from code — needs a device recording.
+Motion Library Version (< 14.2): package.json:24
+Cause: motion ^12.23.24 runs x/y/scale shorthands on the main thread instead of offloading to WAAPI.
+Before: "motion": "^12.23.24"
+After: Upgrade to "motion": "^14.2.0" (or animate full transform: "translate3d(...)" strings whenever motion runs during navigation/loading).
+Verified: from code — needs a device recording.
+Part II — Top 20 Best, Highest-Impact Changes
+Group A — ytm-rs-Style Dynamic Cover-Art Ambient Background & GPU Performance
+1. Replace the 42px Rotating Blur & 6-Blob Stack with a Composited, Blue-Noise-Dithered Satin Glass Canvas
+Files: src/App.tsx:168-267, src/index.css:57-140, src/ui/controls/ambient.rs:18-68
+Principles: Craft, animation-performance (blur < 20px, composite-only, no unnecessary will-change), §14 Reduced Motion (avoid 0.2 Hz / ~5s vestibular loops; calm 26–38s drift).
+Why: App.tsx:194 applies filter: blur(42px) to a 190% × 190% continuously rotating layer and pairs it with 5 will-change: transform blobs transitioning non-interpolatable background gradients. In native WGSL (ambient.rs:39-67), phase = nsh.time * 0.54 + breath pulses too fast and lacks dithering, causing 8-bit color banding on dark crimson/indigo backdrops.
+Exact WGSL upgrade (src/ui/controls/ambient.rs:18-68):
+Wgsl
+struct Uniforms {
+    prev_c1: vec4f, prev_c2: vec4f, prev_c3: vec4f, prev_c4: vec4f,
+    next_c1: vec4f, next_c2: vec4f, next_c3: vec4f, next_c4: vec4f,
+    mix_t: f32,
+    motion_gain: f32, // 1.0 playing, 0.25 paused, 0.0 reduced-motion
+};
+
+fn hash12(p: vec2f) -> f32 {
+    var p3 = fract(vec3f(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn shade(uv: vec2f) -> vec4f {
+    let t = smoothstep(0.0, 1.0, clamp(uniforms.mix_t, 0.0, 1.0));
+    let c1 = mix(uniforms.prev_c1.rgb, uniforms.next_c1.rgb, t); // Deep velvet base
+    let c2 = mix(uniforms.prev_c2.rgb, uniforms.next_c2.rgb, t); // Dominant cover tone
+    let c3 = mix(uniforms.prev_c3.rgb, uniforms.next_c3.rgb, t); // Vibrant satin accent
+    let c4 = mix(uniforms.prev_c4.rgb, uniforms.next_c4.rgb, t); // Secondary highlight
+
+    let aspect = vec2f(max(nsh.size.x / max(nsh.size.y, 1.0), 0.5), 1.0);
+    // Serene ytm-rs orbital period (~28-36s, well below 0.2 Hz vestibular risk)
+    let ph = nsh.time * 0.18 * uniforms.motion_gain;
+
+    // Gentle organic domain warp for liquid glass feel (no hard blob edges)
+    let warp = vec2f(
+        sin(uv.y * 2.6 + ph * 0.7) * 0.06,
+        cos(uv.x * 2.4 - ph * 0.55) * 0.06
+    );
+    let p = (uv + warp - vec2f(0.5, 0.5)) * aspect;
+
+    let o1 = vec2f(-0.28 + sin(ph * 0.71) * 0.30, -0.20 + cos(ph * 0.53) * 0.24) * aspect;
+    let o2 = vec2f( 0.30 + cos(ph * 0.61 + 2.1) * 0.32,  0.16 + sin(ph * 0.47 + 1.3) * 0.26) * aspect;
+    let o3 = vec2f(-0.06 + sin(ph * 0.43 + 4.0) * 0.28,  0.26 + cos(ph * 0.59 + 3.0) * 0.22) * aspect;
+
+    let w1 = exp(-dot(p - o1, p - o1) * 1.15) * 0.78;
+    let w2 = exp(-dot(p - o2, p - o2) * 1.25) * 0.68;
+    let w3 = exp(-dot(p - o3, p - o3) * 1.45) * 0.48;
+
+    var col = c1;
+    col = mix(col, c2, clamp(w1, 0.0, 0.80));
+    col = mix(col, c3, clamp(w2, 0.0, 0.70));
+    col = mix(col, c4, clamp(w3, 0.0, 0.50));
+
+    // Perimeter readability vignette + triangular dither (+/- 0.75/255) to kill dark banding
+    let edge = clamp(length(uv - vec2f(0.48, 0.46)) * 1.08, 0.0, 1.0);
+    col = mix(col, c1 * 0.68, edge * edge * 0.38);
+    let dither = (hash12(uv * nsh.size) - 0.5) * (1.5 / 255.0);
+    return vec4f(clamp(col + vec3f(dither), vec3f(0.0), vec3f(1.0)), 1.0);
+}
+Exact Web Preview CSS (src/index.css:57-140): Remove filter: blur(42px) and transition: background. Use 2 pre-softened multi-stop radial layers (prev + next) cross-fading strictly via opacity (650ms cubic-bezier(0.22, 1, 0.36, 1)) and drifting at 28s/34s via transform: translate3d(...) scale(...) only.
+2. Extract a True 4-Stop Perceptual OKLab Palette from Live Cover Art Pixels
+Files: crates/core/src/palette.rs:13-184, src/ui/tokens.rs:171-282
+Principles: Craft, Delight (authentic song-driven mood matching ytm-rs 07_now_playing_01_expanded.png and 01_home_01.png).
+Why: palette.rs:143-150 picks only a single dominant RGB bucket, and tokens.rs:202 invents the third color by blindly rotating hue +0.14, producing mismatched neon washes on duotone/warm album covers.
+Exact Rust Fix (crates/core/src/palette.rs):
+Rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmbientPalette {
+    pub dark_backdrop: [u8; 3],   // Deep base (L_oklab <= 0.24, >= 11:1 with #f5f5f5)
+    pub dark_accent: [u8; 3],     // Primary vibrant cluster from cover art
+    pub dark_secondary: [u8; 3],  // Second distinct cluster (deltaE >= 0.14 in OKLab)
+    pub light_backdrop: [u8; 3],  // Soft parchment tint (>= 13:1 with #111214)
+    pub light_accent: [u8; 3],
+    pub light_secondary: [u8; 3],
+}
+In extract_and_cache_from_rgb, sort quantized buckets by weight = (1 + chroma * 3) after rejecting near-black (max_c < 24) and blown-out white (min_c > 238) borders; pick bucket #1 as dominant and the highest-weighted bucket whose perceptual distance delta_rgb_sq >= 5200 as secondary (falling back to a +28° warm/cool analogous shift only for monochrome art).
+3. Interruptible Presentation-Value Re-Targeting for Palette Cross-Fades & Transport Icons
+Files: src/ui/controls/ambient.rs:214-248, 386-489
+Principles: §3 Interruptibility ("Always animate from the presentation value, never the target value"), §4 Springs.
+Why: Skipping tracks rapidly calls prev_colors.set(current) (the logical target!) and resets blend_effect.set(0.0), visibly snapping the backdrop to the previous track's final color before fading. Similarly, animated_play_pause_icon (ambient.rs:402) hard-sets 0.82 and animated_like_heart (ambient.rs:447) hard-sets 0.72 on re-tap, creating a velocity "brick wall."
+Exact Rust Fix (src/ui/controls/ambient.rs:235-247):
+Rust
+fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
+    Hsla {
+        h: a.h + (b.h - a.h) * t,
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
+// Inside effect(move || { ... }) — sample LIVE presentation color at current blend_effect.get():
+let live_t = blend_effect.get();
+let p = prev_colors.get_untracked();
+let n = next_colors.get_untracked();
+let live_presentation = (
+    lerp_hsla(p.0, n.0, live_t),
+    lerp_hsla(p.1, n.1, live_t),
+    lerp_hsla(p.2, n.2, live_t),
+);
+if n != target {
+    prev_colors.set(live_presentation);
+    next_colors.set(target);
+    let fade_ms = motion::transition_ms(motion::PALETTE_FADE_MS, reduced);
+    if fade_ms <= 0.0 {
+        blend_effect.set(1.0);
+    } else {
+        blend_effect.set(0.0);
+        blend_effect.timing(1.0, fade_ms, Easing::EaseInOut);
+    }
+}
+And for animated_play_pause_icon, re-target a critically damped spring (damping: 1.0, response: 0.35, i.e., stiffness: 320.0, damping: 35.8) from current presentation scale without hard-resetting when already animating; reserve under-damped bounce (damping_ratio: 0.8, stiffness: 360.0, damping: 30.3) strictly for animated_like_heart on positive Like commit.
+4. Eliminate Layout-Thrashing Width Animations on Sidebar, Queue Drawer & Progress Bars
+Files: src/screens/shell.rs:56-62, 761, 1385, 2020-2029, src/ui/controls/transport.rs:34-40, 863
+Principles: animation-performance Hard Rule #1 (transform & opacity only), §4 Springs (damping: 0.8, response: 0.3 for drawer).
+Why: Animating w(72 ↔ 236) and w(0 ↔ 344) via animate_layout forces Taffy/browser layout recalculation across every card and virtualized row on every frame; animating progress w(percentage(ratio)) triggers layout on every tick.
+Exact Fix:
+CSS
+/* Progress fill: zero layout recalculation per frame */
+.raag-progress-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  transform: scaleX(var(--progress-ratio, 0)); /* set directly via ref.style.transform on drag/rAF! */
+}
+
+/* Right Up Next drawer: slide over content via transform, never reflow main feed */
+.raag-queue-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 72px;
+  width: 344px;
+  transform: translateX(0);
+}
+In Rust (transport.rs:860-865), keep .w_full() and bind .scale_x(ratio) with left-edge origin (or GPU shader fill) instead of mutating .w(percentage(...)). For the desktop Up next drawer (shell.rs:1382), slide it in/out using a translateX spring (damping: 0.8, response: 0.3 → Motion { type: 'spring', bounce: 0.2, duration: 0.3 }).
+5. Upgrade motion (12.23.24 → 14.2+) & Replace 300ms Full-Tree React Polling with Ref-Driven rAF Interpolation
+Files: package.json:24, src/App.tsx:431-441, 642-667, src/bin/nsh_preview.rs:77
+Principles: §1 Kill Latency, animation-performance ("Don't Animate Through State", "Motion x/y drops frames before 14.2").
+Why: package.json:24 pins motion@^12.23.24 (main-thread x/y/scale). App.tsx:660 polls /api/nsh/tree every 300ms and re-renders the entire React tree via dispatch, while App.tsx:438 adds a 90ms debounce on scroll sync.
+Exact Fix:
+Upgrade "motion": "^14.2.0" in package.json:24 so x/y/scale compile to WAAPI hardware-accelerated transforms.
+Drive live playback scrubber progress between server ticks with a single requestAnimationFrame loop writing directly to progressFillRef.current.style.transform = \scaleX(${clampedRatio})`— **zero ReactsetState` per frame** and zero inherited CSS variable updates on parent containers (avoiding the Vaul descendant-recalc trap).
+Reduce nsh_preview.rs:77 clock granularity or include { positionMs, durationMs, serverTimestampMs, rate } in TreeResponse so the browser extrapolates 60/120fps smoothly and only fetches on track change / user action.
+Group B — Apple Fluid Physics, Gestures & Interruptible Choreography
+6. Instant Pointer-Down Feedback (scale(0.97) @ 100ms ease-out) & Kill hover:brightness-110
+Files: src/App.tsx:465-495, src/index.css:51-55, src/ui/tokens.rs:36, 44
+Principles: §1 Response — kill latency, §10 Gesture design details (highlight on down, 10px hysteresis, cancel on drag-out).
+Why: tokens.rs:36,44 uses 150ms and 0.96, and App.tsx:485-491 waits until release/click with only opacity 120ms plus paint-expensive hover:brightness-110.
+Exact Tokens & CSS:
+Rust
+// src/ui/tokens.rs
+pub const PRESS_MS: f32 = 100.0;   // Apple exact instant tactile response
+pub const PRESS_SCALE: f32 = 0.97; // Subtle physical depression, zero rubbery squish
+CSS
+/* src/index.css */
+.nsh-pressable {
+  touch-action: manipulation; /* eliminates ~300ms double-tap zoom delay */
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+}
+.nsh-pressable:active {
+  transform: scale(0.97);
+}
+Remove hover:brightness-110 from src/App.tsx:489 and add 10px pointer hit-padding (::after { content: ""; position: absolute; inset: -10px; }) on small icon buttons (32px/28px buttons in transport.rs:622-800 and shell.rs:1194-1299).
+7. Interruptible 1:1 Pointer-Captured Sheets & Now Playing Pull-to-Dismiss with Momentum Projection
+Files: src/ui/controls/sheets.rs:29-64, src/screens/now_playing.rs:43-76, src/App.tsx
+Principles: §2 Direct manipulation, §3 Interruptibility, §4 Springs (damping: 0.8, response: 0.3), §5 Velocity handoff, §6 Momentum projection (d = 0.998 / 0.99).
+Why: All sheets (track_action_sheet, add_to_playlist_sheet, sleep_timer_sheet, speed_sheet, cast_sheet) and Now Playing snap instantaneously via when(open, ...) with zero drag tracking, zero momentum flick, and zero mid-flight grab-to-cancel.
+Exact Web Gesture + Spring Controller:
+Ts
+import { animate } from 'motion';
+
+const project = (vPxPerSec: number, decel = 0.99) =>
+  ((vPxPerSec / 1000) * decel) / (1 - decel);
+
+const rubberband = (overshoot: number, dim: number, c = 0.55) =>
+  (overshoot * dim * c) / (dim + c * Math.abs(overshoot));
+
+export function bindInterruptibleSheet(
+  el: HTMLElement,
+  sheetHeight: number,
+  onDismiss: () => void,
+) {
+  let grabOffset = 0;
+  let currentY = 0;
+  let activeAnim: ReturnType<typeof animate> | null = null;
+  let samples: Array<{ y: number; t: number }> = [];
+  let committed = false;
+  let startY = 0;
+
+  el.addEventListener('pointerdown', (e) => {
+    // §3 Interrupt: read LIVE presentation Y mid-flight, never logical target
+    activeAnim?.stop();
+    const liveMatrix = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+    currentY = liveMatrix.m42;
+    el.setPointerCapture(e.pointerId);
+    startY = e.clientY;
+    grabOffset = e.clientY - currentY; // §2 respect grab offset
+    committed = false;
+    samples = [{ y: currentY, t: performance.now() }];
+  });
+
+  el.addEventListener('pointermove', (e) => {
+    if (!el.hasPointerCapture(e.pointerId)) return;
+    if (!committed && Math.abs(e.clientY - startY) < 10) return; // §10 10px hysteresis
+    committed = true;
+
+    const rawY = e.clientY - grabOffset;
+    // §9 Soft rubber-band when pulling above open detent (y < 0)
+    currentY = rawY < 0 ? rubberband(rawY, sheetHeight, 0.55) : rawY;
+    el.style.transform = `translate3d(0, ${currentY}px, 0)`; // direct ref write, zero React state
+
+    const now = performance.now();
+    samples.push({ y: currentY, t: now });
+    if (samples.length > 5) samples.shift();
+  });
+
+  el.addEventListener('pointerup', () => {
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    const dt = Math.max(1, (last.t - first.t) / 1000);
+    const velocity = (last.y - first.y) / dt; // px/s
+
+    // §6 Project landing point with exponential decay, then snap to nearest detent
+    const projectedY = currentY + project(velocity, 0.99);
+    const shouldDismiss = projectedY > sheetHeight * 0.42;
+    const targetY = shouldDismiss ? sheetHeight : 0;
+
+    // §4 & §5 Drawer spring (damping 0.8 -> bounce 0.2, response 0.3) + velocity handoff
+    // For relative-velocity engines: const relV = velocity / (targetY - currentY);
+    activeAnim = animate(
+      el,
+      { transform: `translate3d(0, ${targetY}px, 0)` },
+      { type: 'spring', bounce: 0.2, duration: 0.3, velocity },
+    );
+    if (shouldDismiss) activeAnim.finished.then(onDismiss);
+  });
+}
+8. Symmetric Spatial Paths, Trigger-Anchored Origins & Glass Materialize-on-Enter
+Files: src/screens/shell.rs:692-753, 869-890, 1382-1394, 1995-2248, src/ui/controls/sheets.rs:30-64
+Principles: §7 Spatial consistency, §12 Materialize, don't just fade, §4 Critically damped UI (damping: 1.0, bounce: 0).
+Why: Popovers (desktop_volume_popover, keyboard_shortcuts_popover, search_suggestions_dropdown) pop into existence centered/static without anchoring to their trigger button or materializing their glass surface.
+Exact Choreography Spec:
+Volume Popover (shell.rs:2188): transform-origin: bottom center anchored directly above #player-volume-btn; enter/exit with { type: 'spring', bounce: 0, duration: 0.3 } (opacity: 0 → 1, scale: 0.92 → 1, translateY: 8px → 0, backdropFilter: blur(0px) → blur(20px) — stays <= 20px!).
+Search Suggestions (shell.rs:874): transform-origin: top center anchored to the search pill bottom edge; critically damped bounce: 0, duration: 0.3.
+Now Playing Expanded (now_playing.rs:43): Enters upward from the bottom player bar (translateY(100% → 0%), damping: 0.8, response: 0.35) and collapses symmetrically downward back into the player bar.
+Stacked Modals (add_to_playlist_sheet opened from track_action_sheet): Progressively dim the parent sheet (opacity: 0.72) and push it back (scale: 0.95, translateY: -8px, bounce: 0, duration: 0.35).
+9. Independent 2D X/Y Spring PiP Dragging for Floating Miniplayer & Shelf Rubber-Banding
+Files: src/screens/shell.rs:1991-2181, src/screens/home.rs:564-595
+Principles: §3 Decompose 2D motion into independent X and Y springs, §4 Move/Reposition (damping: 1.0, response: 0.4), §6 Projection (d = 0.998), §9 Rubber-banding (constant = 0.55).
+Why: floating_miniplayer_overlay is pinned statically at right_5(), bottom(px(86.0)) and can block album/lyric content without letting the user flick it to another corner like macOS/iOS PiP.
+Exact 2D Spring Corner Snap:
+Ts
+// Decompose X and Y independently so diagonal flicks arc naturally without axis desync
+const projX = curX + project(vx, 0.998);
+const projY = curY + project(vy, 0.998);
+const targetX = projX < viewportW / 2 ? 20 : viewportW - 340 - 20;
+const targetY = projY < viewportH / 2 ? 72 : viewportH - 132 - 86;
+
+const hasFlickMomentum = Math.hypot(vx, vy) > 350;
+const bounce = hasFlickMomentum ? 0.2 : 0; // damping ~0.8 on flick, 1.0 on calm release
+animate(xValue, targetX, { type: 'spring', bounce, duration: 0.4, velocity: vx });
+animate(yValue, targetY, { type: 'spring', bounce, duration: 0.4, velocity: vy });
+10. Gesture-Hinting Progress Scrubber, Time-Remaining Toggle & Harmonized Audio-Haptic Feedback
+Files: src/ui/controls/transport.rs:135-171, 537-549, src/screens/now_playing.rs:664-718
+Principles: §8 Hint in the direction of the gesture, §13 Multimodal feedback (Causality, Harmony, Utility), §16 Simplicity (time remaining context).
+Why: desktop_player_bar’s top scrubber (transport.rs:157-166) is h-1 (4px tall!) with thumb_class("size-0"), making scrubbing error-prone; timestamps show only elapsed/total with no remaining-time mode; and no haptics fire on key commits.
+Exact Fix:
+Give mini-player-progress a 16px pointer hit zone flush over the top edge (-top-2 h-4 flex items-center). On :hover / :active, scale the track scaleY(1 → 2) (100ms ease-out) and bloom a 12px circular thumb (scale(0 → 1), damping: 1.0, response: 0.25) toward the cursor/finger.
+Make the duration text (transport.rs:537, now_playing.rs:710) a pressable button toggling 6:05 ↔ −4:54 (remaining = duration_ms.saturating_sub(position_ms)).
+Trigger single-frame harmonized haptics on the exact commit frame (navigator.vibrate?.(8) on web; Android HapticFeedbackConstants.CONFIRM / CLOCK_TICK via JNI) only for meaningful physical events: Like heart commit, Sleep Timer / Speed detent snap, and Scrubber boundary hit.
+Group C — Translucent Materials, Depth Hierarchy & Accessibility
+11. Fix Stacked Translucency Violations & Calibrate Apple Material Weight + saturate(180%)
+Files: src/ui/tokens.rs:334-465, src/App.tsx:103-108, src/screens/shell.rs:1561, src/screens/now_playing.rs:874, 1596, src/ui/controls/transport.rs:129-133
+Principles: §12 Materials & depth ("Never stack a light translucent surface on another — legibility collapses", "Material weight encodes hierarchy", bright specular top edge).
+Why:
+shell.rs:1561 places setting_switch (frosted_settings_card) inside desktop_side_panel (frosted_drawer_surface).
+now_playing.rs:874 places volume_strip (pill_glass_surface) inside now_playing_control_dock (frosted_card_surface), and now_playing.rs:1596 stacks setting_switch inside mobile_now_playing_tabs_card.
+App.tsx:104 uses saturate(1.35) instead of Apple's vibrant saturate(180%), and desktop_player_bar (transport.rs:133) uses dull glass_hairline instead of glass_specular_hairline on its top edge.
+Multiple backdrop_blur(px(28.0)) calls exceed the 20px performance ceiling (transport.rs:129, shell.rs:700,883,1389,2004,2201, sheets.rs:41).
+Exact CSS & Rust Tokens:
+CSS
+/* Structural heavy chrome (Player Bar, Queue Drawer, Modals) */
+.raag-glass-chrome {
+  background: rgba(11, 12, 14, 0.54);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border-top: 1px solid rgba(255, 255, 255, 0.18); /* light catching the top edge */
+}
+/* Light theme equivalent */
+[data-scheme="light"] .raag-glass-chrome {
+  background: rgba(255, 255, 255, 0.66);
+  border-top: 1px solid rgba(255, 255, 255, 0.55);
+}
+In src/ui/tokens.rs: cap all backdrop_blur values at px(20.0) (sidebar 16.0, floating header 14.0, player bar/drawer/sheets 20.0), switch desktop_player_bar .border_color(glass_hairline) → .border_t_color(glass_specular_hairline), and pass flat = true (transparent background, hairline divider only) to setting_switch and volume_strip whenever nested inside a frosted panel.
+12. Replace Hard 1px Sticky Header & Lyrics Borders with Scroll-Edge Gradient Masks
+Files: src/screens/shell.rs:1081-1095, 1838-1841, src/screens/now_playing.rs:1195-1198, src/index.css
+Principles: §12 Scroll edge effects, not hard dividers.
+Why: mobile_top_header (shell.rs:1840) paints a hard 1px bottom border even at scroll y = 0, and now_playing_lyrics_body hard-clips scrolling lyrics at the top and bottom edges of the viewport.
+Exact CSS & Layout Fix:
+CSS
+/* Smooth vertical fade where lyrics & main feed meet floating chrome */
+.raag-lyrics-scroll {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 86%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    black 10%,
+    black 86%,
+    transparent 100%
+  );
+}
+Remove border_b_1() from mobile_top_header at scrollY === 0 and fade in a subtle 24px top gradient scrim (opacity: clamp(scrollY / 24, 0, 1)) only when content scrolls beneath floating chrome.
+13. Complete 3-Signal Accessibility Media Queries & Eased Dark↔Light Theme Transitions
+Files: src/index.css:151-164, src/App.tsx:756-772, src/ui/tokens.rs:336-465
+Principles: §14 Reduced motion & accessibility (prefers-reduced-motion, prefers-reduced-transparency, prefers-contrast, eased brightness jumps).
+Why: src/index.css:151-164 crushes .host-transition to 0.01ms (removing comprehension-aiding opacity fades) and omits prefers-reduced-transparency and prefers-contrast completely. Switching Dark ↔ Light flashes abruptly.
+Exact CSS (src/index.css:151-164):
+CSS
+/* Ease Dark <-> Light brightness shifts (no jarring flash) */
+.raag-scheme-surface {
+  transition: background-color 300ms ease, color 300ms ease, border-color 300ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nsh-ambient-sheen,
+  .nsh-ambient-blob-a,
+  .nsh-ambient-blob-b {
+    animation: none !important;
+  }
+  .raag-sheet,
+  .raag-popover,
+  .raag-queue-drawer {
+    transition: opacity 200ms ease !important;
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .raag-glass-chrome,
+  [data-testid="desktop-player-bar"],
+  [data-testid="desktop-side-panel"] {
+    background-color: var(--host-surface) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .raag-glass-chrome,
+  .nsh-pressable {
+    background-color: var(--host-bg) !important;
+    border: 1.5px solid var(--host-fg) !important;
+    backdrop-filter: none !important;
+  }
+}
+Group D — Optical Typography & Karaoke Choreography
+14. System-First Optical Typography with Size-Specific Tracking & Inverse Leading
+Files: theme.json:85, 162, src/App.tsx:115-116, 315-318, 374, 392-398, src/ui/tokens.rs:583-616
+Principles: §15 Typography — optical sizing, tracking, leading & Dynamic Type rem/em scaling.
+Why:
+App.tsx:116 and theme.json:85,162 place Inter ahead of system fonts, forfeiting native San Francisco / Roboto optical-size tables.
+App.tsx:317 clamps lineHeight to Math.max(1.3, ...) on every text node — forcing overly loose leading on 24–36px headings and karaoke lyrics.
+Zero size-specific letter-spacing exists anywhere except eyebrow_label.
+Exact CSS & Rust Tokens:
+CSS
+:root {
+  font: 100%/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-optical-sizing: auto;
+}
+Ts
+// src/App.tsx — size-specific tracking & inverse leading helper for NshNodeView text spans
+function opticalTypeMetrics(fontPx: number): { lineHeight: number; letterSpacing: string } {
+  if (fontPx >= 28) return { lineHeight: 1.08, letterSpacing: '-0.024em' }; // Display & active karaoke
+  if (fontPx >= 20) return { lineHeight: 1.15, letterSpacing: '-0.02em' };  // Section titles (text_2xl)
+  if (fontPx >= 16) return { lineHeight: 1.32, letterSpacing: '-0.01em' };  // Subheadings
+  if (fontPx >= 13) return { lineHeight: 1.48, letterSpacing: '0em' };      // Body copy
+  return { lineHeight: 1.40, letterSpacing: '0.015em' };                    // 11-12px captions & metadata
+}
+And in theme.json:85,162: "font-sans": "system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif". In tokens.rs:594-616, tighten section_title_label (letter_spacing(px(-0.4)), line_height(1.15)) and boost legibility over blurred surfaces (vibrancy: bump muted-foreground in dark mode from #b8b4ae to #c8c4be and font_weight(FontWeight::MEDIUM) on glass labels).
+15. Zero-Jitter Synced Karaoke Lyrics Choreography & Continuous Focal Centering
+Files: src/screens/now_playing.rs:1153-1527, src/index.css:141-149
+Principles: §11 Frame-level smoothness, §12 Vibrancy, §15 Typography, Craft (matching ytm-rs 07_now_playing_01_expanded.png).
+Why:
+now_playing.rs:1276 slices doc.lines.iter().skip(start_slice) — deleting passed lines from layout causes an abrupt vertical teleport on every cue change.
+now_playing.rs:1349-1384 changes FontWeight::BOLD → FontWeight::EXTRA_BOLD mid-word, making every word jump horizontally as characters light up.
+src/index.css:141-149 runs filter: blur(2.4px) on every single inactive line in the entire song.
+Exact Fix (src/screens/now_playing.rs:1274-1488):
+Render all lines inside a smoothly translated container (or scroll_to_index(idx, percentage(0.36), px(0.0), !reduced)) without slicing out past lines.
+Lock active-line FontWeight::BOLD across both sung and unsung spans; sweep color luminance/opacity (0.38 → 1.0) + a subtle 2px upward float (translateY(-2px)) with a critically damped spring (damping: 1.0, response: 0.35).
+Cap inactive depth-of-field blur to blur(1.8px) on lines with dist <= 3 only (and 0px + opacity: 0.24 on distant off-focus lines), sharpening smoothly on hover over 180ms ease-out.
+16. Responsive Now Playing Split & Scrim-Free Parallel Queue Choreography
+Files: src/screens/now_playing.rs:1540-1577, 1083-1086, src/screens/shell.rs:1371-1394, src/ui/controls/transport.rs:817-828
+Principles: §5 Flexibility, §12 Dim to focus, separate to keep flow, §4 Rotation spring (damping: 0.8, response: 0.4).
+Why: desktop_now_playing hardcodes focal_artwork(380.0) and desktop_track_info .w(px(380.0)) with px_10() and gap_12(). When the 344px right Up next panel opens on a 1080–1200px viewport, lyrics get crushed to < 300px. Also the expand/collapse chevron swaps icons abruptly instead of rotating smoothly.
+Exact Fix:
+Rust
+// Responsive artwork sizing so lyrics always keep >= 420px even with Up Next open
+let win_w = window().width.0;
+let panel_open = is_desktop_panel_visible() && store::desktop_side_panel_open();
+let avail_w = win_w - if panel_open { 344.0 } else { 0.0 };
+let art_size = (avail_w * 0.29).clamp(248.0, 360.0);
+Rotate the single IconKind::ChevronUp icon 0deg → 180deg with Apple's rotation spring (damping: 0.8, response: 0.4) instead of swapping ChevronUp/ChevronDown, and keep the Up next drawer translucent with no dimming scrim so users can browse queue and read lyrics simultaneously in parallel flow.
+Group E — Copywriting, Naming, Wayfinding & Forgiving Agency
+17. Purge Engineering Jargon Across Host Chrome, Mobile Now Playing, Lyrics & Listen Together
+Files: src/App.tsx:717-720, 808, 908, src/screens/now_playing.rs:154-196, src/screens/lyrics.rs:291, src/screens/listen_together.rs:103, 156
+Principles: §16 Simplicity ("plain language, no jargon"), Craft.
+Exact Copywriting Replacements:
+Location	Before	After
+src/App.tsx:717-720	Raag — Pure Rust NSH Live Host / Connecting to Rust nsh-engine 0.7.0…	Raag / Ready (or hide technical engine string behind an About disclosure)
+src/App.tsx:808, 908	Waiting for Pure Rust NSH Engine / Booting Pure Rust NSH Engine…	Connecting to Raag… / Starting Raag…
+src/screens/now_playing.rs:154-196	Now Playing • Standard Stream • Playing	Remove status telemetry from the top bar; show clean source subtitle (Playing from Daily Mix or Offline Library) centered cleanly between ⌄ and ⋯
+src/screens/lyrics.rs:291	Start playing a track to load synced karaoke lyrics from YTM, LRCLIB, or Better Lyrics.	Play a song to follow along with synced lyrics.
+src/screens/listen_together.rs:103	Everyone listens on their own Raag, and anyone can add songs.	Everyone listens in sync on their own device, and anyone can queue songs.
+src/screens/listen_together.rs:156	{role_label} • {} • Synced ±{} ms	{role_label} • In sync (move ms drift & transport protocol into a Diagnostics disclosure)
+18. Unify Brand Wordmark, Wayfinding & Action Labels Across Every Surface
+Files: src/screens/shell.rs:811, 1404, 1484, 1850, src/screens/now_playing.rs:577, 1759, src/ui/controls/sheets.rs:170, src/ui/controls/transport.rs:303
+Principles: §16 Familiarity ("things that look the same must behave the same"), Wayfinding, Direct, specific labels.
+Exact Fixes:
+Sidebar & mobile header wordmark (shell.rs:811, 1850): "Music" → "Raag" (matching window title, metadata, and brand emblem).
+Queue naming (shell.rs:1404, shell.rs:1484, now_playing.rs:1759): standardize on "Up Next" everywhere (replacing mixed "Up next" / "Up Next Queue").
+Like action accessibility & sheet labels (transport.rs:303, now_playing.rs:577, sheets.rs:170): standardize on "Like" / "Unlike" (or "Remove from Liked Songs" in action sheets) instead of "Player Bar Like" / "Toggle Like" / "Remove Like".
+Primary nav specificity (shell.rs:824): consider "Listen Now" (or keep "Home" with a clear active route breadcrumb on every nested Collection/Album/Artist screen so users always know: Where am I? How do I get back?).
+19. Tighten Settings Copy & Progressive Disclosure Hierarchy
+Files: src/screens/settings.rs:200-206, 638, 990, 1037, 1062-1068
+Principles: §16 Simplicity ("Show the common path first, advanced options one level deeper"), Responsibility.
+Exact Copywriting & Grouping Fixes:
+settings.rs:1037: "Dynamic background (moving album-art aurora & translucent glass)" → Title: "Dynamic background" + muted subtitle: "Shift glass colors smoothly from the current album cover."
+settings.rs:638: "Blur inactive lyrics lines (depth-of-field karaoke focus)" → Title: "Focus active lyric line" + muted subtitle: "Softly blur surrounding lines while singing along."
+settings.rs:1062-1068: "Simple Schemes (No Dynamic Background)" → "Solid themes" / "Opaque dark or light surfaces without ambient motion."
+settings.rs:200-206: Replace "Sign in with YouTube TV Device Code or browser cookies…" with "Sign in with Google to sync your playlists, likes, and listening history." (keep cookie paste tucked behind its collapsible "Advanced sign-in" disclosure).
+20. Forgiving Agency — Undoable Floating Glass Toast for Reversible Actions; Reserve Alerts for Destruction
+Files: src/screens/shell.rs:496-537, 1430-1438, src/ui/controls/sheets.rs:194-206, src/screens/now_playing.rs:503-515
+Principles: §16 Agency ("easy undo for slips, a confirmation dialog only for genuinely destructive, irreversible actions"), Four feedback kinds, §4 Springs (damping: 1.0, response: 0.35).
+Why:
+Clicking the trash icon (Clear Up Next, shell.rs:1430-1438) immediately wipes the user's curated queue with no confirmation and no undo.
+Meanwhile, tapping an offline download badge (sheets.rs:197, now_playing.rs:506) throws a blocking alert_dialog for a trivially re-downloadable cache item — training users to click through alerts.
+Exact Fix:
+Snapshot previous queue on Clear Up Next and show a floating frosted pill toast (bottom: 84px, damping: 1.0, response: 0.35, auto-dismiss 5s) with an inline Undo button ("Queue cleared" + [Undo]).
+Make "Remove Download" execute immediately with an Undo toast ("Removed from Downloads" + [Undo]), and reserve confirm_destructive strictly for irreversible actions (Sign out, Delete playlist permanently, Clear all offline storage).
+Audit complete — no files have been modified. Say which items (or all 20) you would like applied to the codebase.
+Checkpoint
+I made too many changes to the app and its design. Make sure your changes are still relevant and if some are not, give me the top 20 best fucking changes that elevate my app experience to a whole new level and have an outsized impact. Give me them.
+Gemini 4 Neon
+Ran for 3m 56s
+
+Action history
+Thought for 11 seconds
+Read file
+Read 3 files: skills/system_skills/frontend_design/SKILL.md from line 0 to line 643,src/App.tsx from line 0 to line 1185, and src/index.css from line 0 to line 260
+Read file
+Read 1 file: theme.json from line 0 to line 166
+Thought for 13 seconds
+Read file
+Read 4 files: src/previewState.ts from line 0 to line 266,src/ui/controls/transport.rs from line 0 to line 997,src/ui/controls/sheets.rs from line 0 to line 496, and src/ui/controls/primitives.rs
+Read file
+Read 3 files: src/ui/controls/primitives.rs from line 0 to line 634,src/ui/controls/cards.rs from line 0 to line 263, and src/ui/controls/navigation.rs from line 0 to line 333
+Thought for 23 seconds
+Read file
+Read 2 files: src/screens/now_playing.rs from line 0 to line 999, and src/screens/now_playing.rs
+Read file
+Read 1 file: src/bin/nsh_preview.rs from line 0 to line 449
+Thought for 8 seconds
+Read file
+Read 1 file: src/screens/shell.rs
+Read file
+Read 4 files: src/screens/shell.rs from line 1899 to line 2399,src/screens/lyrics.rs from line 0 to line 487,src/screens/settings.rs from line 0 to line 649, and src/screens/settings.rs
+Read file
+Read 4 files: src/screens/settings.rs from line 650 to line 1199,src/store/ui_slice.rs from line 0 to line 409,src/ui/controls/sleep_timer_sheet.rs from line 0 to line 298, and src/ui/controls/speed_sheet.rs from line 0 to line 322
+Thought for 1 minute 15 seconds
+I re-audited your updated codebase end-to-end. You already knocked out a huge chunk of the earlier list, so I cut everything you’ve shipped and rebuilt the Top 20 exclusively around what will actually move Raag from “good client” to flagship Apple Music / ytm-rs polish.
+What You Already Shipped (Removed as Stale)
+Dual-color extraction & JPEG DC-MCU sampler (crates/core/src/palette.rs:198–1004), plus compositor-only cross-fading AmbientCanvasLayer, 96px triangular dither tile, and smooth WAAPI playbackRate ramping (src/App.tsx:94–387).
+WGSL triangular dithering & calmer nsh.time * 0.24 drift (src/ui/controls/ambient.rs:29–78).
+Backdrop blur capped < 20px (18px bar/overlay, 16px sidebar in src/ui/tokens.rs:55–57 & src/previewState.ts:218).
+PRESS_SCALE = 0.97, --ease-out / --ease-in-out / --ease-drawer curves, origin-aware popovers, floating toast (src/index.css:28–32,168–235), keyboard 0ms motion suppression, "Raag" branding, and non-slicing uniform-bold karaoke lines.
+Remaining High-Cost Animation & Render Hotspots (Cost-Ordered)
+#	Location	Current Mechanism	Actual Cost	Fix #
+1	shell.rs:2301 + now_playing.rs:51 + lyrics.rs:117	Two full-viewport ambient backdrops stacked simultaneously	2× GPU fill rate & VRAM (8–16 full-screen animated orbs)	#1
+2	now_playing.rs:1184–1505	dynamic() rebuilds entire lyrics DOM + re-runs romanization/translation every 200ms tick	Main-thread layout + allocation spike 5×/sec	#6
+3	index.css:78–91	filter: blur(2px) on 40+ individual .nsh-lyric-inactive buttons	40+ GPU offscreen filter passes during scroll	#5
+4	App.tsx:912–937	setInterval polls full /api/nsh/tree over HTTP every 300ms	Main-thread JSON parse + React diff stalls	#10
+5	transport.rs:863, shell.rs:2062–2071, shell.rs:60–66	width: percentage(ratio) per tick + animate_layout sidebar/drawer reflows	Per-frame layout invalidation	#9
+6	index.css:62	filter: brightness(1.08) on every .nsh-pressable:hover	Paint + filter rasterization on every hover	#5
+The New Top 20 Highest-Impact Changes for Raag
+Part I — ytm-rs Dynamic Background & Perceptual Color Engine
+1. Kill the Double-Mounted Ambient Backdrop Bug (Instant 2× GPU Win)
+Where: src/screens/shell.rs:2301, src/screens/now_playing.rs:51, src/screens/lyrics.rs:117
+Problem: shell.rs mounts ambient_shell_backdrop() unconditionally underneath, while now_playing.rs and lyrics.rs mount a second ambient_shader_backdrop() directly on top. Opening Now Playing renders two stacked full-screen shaders/canvases simultaneously.
+Fix: Keep one root ambient stage in shell.rs that smoothly ramps intensity (0.55 in browse chrome → 1.0 in Now Playing/Lyrics) and remove the duplicate backdrop calls from now_playing.rs and lyrics.rs.
+Rust
+// src/screens/shell.rs (single root backdrop)
+let ambient_stage_intensity = if matches!(route, Route::NowPlaying | Route::Lyrics) {
+    1.0_f32
+} else {
+    0.58_f32
+};
+ambient_shader_backdrop(active_palette, theme_scheme, is_dark, playback_active, ambient_stage_intensity)
+Remove ambient_shader_backdrop(...) from src/screens/now_playing.rs:51 and src/screens/lyrics.rs:117.
+2. True OKLab Mixing, Interruptible Track-Skip Morphs & Domain-Warped Fluid Ribbons in WGSL
+Where: src/ui/controls/ambient.rs:39–78, 246–258
+Problem: Three flaws make the shader look flatter than ytm-rs:
+Mixing colors in linear/sRGB creates muddy grey midpoints when transitioning between complementary albums (e.g., teal → orange).
+Rapid track skips set prev_colors = next_colors.get_untracked() (the logical target) instead of sampling the live presentation color at blend.get(), causing visible color snaps.
+Four static-radius radial Gaussians read like lava-lamp circles instead of silk-like fluid light fields.
+Fix: Sample live presentation colors on interrupt (mix(prev, next, blend.get())), interpolate in OKLab, and add 2-octave domain warping (warp_uv) in WGSL:
+Rust
+// src/ui/controls/ambient.rs — interruptible presentation-value capture
+let t = blend.get_untracked().clamp(0.0, 1.0);
+let current_live = lerp_triple_oklab(prev_colors.get_untracked(), next_colors.get_untracked(), t);
+prev_colors.set(current_live);
+next_colors.set(incoming_triple);
+blend.set(0.0); // spring/ease from live visual state, zero pop on rapid Next/Prev
+Wgsl
+// src/ui/controls/ambient.rs — subtle domain-warped ribbons + OKLab mix
+fn srgb_to_oklab(c: vec3<f32>) -> vec3<f32> {
+  let l = pow(max(0.4122214708*c.r + 0.5363325363*c.g + 0.0514459929*c.b, 0.0), 1.0/3.0);
+  let m = pow(max(0.2119034982*c.r + 0.6806995451*c.g + 0.1073969566*c.b, 0.0), 1.0/3.0);
+  let s = pow(max(0.0883024619*c.r + 0.2817188376*c.g + 0.6299787005*c.b, 0.0), 1.0/3.0);
+  return vec3<f32>(
+    0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
+    1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
+    0.0259040371*l + 0.7827717662*m - 0.8086757660*s
+  );
+}
+// Warp UVs before orb distance for organic ytm-rs fluid flow
+let t = nsh.time * 0.22;
+let warp = vec2<f32>(
+  sin(uv.y * 2.4 + t * 0.7) * 0.09 + cos((uv.x - uv.y) * 1.9 - t * 0.45) * 0.05,
+  cos(uv.x * 2.2 - t * 0.6) * 0.09 + sin((uv.x + uv.y) * 1.7 + t * 0.5) * 0.05
+);
+let wuv = uv + warp;
+3. Fix Silent Cover-Art Extraction Failures (Progressive JPEGs + True-Color PNGs) & Calibrate in OKLCH
+Where: crates/core/src/palette.rs:313–320, 451–490, 858–861
+Problem: Most YouTube Music thumbnails (lh3.googleusercontent.com) are progressive JPEGs (SOF2 = 0xC2) or 24/32-bit true-color PNGs (no PLTE chunk). Your custom parser currently returns None for both and silently falls back to 6 hardcoded hash palettes—so real album covers often produce unrelated background colors. And calibrate_ambient_palette_pair tunes in HSL, where yellow looks 3× brighter than blue at identical L.
+Fix:
+Decode cover thumbnails via image (or downsampled 32×32 RGB decode) so progressive JPEGs, true-color PNGs, and WebP artwork all extract true pixels.
+Replace HSL clamping in calibrate_ambient_palette_pair with OKLCH perceptual bounds so every album produces rich, non-neon, legible glass backdrops:
+Dark mode: primary L ∈ [0.46, 0.62], C ∈ [0.11, 0.19]; secondary L ∈ [0.34, 0.50], C ∈ [0.09, 0.16], minimum hue separation ΔH ≥ 28° (otherwise shift secondary +36°).
+Light mode: primary L ∈ [0.68, 0.80], C ∈ [0.07, 0.13].
+4. Vibrancy-Tinted Glass Chrome (saturate(180%)) & Adaptive Track Accent
+Where: src/ui/tokens.rs:363–432, src/App.tsx:448–453
+Problem: Your player bar, sidebar, and sheets stay flat neutral charcoal (frosted_bar_surface) with hardcoded #eb7a3c accent regardless of what’s playing, and Web preview glass uses saturate(1.32) instead of Apple’s vibrant glass formula.
+Fix:
+Tint glass surfaces with 4%–7% of the active track’s calibrated OKLCH primary color (zero raw literals in screens/controls—compute through src/ui/tokens.rs helper tinted_glass_surface(base, ambient_primary, alpha)).
+Raise web backdrop saturation to 180% (blur stays strictly < 20px) and add a 1px specular top-edge hairline:
+Ts
+// src/App.tsx — Apple translucent material calibration
+backdropFilter: `blur(${Math.min(18, blurPx)}px) saturate(180%)`,
+WebkitBackdropFilter: `blur(${Math.min(18, blurPx)}px) saturate(180%)`,
+CSS
+/* Specular rim light on floating glass chrome */
+box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 16px 40px -12px rgba(0, 0, 0, 0.45);
+5. Eliminate the 3 Hidden CSS GPU Paint Traps (brightness Hover, 40× Per-Line Blur, Permanent will-change)
+Where: src/index.css:56–91, 133–166
+Problem:
+.nsh-pressable:hover animates filter: brightness(1.08) on every button (forces filter pass).
+.nsh-lyric-inactive applies filter: blur(2px) to 40+ individual sibling buttons at once.
+Dead .nsh-ambient-sheen / .nsh-ambient-blob-e rules remain, and permanent will-change: transform locks every ambient layer into VRAM even when paused or hidden.
+Fix:
+CSS
+/* Replace filter: brightness hover with compositor-only opacity/overlay */
+.nsh-pressable {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 100ms ease-out, opacity 120ms ease-out;
+}
+.nsh-pressable:hover { opacity: 0.92; } /* zero filter paint */
+.nsh-pressable:active { transform: scale(0.97); }
+
+/* Keep GPU blur ONLY on the 2–3 lines immediately adjacent to active if desired;
+   use crisp opacity hierarchy (0.34 → 0.56 → 1.0) on distant lines — 10× cheaper */
+.nsh-lyric-inactive {
+  opacity: 0.42;
+  transform: scale(0.985);
+  transition: opacity 240ms var(--ease-out), transform 280ms var(--ease-out);
+}
+.nsh-lyric-inactive:hover { opacity: 0.84; }
+.nsh-lyric-active {
+  opacity: 1;
+  transform: scale(1);
+}
+Delete .nsh-ambient-sheen and .nsh-ambient-blob-e, and toggle will-change: transform only while playback is active (data-playing="true").
+Part II — Fluid Motion, Gestures & 120fps Performance
+6. Fix Broken Lyrics Auto-Scroll & Stop Rebuilding the Entire Lyrics Tree 5×/Second
+Where: src/screens/now_playing.rs:1139–1505
+Problem: Two critical bugs sit together:
+autoscroll_paused and the "Resume autoscroll" pill exist, but the scroll() container has no element_ref, no on_scroll listener, and no scroll-to-active effect—so desktop lyrics never actually auto-scroll to the active line.
+dynamic(move || { let pos_ms = snap.position_ms; ... }) at line 1184 destroys and reconstructs every lyric row—re-running romanize_line and translate_line on the entire song—every 200ms.
+Fix:
+Memoize parsed/romanized/translated lyric lines keyed strictly by (track_id, romanization_enabled, translation_enabled)—never inside the position_ms reactive scope.
+Key line-level state strictly by active_line_idx: Memo<Option<usize>> (changes once every 2–5 seconds, not 5×/sec), and update only the active line’s inline word-progress signal.
+Attach element_ref + on_scroll to the lyrics scroll() container: detect manual scroll (> 10px hysteresis) to set autoscroll_paused = true, auto-resume after 4.0s of inactivity (or on pill tap), and smoothly center the active line at ~38% viewport height on active_line_idx change.
+7. Replace Touch-Only Scrim Drag with True 1:1 Pointer-Event Sheet Physics + Scrim Tap Dismiss + Grab Handles
+Where: src/App.tsx:746–789, 815–820, src/ui/controls/sheets.rs:149, sleep_timer_sheet.rs:149, speed_sheet.rs:122, shell.rs:2376
+Problem:
+Sheet swipe only listens to touch* (breaks mouse/trackpad), drags the entire full-screen scrim instead of just the inner modal-sheet-panel, hard-clamps upward drag (Math.max(0, delta)) with no rubber-band resistance, and computes total average velocity instead of release velocity.
+Tapping the dimmed backdrop never dismisses sheets.rs, sleep_timer_sheet.rs, or speed_sheet.rs.
+sleep_timer_sheet.rs and speed_sheet.rs bypass modal_panel_container, so they have no mobile grab handle.
+Fix:
+Route all 3 sheets through modal_panel_container (consistent 36px × 4px centered grab handle + tap-on-scrim dismiss).
+Upgrade App.tsx sheet gesture to Pointer Events (setPointerCapture), 0.55 rubber-banding on upward pull, ring-buffer release velocity over last 80ms, project(v, 0.998) momentum landing, and spring snap-back (damping: 1.0, response: 0.4):
+Ts
+const RUBBER_BAND_C = 0.55;
+const rubberBand = (d: number, dim: number) => (d * dim * RUBBER_BAND_C) / (dim + RUBBER_BAND_C * d);
+const project = (vPxPerMs: number, decel = 0.998) => (vPxPerMs * decel) / (1 - decel);
+
+// Apply transform ONLY to [data-sheet-panel], fade backdrop opacity continuously 1:1
+const translateY = rawDelta < 0 ? -rubberBand(-rawDelta, panelHeight) : rawDelta;
+panel.style.transform = `translate3d(0, ${translateY}px, 0)`;
+scrim.style.opacity = String(Math.max(0, 1 - Math.max(0, translateY) / (panelHeight * 1.15)));
+
+// On pointerup: dismiss if projected landing crosses 42% of sheet height OR release velocity > 0.5px/ms
+const projectedY = translateY + project(releaseVelocityPxPerMs, 0.998);
+const shouldDismiss = projectedY > panelHeight * 0.42 || releaseVelocityPxPerMs > 0.5;
+8. Upgrade the Desktop Seek Bar from a 4px Invisible Line to an Apple-Grade Interactive Scrubber
+Where: src/ui/controls/transport.rs:157–166
+Problem: track_class("w-full h-1") with thumb_class("size-0") leaves a 4px hit target with zero visual hover expansion, no scrub thumb, and no time preview—making precision seeking frustrating.
+Fix: Keep the visual bar sleek at 3px resting height, wrap it in a 20px vertical hit zone (>= 48dp on mobile), expand the track via scaleY(1.8) + reveal a 12px circular thumb on hover/drag (100ms ease-out), and float a live tabular-nums timestamp pill (01:42) tracking the pointer 1:1 while scrubbing.
+9. Replace width: percentage(ratio) Progress Bars & animate_layout Reflows with GPU scaleX / translate3d
+Where: src/ui/controls/transport.rs:34–40, 747, 863, src/screens/shell.rs:60–66, 796, 1489, 2062–2071
+Problem: Animating progress fill width invalidates layout on every playback tick, and animate_layout on sidebar/queue drawers forces full-page text reflow during every frame of the drawer transition.
+Fix:
+Render every progress fill at w_full() with transform-origin: left center and animate scale_x(ratio.clamp(0.0, 1.0)).
+Slide overlay drawers with compositor translateX (0 ↔ 100%) instead of animate_layout width interpolation.
+10. Replace 300ms Full-Tree HTTP Polling with Push SSE + Remove 90ms Scroll Debounce + Clean Unused motion
+Where: src/App.tsx:648–650, 912–937, server.ts, package.json:24
+Problem: Polling /api/nsh/tree every 300ms serializes, transfers, parses, and diffs the full UI tree even when idle (and adds up to 300ms interaction latency); the 90ms scroll debounce adds visible lag; package.json ships unused "motion": "^12.23.24" (outdated < 14.2).
+Fix:
+Stream tree diffs/ticks over Server-Sent Events (/api/nsh/events) triggered only on state mutation or 1000ms playback clock boundary (with 300ms fallback only if SSE drops), and immediately push on click/key events for sub-16ms response.
+Replace the 90ms scroll timeout in App.tsx:648 with requestAnimationFrame coalescing (<= 16ms).
+Remove unused motion via bun remove motion (or upgrade to >= 14.2 if you adopt it for web preview sheets).
+Part III — Now Playing & Lyrics Craft
+11. Give Album Artwork Physical Life (Play/Pause Spring Breathing + Track-Skip Choreography)
+Where: src/screens/now_playing.rs:262–354
+Problem: focal_artwork(380.0) sits statically at scale(1.0) whether playing or paused, and hard-swaps on track skip.
+Fix: Match Apple Music’s iconic tactile link between audio and artwork:
+Playing: scale(1.0), elevated soft ambient shadow (0 28px 64px -18px tinted with track primary at 38% opacity).
+Paused: Spring settle to scale(0.92) (damping: 0.85, response: 0.42), shadow tightens to 0 12px 24px -10px at 18% opacity.
+Next / Previous Track: Directional 24px slide + cross-fade (260ms var(--ease-out)), instant swap when reduced_motion is active.
+12. Fix Indic/Devanagari-Breaking Karaoke Word Splitting & Wire Up Standalone lyrics.rs
+Where: src/screens/now_playing.rs:1342–1363, src/screens/lyrics.rs:1–488
+Problem:
+Splitting a single word into two sibling <text> nodes (sung_part + unsung_part) breaks Unicode grapheme clusters, kerning, and Devanagari/Hindi matra & half-conjunct shaping—an especially glaring bug in an app named Raag!
+Standalone src/screens/lyrics.rs ignores all user LyricsSettings (text_size_pct, line_weight, romanization, translation, style) and prints debug-style 00:26 timestamps next to every line.
+Fix:
+Never split mid-word across two text nodes. Either highlight whole words cleanly (with smooth opacity/color spring) OR apply a single-element horizontal gradient wipe (background-clip: text with --word-progress: 0%..100%) so HarfBuzz/browser text shaping stays 100% intact for Hindi, Urdu, Tamil, Arabic, and Latin ligatures.
+Unify src/screens/lyrics.rs to share the exact karaoke/settings renderer from now_playing.rs and remove raw 00:26 timestamp prefixes (show target timestamp only as a subtle hover/scrub tooltip).
+13. Replace the Crippled 6-Line Mobile Lyrics Stub & Remove Redundant Bottom Buttons
+Where: src/screens/now_playing.rs:1635–1657, 1735–1740
+Problem: The mobile Now Playing Lyrics tab renders .take(6) static, non-tappable lines with no active state, and right underneath the Lyrics/Queue tabs sit two redundant buttons ("Open Lyrics", "Up Next Queue") that duplicate the tabs above them.
+Fix: Render the full scrollable, tap-to-seek synced lyrics component inside the mobile Lyrics tab (matching desktop), add a single clean expand-fullscreen icon button in the tab header, and delete the redundant bottom "Open Lyrics" / "Up Next Queue" button row.
+Part IV — Material Depth, Layout & Typography
+14. Eliminate Nested Glass-on-Glass & Opaque-Card-Inside-Glass Layering
+Where: src/screens/settings.rs:355–551, 560–784, 978–1111, 1161–1195, src/screens/shell.rs:1603, src/screens/now_playing.rs:854–951, 1575, src/ui/controls/sleep_timer_sheet.rs:111, sheets.rs:395, speed_sheet.rs:202, 286
+Problem:
+setting_switch (frosted card + border) is placed inside glass_card() (frosted card + border), creating ugly double borders and muddy stacked blur across Settings, Queue Panel, Speed Sheet, and Mobile Tabs.
+volume_strip wraps a bordered glass pill inside now_playing_control_dock (also glass).
+sleep_timer_sheet.rs, sheets.rs, and speed_sheet.rs drop opaque theme().card boxes inside translucent glass sheets.
+Fix: Enforce Apple’s single-layer material rule:
+Inside a glass_card() or glass sheet, rows use transparent background with 1px inset hairline dividers (border_b_1 at 6% foreground opacity, zero outer border, zero backdrop-blur) and a subtle 6% hover fill.
+In now_playing_control_dock, strip the pill border/background off volume_strip so controls sit cleanly on one continuous frosted plane.
+15. Fix Optical Typography Stack (Drop Inter Default, Unlock Headline Leading, Add Size-Tiered Tracking)
+Where: theme.json:85, 162, src/App.tsx:460–461, 525–527, 583, src/index.css
+Problem: Inter is still the primary sans font, App.tsx clamps every lineHeight >= 1.3 (even 32px+ display titles, making album/track headers look loose and disconnected), and there is no font-optical-sizing: auto or size-based letter-spacing.
+Fix:
+Update theme.json & src/index.css font stack to system optical display/text fonts (-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", system-ui, sans-serif) with font-optical-sizing: auto; -webkit-font-smoothing: antialiased; font-feature-settings: "cv02", "cv03", "cv04", "cv11";.
+Remove the blanket >= 1.3 line-height clamp in App.tsx and apply Apple’s optical scale:
+Role	Size	Line Height	Tracking	Font Feature
+Hero / Track Title	28–36px	1.12	-0.025em	text-wrap: balance
+Section Heading	20–24px	1.20	-0.015em	text-wrap: balance
+Body / Track Row	14–16px	1.45	0em	default
+Caption / Metadata	11–12px	1.35	+0.015em	tabular-nums for times/counts
+16. Fix Theme Gallery Previews to Show Actual Preset Colors (Not Hash Gradients)
+Where: src/screens/settings.rs:790
+Problem: Each theme card (Burn, AppleTify, BetterYtm, Clarity, etc.) renders cover_gradient_pair(preset.id())—a random hash of its string ID—instead of its real ambient color palette. Users picking a theme can’t tell what it actually looks like.
+Fix: Pass ambient_shader_palette_triple_for_scheme(active_palette, preset, is_dark) into the preview swatch and show a mini 2-orb + frosted-bar preview so switching themes reflects the currently playing song’s live palette through each preset’s actual transform.
+Part V — Interaction Polish, Accessibility & Copywriting
+17. Remove Dead/Spurious Affordances, Unclutter Playlist Hero & Complete Keyboard Navigation
+Where: src/screens/home.rs:61, 159–366, src/screens/shell.rs:782–786, 1316–1335, src/ui/controls/navigation.rs:203–231
+Problem:
+home.rs:61, 200–213 renders a "Select" button whose select_mode signal is never read anywhere (dead affordance).
+home.rs:159–366 stacks 3 rows of 9+ pill buttons in the Playlist Detail hero.
+shell.rs:1316–1335 shows a "Audio Search" headphones button that just opens the normal Search tab.
+Escape in navigation.rs:203–231 does not close search_dropdown_open, volume_popover_open, or miniplayer_open.
+shell.rs:782–786 only documents 5 of your 14 working shortcuts.
+Fix:
+Delete the dead "Select" button (or wire multi-select checkboxes + batch toolbar); collapse Playlist Hero actions to Primary (Play) + Secondary (Shuffle) + ··· overflow menu (Download, Add to Queue, Share, Edit).
+Replace the spurious "Audio Search" icon in the top bar with a subtle ⌘K / Ctrl K keycap hint inside the search trigger.
+Extend the Escape handler to dismiss overlays in strict top-of-stack order (modal → popover/volume/search_dropdown → miniplayer → now_playing).
+Render all 14 real shortcuts grouped by Playback, Navigation, and Now Playing in the shortcuts popover.
+18. Replace Blocking Confirm Modals with Auto-Dismissing Undoable Toasts
+Where: src/screens/shell.rs:501–572, 1473, src/ui/controls/sheets.rs:221, src/screens/now_playing.rs:492
+Problem: Clear Up Next and single-track Remove Download interrupt listening with blocking alert_dialog modals, while status_toast has no auto-dismiss timer and no Undo slot.
+Fix:
+Give status_toast a 4000ms auto-dismiss timer (pauses on pointer hover, clears on manual dismiss) + optional action button (Undo / View).
+Make Clear Up Next and single-track Remove Download execute immediately with an Undo toast ("Cleared 14 tracks from Up Next · Undo"), reserving blocking dialogs strictly for irreversible bulk actions (e.g., "Delete all offline downloads" or "Sign out").
+19. Complete the 3-Signal Accessibility Matrix (reduced-motion + reduced-transparency + contrast: more) & Consistent Press Feedback
+Where: src/index.css:237–260, src/App.tsx, src/screens/now_playing.rs:471,607,639,728,797,836,880, src/screens/settings.rs:229,266,329,817
+Problem:
+index.css handles prefers-reduced-motion, but lacks prefers-reduced-transparency: reduce and prefers-contrast: more, and App.tsx doesn’t auto-sync the browser’s prefers-reduced-motion into nsh_preview.
+Several interactive buttons in now_playing.rs and settings.rs omit .transition() / .active(|s| s.scale(PRESS_SCALE)), breaking the uniform tactile feel.
+Fix:
+CSS
+/* src/index.css — complete 3-signal accessibility */
+@media (prefers-reduced-transparency: reduce) {
+  [style*="backdrop-filter"] {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background-color: var(--surface-solid, #141416) !important;
+  }
+}
+@media (prefers-contrast: more) {
+  .nsh-glass, [data-sheet-panel] {
+    border-color: rgba(255, 255, 255, 0.36) !important;
+  }
+  .nsh-lyric-inactive { opacity: 0.68 !important; }
+}
+Sync window.matchMedia('(prefers-reduced-motion: reduce)') on startup/change to nsh_preview, and route the missing buttons in now_playing.rs and settings.rs through your shared pressable helper (scale(0.97) @ 100ms ease-out, >= 48dp on mobile).
+20. Flagship Copywriting Audit — Strip Internal Engine Jargon, Parenthetical Walls & Fabricated Credits
+Where: src/App.tsx:987–990, 1078, 1179, src/screens/settings.rs:547,569,640,1039,1107,1191, src/screens/now_playing.rs:174, 1483, 1738, src/screens/shell.rs:1439, 1526
+Location	Current Copy (Problem)	Replacement Copy (Clean, Native)
+App.tsx:987–990	"Pure Rust NSH Live Host" / "Connecting to Rust nsh-engine 0.7.0…"	"Raag" / "Starting playback engine…"
+now_playing.rs:1483	"Written by {artist_credit}" (inaccurately fabricates songwriter from performer)	"Performed by {artist_credit}" (only show "Written by" when actual writer metadata exists)
+now_playing.rs:174	"Standard Stream"	"256 kbps AAC" / "High Quality" (actual negotiated codec/quality, never generic filler)
+shell.rs:1439,1526, now_playing.rs:1738	Mixed "Up next" / "Up Next" / "Up Next Queue"	Unified "Up Next" everywhere
+settings.rs:547,569,640,1039,1107,1191	Long parentheticals stuffed inside toggle titles ("Normalize volume (keeps loudness consistent across tracks...)")	Use setting_switch_with_description: short 2–3 word title ("Volume Normalization") + crisp 1-line subtitle ("Matches loudness across tracks.")
+Want me to implement these directly? Tell me whether you want all 20 applied in prioritized waves (starting with #1–#6 for the biggest visual + GPU leap) or specific numbers from the list.

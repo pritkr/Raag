@@ -23,7 +23,7 @@ pub mod transport;
 pub mod vault_widgets;
 
 pub use ambient::{
-    AmbientBackdropSnapshot, ambient_shader_backdrop, ambient_shell_backdrop, animated_like_heart,
+    AmbientBackdropSnapshot, ambient_shell_backdrop, animated_like_heart,
     animated_play_pause_icon, latest_ambient_snapshot, live_equalizer_indicator,
 };
 pub use cards::{diagnostics_badge, media_square_card, status_card};
@@ -43,7 +43,8 @@ pub use primitives::{
     setting_switch_with_description, svg_icon_button,
 };
 pub use sheets::{
-    action_sheet_row, add_to_playlist_sheet, modal_panel_container, track_action_sheet,
+    action_sheet_row, add_to_playlist_sheet, modal_panel_container, modal_sheet_backdrop,
+    track_action_sheet,
 };
 pub use sleep_timer_sheet::{open_sleep_timer_sheet, sleep_timer_badge_label, sleep_timer_sheet};
 pub use speed_sheet::{current_speed_config, open_speed_sheet, speed_badge_label, speed_sheet};

@@ -8,7 +8,9 @@ import { Download, Monitor, Moon, RefreshCw, Smartphone, Sun } from 'lucide-reac
 import {
   INITIAL_PREVIEW_STATE,
   clampBackdropBlurPx,
+  computeDragVelocityPxMs,
   formatHostError,
+  opticalTypeMetrics,
   overlayAnimationClass,
   previewReducer,
   resolveAmbientPlaybackRate,
@@ -16,7 +18,9 @@ import {
   resolveScrollPolicy,
   resolveStageGlow,
   resolveThemeColor,
-  shouldDismissSheetSwipe,
+  rubberBandOffset,
+  shouldDismissSheetWithVelocity,
+  type DragSample,
   type NshAmbientPayload,
   type NshBorderSide,
   type NshNode,
@@ -341,7 +345,8 @@ function AmbientBackdropView({
     );
   }
 
-  const isNowPlaying = testId === 'ambient-now-playing-backdrop';
+  const isImmersive =
+    Boolean(ambient.immersiveStage) || testId === 'ambient-now-playing-backdrop';
   const ditherTileUrl = getDitherTileDataUrl();
 
   return (
@@ -351,6 +356,7 @@ function AmbientBackdropView({
       data-ambient-dynamic="true"
       data-ambient-accent={ambient.accent}
       data-ambient-playing={ambient.isPlaying ? 'true' : 'false'}
+      data-ambient-immersive={isImmersive ? 'true' : 'false'}
       aria-hidden="true"
       style={{
         ...baseStyle,
@@ -362,14 +368,14 @@ function AmbientBackdropView({
         <AmbientCanvasLayer
           key={`prev-${ambientPaletteKey(layers.prev)}`}
           palette={layers.prev}
-          isNowPlaying={isNowPlaying}
+          isNowPlaying={isImmersive}
           opacity={1}
         />
       )}
       <AmbientCanvasLayer
         key={`curr-${layers.currKey}`}
         palette={layers.curr}
-        isNowPlaying={isNowPlaying}
+        isNowPlaying={isImmersive}
         opacity={layers.currVisible ? 1 : 0}
       />
       {ditherTileUrl && (
@@ -416,9 +422,14 @@ function NshNodeView({
   onScroll,
 }: NodeViewProps) {
   const [draft, setDraft] = useState(node.inputValue);
-  const scrollTimer = useRef<number | null>(null);
-  const dragStateRef = useRef<{ startY: number; startTime: number } | null>(null);
+  const scrollRaf = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startY: number;
+    samples: DragSample[];
+  } | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
 
   useEffect(() => {
     setDraft(node.inputValue);
@@ -426,8 +437,8 @@ function NshNodeView({
 
   useEffect(() => {
     return () => {
-      if (scrollTimer.current !== null) {
-        window.clearTimeout(scrollTimer.current);
+      if (scrollRaf.current !== null) {
+        window.cancelAnimationFrame(scrollRaf.current);
       }
     };
   }, []);
@@ -450,10 +461,13 @@ function NshNodeView({
     borderInlineStart: borderCss(node.borders[3]),
     opacity: node.opacity,
     backdropFilter: useBackdropBlur
-      ? `blur(${clampedBlurPx}px) saturate(1.32)`
+      ? `blur(${clampedBlurPx}px) saturate(180%)`
       : undefined,
     WebkitBackdropFilter: useBackdropBlur
-      ? `blur(${clampedBlurPx}px) saturate(1.32)`
+      ? `blur(${clampedBlurPx}px) saturate(180%)`
+      : undefined,
+    boxShadow: useBackdropBlur
+      ? 'inset 0 1px 0 rgba(255, 255, 255, 0.11)'
       : undefined,
     overflow: node.scrollable
       ? undefined
@@ -461,8 +475,7 @@ function NshNodeView({
         ? 'hidden'
         : 'visible',
     pointerEvents: node.pointerNone ? 'none' : undefined,
-    fontFamily:
-      'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+    fontFamily: 'var(--font-raag-sans)',
   };
 
   if (
@@ -532,9 +545,12 @@ function NshNodeView({
   if (node.kind === 'text') {
     const firstSpan = node.spans[0];
     const baseFontPx = firstSpan?.fontSize || 14;
+    const optical = opticalTypeMetrics(baseFontPx);
     const computedLineHeight = firstSpan?.lineHeight
-      ? Number(Math.max(1.3, firstSpan.lineHeight / baseFontPx).toFixed(3))
-      : 1.4;
+      ? Number(
+          Math.max(optical.lineHeight, firstSpan.lineHeight / baseFontPx).toFixed(3),
+        )
+      : optical.lineHeight;
     const rawText = (node.text ?? '').trim();
     const isShortControlLabel =
       node.maxLines === 1 &&
@@ -590,7 +606,12 @@ function NshNodeView({
                 ? 'flex-end'
                 : 'flex-start',
           textAlign: logicalTextAlign(node.textAlign),
-          lineHeight: node.maxLines > 1 ? Math.min(computedLineHeight, 1.32) : computedLineHeight,
+          lineHeight:
+            node.maxLines > 1
+              ? Math.min(computedLineHeight, Math.max(optical.lineHeight, 1.28))
+              : computedLineHeight,
+          letterSpacing: optical.letterSpacing,
+          fontOpticalSizing: 'auto',
           ...clampStyle,
         }}
       >
@@ -648,17 +669,19 @@ function NshNodeView({
     return (
       <div
         data-testid={node.testId ?? undefined}
+        data-frosted-glass={useBackdropBlur ? 'true' : undefined}
         className={scrollPolicy.className}
         onScroll={(e) => {
           const el = e.currentTarget;
           const sx = el.scrollLeft;
           const sy = el.scrollTop;
-          if (scrollTimer.current !== null) {
-            window.clearTimeout(scrollTimer.current);
+          if (scrollRaf.current !== null) {
+            window.cancelAnimationFrame(scrollRaf.current);
           }
-          scrollTimer.current = window.setTimeout(() => {
+          scrollRaf.current = window.requestAnimationFrame(() => {
+            scrollRaf.current = null;
             onScroll(node.id, sx, sy);
-          }, 90);
+          });
         }}
         style={{
           ...baseStyle,
@@ -741,6 +764,7 @@ function NshNodeView({
   return (
     <div
       data-testid={node.testId ?? undefined}
+      data-frosted-glass={useBackdropBlur ? 'true' : undefined}
       role={
         node.pressable
           ? 'button'
@@ -757,46 +781,80 @@ function NshNodeView({
       aria-live={livePoliteness}
       aria-atomic={isStatusRegion ? true : undefined}
       className={classNames || undefined}
-      onTouchStart={
+      onPointerDown={
         isSwipeableSheet
           ? (e) => {
-              const touch = e.touches[0];
-              if (touch) {
-                dragStateRef.current = {
-                  startY: touch.clientY,
-                  startTime: performance.now(),
-                };
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('button, input, textarea, select, a, [role="button"]')) {
+                return;
               }
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Synthetic pointer events in tests may not support capture
+              }
+              const now = performance.now();
+              dragStateRef.current = {
+                pointerId: e.pointerId,
+                startY: e.clientY,
+                samples: [{ y: e.clientY, t: now }],
+              };
+              setIsDraggingSheet(true);
             }
           : undefined
       }
-      onTouchMove={
+      onPointerMove={
         isSwipeableSheet
           ? (e) => {
               const st = dragStateRef.current;
-              const touch = e.touches[0];
-              if (!st || !touch) return;
-              const delta = Math.max(0, touch.clientY - st.startY);
-              setDragOffsetY(delta);
+              if (!st || st.pointerId !== e.pointerId) return;
+              const now = performance.now();
+              st.samples.push({ y: e.clientY, t: now });
+              if (st.samples.length > 6) {
+                st.samples.shift();
+              }
+              const rawDelta = e.clientY - st.startY;
+              setDragOffsetY(rubberBandOffset(rawDelta, Math.max(240, node.h)));
             }
           : undefined
       }
-      onTouchEnd={
+      onPointerUp={
         isSwipeableSheet
           ? (e) => {
               const st = dragStateRef.current;
+              if (!st || st.pointerId !== e.pointerId) return;
               dragStateRef.current = null;
-              const touch = e.changedTouches[0];
-              if (st && touch) {
-                const delta = Math.max(0, touch.clientY - st.startY);
-                const elapsed = Math.max(1, performance.now() - st.startTime);
-                if (shouldDismissSheetSwipe(delta, elapsed)) {
-                  const closeId = findCloseButtonId(node);
-                  if (closeId !== null) {
-                    onPress(closeId);
-                  }
+              setIsDraggingSheet(false);
+              try {
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                }
+              } catch {
+                // Ignore if capture was already released
+              }
+              const rawDelta = e.clientY - st.startY;
+              const velocity = computeDragVelocityPxMs([
+                ...st.samples,
+                { y: e.clientY, t: performance.now() },
+              ]);
+              if (shouldDismissSheetWithVelocity(rawDelta, velocity)) {
+                const closeId = findCloseButtonId(node);
+                if (closeId !== null) {
+                  onPress(closeId);
                 }
               }
+              setDragOffsetY(0);
+            }
+          : undefined
+      }
+      onPointerCancel={
+        isSwipeableSheet
+          ? (e) => {
+              const st = dragStateRef.current;
+              if (!st || st.pointerId !== e.pointerId) return;
+              dragStateRef.current = null;
+              setIsDraggingSheet(false);
               setDragOffsetY(0);
             }
           : undefined
@@ -826,10 +884,16 @@ function NshNodeView({
       style={{
         ...baseStyle,
         cursor: node.pressable ? 'pointer' : undefined,
-        transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
+        touchAction: isSwipeableSheet ? 'none' : undefined,
+        opacity:
+          isSwipeableSheet && dragOffsetY > 0
+            ? Math.max(0.45, 1 - dragOffsetY / Math.max(260, node.h * 1.15))
+            : baseStyle.opacity,
+        transform:
+          dragOffsetY !== 0 ? `translateY(${dragOffsetY.toFixed(1)}px)` : undefined,
         transition:
-          isSwipeableSheet && dragOffsetY === 0
-            ? 'transform 220ms var(--ease-drawer)'
+          isSwipeableSheet && !isDraggingSheet
+            ? 'transform 260ms var(--ease-drawer), opacity 220ms var(--ease-out)'
             : undefined,
       }}
     >
@@ -1014,11 +1078,11 @@ export default function App() {
             <rect x="29.5" y="17" width="3.5" height="15" rx="1.75" fill="#FFFFFF" opacity="0.9" />
           </svg>
           <div className="min-w-0">
-            <h1 className="text-sm font-semibold leading-snug text-[var(--host-fg)]">
-              Raag — Pure Rust NSH Live Host
+            <h1 className="text-sm font-semibold leading-snug tracking-tight text-[var(--host-fg)]">
+              Raag
             </h1>
             <div className="text-xs text-[var(--host-muted-fg)]">
-              {tree?.engine ?? 'Connecting to Rust nsh-engine 0.7.0…'}
+              {tree ? 'Live Preview' : 'Starting playback engine…'}
             </div>
           </div>
         </div>
@@ -1109,7 +1173,7 @@ export default function App() {
             className="max-w-md w-full rounded-xl border border-[var(--host-border-strong)] bg-[var(--host-elevated)] p-5 text-center space-y-3"
           >
             <h2 className="text-sm font-semibold text-[var(--host-fg)]">
-              Waiting for Pure Rust NSH Engine
+              Connecting to Raag…
             </h2>
             <p className="text-xs leading-relaxed text-[var(--host-muted-fg)] break-words">
               {error}

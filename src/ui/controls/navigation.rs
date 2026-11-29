@@ -225,6 +225,18 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
                 store::set_cast_sheet_open(false);
                 return true;
             }
+            if store::search_dropdown_open() {
+                store::set_search_dropdown_open(false);
+                return true;
+            }
+            if store::volume_popover_open() {
+                store::set_volume_popover_open(false);
+                return true;
+            }
+            if store::miniplayer_open() {
+                store::set_miniplayer_open(false);
+                return true;
+            }
             if store::active_tab() == AppTab::NowPlaying {
                 store::go_back();
             }

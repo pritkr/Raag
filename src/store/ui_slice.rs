@@ -1,6 +1,15 @@
 //! Navigation, sidebar/panel chrome, and global status toast slice (`UiSlice`).
 
+use std::sync::Arc;
+
 use resonance_contract::{SleepTimerState, Track};
+
+/// Optional inline action button (e.g. "Undo") attached to the floating status toast.
+#[derive(Clone)]
+pub struct StatusToastAction {
+    pub label: &'static str,
+    pub on_action: Arc<dyn Fn() + Send + Sync>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SleepTimerMode {
@@ -276,6 +285,7 @@ pub struct UiSlice {
     pub miniplayer_open: bool,
     pub volume_popover_open: bool,
     pub status_banner: Option<String>,
+    pub status_banner_action: Option<StatusToastAction>,
     pub active_track_sheet: Option<(Track, Option<String>)>,
     pub add_to_playlist_track: Option<Track>,
     pub text_input_focused: bool,
@@ -300,6 +310,7 @@ impl Default for UiSlice {
             miniplayer_open: false,
             volume_popover_open: false,
             status_banner: None,
+            status_banner_action: None,
             active_track_sheet: None,
             add_to_playlist_track: None,
             text_input_focused: false,
@@ -362,10 +373,22 @@ impl UiSlice {
 
     pub fn set_status_banner(&mut self, msg: impl Into<String>) {
         self.status_banner = Some(msg.into());
+        self.status_banner_action = None;
+    }
+
+    pub fn set_status_banner_with_action(
+        &mut self,
+        msg: impl Into<String>,
+        label: &'static str,
+        on_action: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        self.status_banner = Some(msg.into());
+        self.status_banner_action = Some(StatusToastAction { label, on_action });
     }
 
     pub fn dismiss_banner(&mut self) {
         self.status_banner = None;
+        self.status_banner_action = None;
     }
 
     pub fn toggle_volume_popover(&mut self) {

@@ -32,8 +32,8 @@ pub mod motion {
     pub const NORMAL_MS: u64 = 180;
     pub const SPRING_MS: u64 = 240;
 
-    /// Micro-interaction press & hover transition duration (ms, 100–160ms sweet spot).
-    pub const PRESS_MS: f32 = 140.0;
+    /// Micro-interaction press response duration (ms, Apple instant pointer-down cadence).
+    pub const PRESS_MS: f32 = 100.0;
     /// Play/Pause icon cross-fade & scale swap duration (ms).
     pub const SWAP_MS: f32 = 180.0;
     /// Popover origin-aware enter duration (ms).
@@ -328,6 +328,38 @@ pub fn ambient_shader_palette_triple(palette: AmbientPalette) -> (Hsla, Hsla, Hs
     ambient_shader_palette_triple_for_scheme(palette, preset, is_dark)
 }
 
+/// Live gradient pair for a given `AppearancePreset` computed from the active song's cover palette.
+pub fn ambient_preset_preview_pair(
+    palette: AmbientPalette,
+    preset: crate::store::AppearancePreset,
+) -> (AdaptiveColor, AdaptiveColor) {
+    let (l_base, l_accent, l_comp) =
+        ambient_shader_palette_triple_for_scheme(palette, preset, false);
+    let (d_base, d_accent, d_comp) =
+        ambient_shader_palette_triple_for_scheme(palette, preset, true);
+    let from = AdaptiveColor::new(
+        Hsla {
+            l: (l_accent.l * 0.88 + l_base.l * 0.12).clamp(0.45, 0.86),
+            ..l_accent
+        },
+        Hsla {
+            l: (d_accent.l * 0.90 + d_base.l * 0.10).clamp(0.18, 0.50),
+            ..d_accent
+        },
+    );
+    let to = AdaptiveColor::new(
+        Hsla {
+            l: (l_comp.l * 0.72 + l_base.l * 0.28).clamp(0.40, 0.88),
+            ..l_comp
+        },
+        Hsla {
+            l: (d_comp.l * 0.68 + d_base.l * 0.32).clamp(0.10, 0.38),
+            ..d_comp
+        },
+    );
+    (from, to)
+}
+
 /// Active track accent tint for the thin full-width bottom player progress bar.
 pub fn ambient_progress_color(palette: AmbientPalette) -> AdaptiveColor {
     let boost = |c: [u8; 3], light_mode: bool| -> [u8; 3] {
@@ -358,16 +390,50 @@ pub fn color_ambient_warm() -> AdaptiveColor {
     theme().color("ambient-warm").unwrap_or(theme().accent)
 }
 
+fn mix_hsla_srgb(base: Hsla, tint: Hsla, strength: f32, alpha: f32) -> Hsla {
+    let t = strength.clamp(0.0, 1.0);
+    let b_rgb = hsla_to_rgb_u8(base);
+    let t_rgb = hsla_to_rgb_u8(tint);
+    let blended = [
+        ((b_rgb[0] as f32) * (1.0 - t) + (t_rgb[0] as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8,
+        ((b_rgb[1] as f32) * (1.0 - t) + (t_rgb[1] as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8,
+        ((b_rgb[2] as f32) * (1.0 - t) + (t_rgb[2] as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8,
+    ];
+    rgb_u8_to_hsla(blended, alpha)
+}
+
+/// Gently tints frosted glass chrome with 5%–8% of the active track's calibrated ambient accent
+/// so player bars, sidebars, drawers, and cards harmonize with the live artwork backdrop.
+fn tinted_glass_surface(
+    light_base: Hsla,
+    light_alpha: f32,
+    dark_base: Hsla,
+    dark_alpha: f32,
+    tint_strength: f32,
+) -> AdaptiveColor {
+    let pal = crate::store::active_ambient_palette();
+    let light_tint = rgb_u8_to_hsla(pal.light_accent, 1.0);
+    let dark_tint = rgb_u8_to_hsla(pal.dark_accent, 1.0);
+    AdaptiveColor::new(
+        mix_hsla_srgb(light_base, light_tint, tint_strength * 0.75, light_alpha),
+        mix_hsla_srgb(dark_base, dark_tint, tint_strength, dark_alpha),
+    )
+}
+
 /// Calibrated translucent frosted glass surface for Desktop Player Bar, Mini-Player & Bottom Nav.
 /// Switches to crisp solid `color_player_surface()` when Dynamic Background is disabled.
 pub fn frosted_bar_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return color_player_surface();
     }
-    AdaptiveColor::new(
-        color(theme().color("glass-bar").unwrap_or(theme().card)).opacity(0.64),
-        color(theme().color("glass-bar").unwrap_or(theme().card)).opacity(0.28),
-    )
+    let base = color(theme().color("glass-bar").unwrap_or(theme().card));
+    tinted_glass_surface(base, 0.64, base, 0.28, 0.07)
 }
 
 /// Calibrated translucent frosted glass surface for the Left Sidebar over the moving ambient backdrop.
@@ -376,10 +442,8 @@ pub fn frosted_sidebar_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return color_sidebar_surface();
     }
-    AdaptiveColor::new(
-        color(theme().color("glass-sidebar").unwrap_or(theme().card)).opacity(0.56),
-        color(theme().color("glass-sidebar").unwrap_or(theme().card)).opacity(0.14),
-    )
+    let base = color(theme().color("glass-sidebar").unwrap_or(theme().card));
+    tinted_glass_surface(base, 0.56, base, 0.14, 0.06)
 }
 
 /// Calibrated translucent frosted glass surface for the Right `Up next` Queue / Lyrics drawer.
@@ -387,10 +451,8 @@ pub fn frosted_drawer_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return theme().card;
     }
-    AdaptiveColor::new(
-        color(theme().color("glass-drawer").unwrap_or(theme().card)).opacity(0.68),
-        color(theme().color("glass-drawer").unwrap_or(theme().card)).opacity(0.34),
-    )
+    let base = color(theme().color("glass-drawer").unwrap_or(theme().card));
+    tinted_glass_surface(base, 0.68, base, 0.34, 0.07)
 }
 
 /// Calibrated translucent frosted glass surface for the sticky Desktop Top Header.
@@ -398,10 +460,8 @@ pub fn frosted_header_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return theme().background;
     }
-    AdaptiveColor::new(
-        color(theme().color("glass-header").unwrap_or(theme().background)).opacity(0.52),
-        color(theme().color("glass-header").unwrap_or(theme().background)).opacity(0.10),
-    )
+    let base = color(theme().color("glass-header").unwrap_or(theme().background));
+    tinted_glass_surface(base, 0.52, base, 0.10, 0.05)
 }
 
 /// Calibrated translucent glass card surface for Settings cards, Listen Together cards, and Search Top Result.
@@ -409,15 +469,13 @@ pub fn frosted_settings_card() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return theme().card;
     }
-    AdaptiveColor::new(
-        color(theme().card).opacity(0.72),
-        color(
-            theme()
-                .color("glass-settings-card")
-                .unwrap_or(theme().foreground),
-        )
-        .opacity(0.085),
-    )
+    let light_base = color(theme().card);
+    let dark_base = color(
+        theme()
+            .color("glass-settings-card")
+            .unwrap_or(theme().foreground),
+    );
+    tinted_glass_surface(light_base, 0.72, dark_base, 0.085, 0.06)
 }
 
 /// Calibrated translucent glass card surface for Now Playing control dock, modals, and popovers.
@@ -425,10 +483,9 @@ pub fn frosted_card_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return theme().card;
     }
-    AdaptiveColor::new(
-        color(theme().card).opacity(0.74),
-        color(theme().color("glass-card").unwrap_or(theme().foreground)).opacity(0.11),
-    )
+    let light_base = color(theme().card);
+    let dark_base = color(theme().color("glass-card").unwrap_or(theme().foreground));
+    tinted_glass_surface(light_base, 0.74, dark_base, 0.11, 0.07)
 }
 
 /// Soft dimmed overlay scrim behind glassmorphism modals and bottom sheets.
@@ -621,6 +678,7 @@ pub fn eyebrow_label(label: impl IntoReactive<SharedString>) -> impl IntoElement
 pub fn section_title_label(label: impl IntoReactive<SharedString>) -> impl IntoElement {
     text(label)
         .text_lg()
+        .letter_spacing(px(-0.4))
         .font_weight(FontWeight::BOLD)
         .text_color(move || theme().foreground)
 }

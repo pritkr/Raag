@@ -7,11 +7,11 @@ use resonance_contract::SleepTimerState;
 
 use crate::store;
 use crate::store::ui_slice::{SleepTimerMode, SleepTimerTickAction};
+use crate::ui::controls::sheets::{modal_panel_container, modal_sheet_backdrop};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, frosted_card_surface, glass_hairline, glass_specular_hairline,
-    is_desktop_layout, motion, overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card,
-    radius_panel, radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, glass_hairline, motion, pill_glass_hover, pill_glass_surface,
+    radius_card, radius_pill, sidebar_active_surface,
 };
 
 fn timer_transition_ms() -> f32 {
@@ -106,9 +106,9 @@ fn preset_row(
         .rounded(radius_card)
         .bg(move || {
             if active() {
-                pill_glass_surface()
+                sidebar_active_surface()
             } else {
-                theme().card
+                pill_glass_surface()
             }
         })
         .border_1()
@@ -146,150 +146,108 @@ fn is_countdown_preset(mins: u64) -> bool {
 /// Modal Sleep Timer presets sheet (`test_id("sleep-timer-sheet")`).
 pub fn sleep_timer_sheet() -> impl IntoElement {
     when(is_sleep_timer_sheet_open, || {
-        view()
-            .test_id("sleep-timer-sheet")
-            .absolute()
-            .inset_0()
-            .bg(overlay_scrim)
-            .items_center()
-            .justify_center()
-            .p_4()
-            .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
-            .child(
+        modal_sheet_backdrop(
+            "sleep-timer-sheet",
+            close_sleep_timer_sheet,
+            modal_panel_container(
+                "Sleep Timer",
+                "Gently fades out and pauses playback when time is up.",
                 view()
-                    .test_id("modal-sheet-panel")
-                    .w_full()
-                    .max_w(px(380.0))
-                    .p_4()
-                    .style_when(
-                        || !is_desktop_layout(),
-                        |s| s.max_w(px(520.0)).pb_safe_area_plus(px(16.0)),
-                    )
                     .gap_3()
-                    .rounded(radius_panel)
-                    .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
-                    .backdrop_material(BackdropMaterial::Thick)
-                    .bg(frosted_card_surface)
-                    .border_1()
-                    .border_color(glass_hairline)
-                    .border_t_color(glass_specular_hairline)
-                    .shadow_2xl()
                     .child(
                         view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(icon(IconKind::Moon, 18.0, move || theme().primary))
-                                    .child(
-                                        text("Sleep Timer")
-                                            .text_base()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().foreground),
-                                    ),
-                            )
-                            .child(
-                                button()
-                                    .accessibility_label("Close Sleep Timer")
-                                    .w(px(MOBILE_MIN_TOUCH_TARGET))
-                                    .h(px(MOBILE_MIN_TOUCH_TARGET))
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded_full()
-                                    .transition()
-                                    .duration(timer_transition_ms)
-                                    .ease_out()
-                                    .hover(|s| s.bg(pill_glass_hover))
-                                    .active(|s| s.scale(timer_press_scale))
-                                    .focus_visible(|s| {
-                                        s.outline(px(2.0)).outline_color(move || theme().ring)
-                                    })
-                                    .on_press(close_sleep_timer_sheet)
-                                    .child(icon(IconKind::Close, 16.0, move || theme().foreground)),
-                            ),
+                            .gap_1p5()
+                            .child(preset_row(
+                                "Off",
+                                || store::sleep_timer_mode() == SleepTimerMode::Off,
+                                cancel_sleep_timer,
+                            ))
+                            .child(preset_row(
+                                "15 minutes",
+                                || is_countdown_preset(15),
+                                || set_sleep_timer_minutes(15),
+                            ))
+                            .child(preset_row(
+                                "30 minutes",
+                                || is_countdown_preset(30),
+                                || set_sleep_timer_minutes(30),
+                            ))
+                            .child(preset_row(
+                                "45 minutes",
+                                || is_countdown_preset(45),
+                                || set_sleep_timer_minutes(45),
+                            ))
+                            .child(preset_row(
+                                "60 minutes",
+                                || is_countdown_preset(60),
+                                || set_sleep_timer_minutes(60),
+                            ))
+                            .child(preset_row(
+                                "End of current track",
+                                || store::sleep_timer_mode() == SleepTimerMode::EndOfTrack,
+                                set_sleep_timer_end_of_track,
+                            )),
                     )
-                    .child(
-                        scroll().max_h(px(460.0)).child(
-                            view()
-                                .gap_3()
+                    .child(when(
+                        || {
+                            matches!(
+                                store::sleep_timer_mode(),
+                                SleepTimerMode::Countdown { .. }
+                            )
+                        },
+                        || {
+                            button()
+                                .on_press(extend_sleep_timer_5m)
+                                .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                .px_4()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius_pill)
+                                .bg(pill_glass_surface)
+                                .border_1()
+                                .border_color(glass_hairline)
+                                .transition()
+                                .duration(timer_transition_ms)
+                                .ease_out()
+                                .hover(|s| s.bg(pill_glass_hover))
+                                .active(|s| s.scale(timer_press_scale))
+                                .focus_visible(|s| {
+                                    s.outline(px(2.0)).outline_color(move || theme().ring)
+                                })
                                 .child(
-                                    view()
-                                        .gap_1p5()
-                                        .child(preset_row(
-                                            "Off",
-                                            || store::sleep_timer_mode() == SleepTimerMode::Off,
-                                            cancel_sleep_timer,
-                                        ))
-                                        .child(preset_row(
-                                            "15 minutes",
-                                            || is_countdown_preset(15),
-                                            || set_sleep_timer_minutes(15),
-                                        ))
-                                        .child(preset_row(
-                                            "30 minutes",
-                                            || is_countdown_preset(30),
-                                            || set_sleep_timer_minutes(30),
-                                        ))
-                                        .child(preset_row(
-                                            "45 minutes",
-                                            || is_countdown_preset(45),
-                                            || set_sleep_timer_minutes(45),
-                                        ))
-                                        .child(preset_row(
-                                            "60 minutes",
-                                            || is_countdown_preset(60),
-                                            || set_sleep_timer_minutes(60),
-                                        ))
-                                        .child(preset_row(
-                                            "End of current track",
-                                            || {
-                                                store::sleep_timer_mode()
-                                                    == SleepTimerMode::EndOfTrack
-                                            },
-                                            set_sleep_timer_end_of_track,
-                                        )),
+                                    text("+5 minutes")
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || theme().primary),
                                 )
-                                .child(when(
-                                    || {
-                                        matches!(
-                                            store::sleep_timer_mode(),
-                                            SleepTimerMode::Countdown { .. }
-                                        )
-                                    },
-                                    || {
-                                        button()
-                                            .on_press(extend_sleep_timer_5m)
-                                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                                            .px_4()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(radius_pill)
-                                            .bg(pill_glass_surface)
-                                            .border_1()
-                                            .border_color(glass_hairline)
-                                            .transition()
-                                            .duration(timer_transition_ms)
-                                            .ease_out()
-                                            .hover(|s| s.bg(pill_glass_hover))
-                                            .active(|s| s.scale(timer_press_scale))
-                                            .focus_visible(|s| {
-                                                s.outline(px(2.0))
-                                                    .outline_color(move || theme().ring)
-                                            })
-                                            .child(
-                                                text("+5 minutes")
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(move || theme().primary),
-                                            )
-                                    },
-                                )),
-                        ),
+                        },
+                    ))
+                    .child(
+                        button()
+                            .accessibility_label("Close Sleep Timer")
+                            .on_press(close_sleep_timer_sheet)
+                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                            .px_4()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius_pill)
+                            .bg(pill_glass_surface)
+                            .transition()
+                            .duration(timer_transition_ms)
+                            .ease_out()
+                            .hover(|s| s.bg(pill_glass_hover))
+                            .active(|s| s.scale(timer_press_scale))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
+                            .child(
+                                text("Done")
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().foreground),
+                            ),
                     ),
-            )
+            ),
+        )
     })
 }

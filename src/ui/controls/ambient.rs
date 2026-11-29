@@ -24,6 +24,7 @@ struct Uniforms {
     next_c2: vec4f,
     next_c3: vec4f,
     mix_t: f32,
+    intensity: f32,
 };
 
 fn tri_dither(pos: vec2f) -> f32 {
@@ -32,13 +33,57 @@ fn tri_dither(pos: vec2f) -> f32 {
     return (h1 + h2 - 1.0) / 255.0;
 }
 
+fn srgb_to_lin(c: vec3f) -> vec3f {
+    return pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(2.2));
+}
+
+fn lin_to_srgb(c: vec3f) -> vec3f {
+    return pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+}
+
+fn cbrt_pos(x: f32) -> f32 {
+    return pow(max(x, 0.0), 1.0 / 3.0);
+}
+
+fn srgb_to_oklab(c: vec3f) -> vec3f {
+    let rgb = srgb_to_lin(c);
+    let l = cbrt_pos(0.4122214708 * rgb.r + 0.5363325363 * rgb.g + 0.0514459929 * rgb.b);
+    let m = cbrt_pos(0.2119034982 * rgb.r + 0.6806995451 * rgb.g + 0.1073969566 * rgb.b);
+    let s = cbrt_pos(0.0883024619 * rgb.r + 0.2817188376 * rgb.g + 0.6299787005 * rgb.b);
+    return vec3f(
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    );
+}
+
+fn oklab_to_srgb(lab: vec3f) -> vec3f {
+    let l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+    let m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+    let s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+    let l3 = l_ * l_ * l_;
+    let m3 = m_ * m_ * m_;
+    let s3 = s_ * s_ * s_;
+    let rgb = vec3f(
+        4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
+        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
+        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
+    );
+    return lin_to_srgb(rgb);
+}
+
+fn mix_oklab(a: vec3f, b: vec3f, t: f32) -> vec3f {
+    return oklab_to_srgb(mix(srgb_to_oklab(a), srgb_to_oklab(b), clamp(t, 0.0, 1.0)));
+}
+
 fn shade(uv: vec2f) -> vec4f {
     let t = clamp(uniforms.mix_t, 0.0, 1.0);
-    // Smoothstep cross-fade curve for silkier track-to-track color morphing
+    // Smoothstep cross-fade in perceptual OKLab prevents muddy grey midpoints between hues
     let ease_t = t * t * (3.0 - 2.0 * t);
-    let c1 = mix(uniforms.prev_c1.rgb, uniforms.next_c1.rgb, ease_t);
-    let c2 = mix(uniforms.prev_c2.rgb, uniforms.next_c2.rgb, ease_t);
-    let c3 = mix(uniforms.prev_c3.rgb, uniforms.next_c3.rgb, ease_t);
+    let c1 = mix_oklab(uniforms.prev_c1.rgb, uniforms.next_c1.rgb, ease_t);
+    let c2 = mix_oklab(uniforms.prev_c2.rgb, uniforms.next_c2.rgb, ease_t);
+    let c3 = mix_oklab(uniforms.prev_c3.rgb, uniforms.next_c3.rgb, ease_t);
+    let stage = clamp(uniforms.intensity, 0.45, 1.15);
 
     let aspect = vec2f(max(nsh.size.x / max(nsh.size.y, 1.0), 0.5), 1.0);
     let p = (uv - vec2f(0.5, 0.5)) * aspect;
@@ -63,16 +108,24 @@ fn shade(uv: vec2f) -> vec4f {
 
     let breath1 = 0.94 + 0.12 * sin(phase * 0.90);
     let breath2 = 0.94 + 0.10 * cos(phase * 0.72 + 1.3);
-    let w1 = exp(-d1 * d1 * 1.15) * 0.92 * breath1;
-    let w2 = exp(-d2 * d2 * 1.25) * 0.86 * breath2;
-    let w3 = exp(-d3 * d3 * 1.45) * 0.72;
-    let w4 = exp(-d4 * d4 * 1.65) * 0.58;
+    let w1 = exp(-d1 * d1 * 1.15) * 0.92 * breath1 * stage;
+    let w2 = exp(-d2 * d2 * 1.25) * 0.86 * breath2 * stage;
+    let w3 = exp(-d3 * d3 * 1.45) * 0.72 * stage;
+    let w4 = exp(-d4 * d4 * 1.65) * 0.58 * stage;
 
-    var col = c1;
-    col = mix(col, c2, clamp(w1, 0.0, 0.90));
-    col = mix(col, c3, clamp(w2, 0.0, 0.84));
-    col = mix(col, mix(c2, c3, 0.48) * 1.18, clamp(w3, 0.0, 0.62));
-    col = mix(col, mix(c1, c2, 0.82) * 1.12, clamp(w4, 0.0, 0.50));
+    let lab1 = srgb_to_oklab(c1);
+    let lab2 = srgb_to_oklab(c2);
+    let lab3 = srgb_to_oklab(c3);
+
+    var lab = lab1;
+    lab = mix(lab, lab2, clamp(w1, 0.0, 0.90));
+    lab = mix(lab, lab3, clamp(w2, 0.0, 0.84));
+    let ribbon_a = mix(lab2, lab3, 0.48) + vec3f(0.05, 0.0, 0.0);
+    let ribbon_b = mix(lab1, lab2, 0.82) + vec3f(0.03, 0.0, 0.0);
+    lab = mix(lab, ribbon_a, clamp(w3, 0.0, 0.62));
+    lab = mix(lab, ribbon_b, clamp(w4, 0.0, 0.50));
+
+    var col = oklab_to_srgb(lab);
 
     // Gentle frosted-glass perimeter vignette so text and chrome remain crisp
     let edge = clamp(length(uv - vec2f(0.48, 0.46)) * 1.02, 0.0, 1.0);
@@ -143,6 +196,7 @@ pub struct AmbientBackdropSnapshot {
     pub theme_override: Option<&'static str>,
     pub reduced_motion: bool,
     pub is_playing: bool,
+    pub immersive_stage: bool,
 }
 
 impl Default for AmbientBackdropSnapshot {
@@ -163,6 +217,7 @@ impl Default for AmbientBackdropSnapshot {
             theme_override: None,
             reduced_motion: false,
             is_playing: true,
+            immersive_stage: false,
         }
     }
 }
@@ -191,6 +246,7 @@ fn update_ambient_mirror(
     theme_choice: store::ThemeChoice,
     reduced_motion: bool,
     is_playing: bool,
+    immersive_stage: bool,
 ) {
     let (dark_base, dark_accent, dark_comp) =
         ambient_shader_palette_rgb_for_scheme(palette, preset, true);
@@ -208,27 +264,131 @@ fn update_ambient_mirror(
             theme_override: theme_choice_override(theme_choice),
             reduced_motion,
             is_playing,
+            immersive_stage,
         };
     }
 }
 
-fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
-    let t = t.clamp(0.0, 1.0);
-    let dh = (b.h - a.h + 1.5).rem_euclid(1.0) - 0.5;
+fn hsla_to_srgb_f32(h: Hsla) -> (f32, f32, f32) {
+    let hue = h.h.rem_euclid(1.0);
+    let s = h.s.clamp(0.0, 1.0);
+    let l = h.l.clamp(0.0, 1.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((hue * 6.0) % 2.0 - 1.0).abs());
+    let m = l - c * 0.5;
+    let (r1, g1, b1) = if hue < 1.0 / 6.0 {
+        (c, x, 0.0)
+    } else if hue < 2.0 / 6.0 {
+        (x, c, 0.0)
+    } else if hue < 3.0 / 6.0 {
+        (0.0, c, x)
+    } else if hue < 4.0 / 6.0 {
+        (0.0, x, c)
+    } else if hue < 5.0 / 6.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    (
+        (r1 + m).clamp(0.0, 1.0),
+        (g1 + m).clamp(0.0, 1.0),
+        (b1 + m).clamp(0.0, 1.0),
+    )
+}
+
+fn srgb_f32_to_hsla(r: f32, g: f32, b: f32, a: f32) -> Hsla {
+    let r = r.clamp(0.0, 1.0);
+    let g = g.clamp(0.0, 1.0);
+    let b = b.clamp(0.0, 1.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d <= 1e-6 {
+        return Hsla {
+            h: 0.0,
+            s: 0.0,
+            l,
+            a: a.clamp(0.0, 1.0),
+        };
+    }
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h_raw = if (max - r).abs() <= 1e-6 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() <= 1e-6 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
     Hsla {
-        h: (a.h + dh * t).rem_euclid(1.0),
-        s: a.s + (b.s - a.s) * t,
-        l: a.l + (b.l - a.l) * t,
-        a: a.a + (b.a - a.a) * t,
+        h: (h_raw / 6.0).rem_euclid(1.0),
+        s: s.clamp(0.0, 1.0),
+        l: l.clamp(0.0, 1.0),
+        a: a.clamp(0.0, 1.0),
     }
 }
 
-fn ambient_shader_layer(
-    test_id_name: &'static str,
-    always_drift_when_allowed: bool,
-) -> impl IntoElement {
+fn srgb_to_oklab_f32(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
+    let lin = |u: f32| u.clamp(0.0, 1.0).powf(2.2);
+    let (lr, lg, lb) = (lin(r), lin(g), lin(b));
+    let l = (0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb).cbrt();
+    let m = (0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb).cbrt();
+    let s = (0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb).cbrt();
+    (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+}
+
+fn oklab_to_srgb_f32(lab: (f32, f32, f32)) -> (f32, f32, f32) {
+    let (l, a, b) = lab;
+    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+    let l3 = l_ * l_ * l_;
+    let m3 = m_ * m_ * m_;
+    let s3 = s_ * s_ * s_;
+    let enc = |u: f32| u.clamp(0.0, 1.0).powf(1.0 / 2.2);
+    (
+        enc(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3),
+        enc(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3),
+        enc(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3),
+    )
+}
+
+/// Perceptual OKLab interpolation matching `AMBIENT_DRIFT_WGSL::mix_oklab` so interrupted
+/// rapid track skips sample the exact live on-screen presentation color without snapping.
+fn lerp_oklab(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
+    let (ar, ag, ab) = hsla_to_srgb_f32(a);
+    let (br, bg, bb) = hsla_to_srgb_f32(b);
+    let la = srgb_to_oklab_f32(ar, ag, ab);
+    let lb = srgb_to_oklab_f32(br, bg, bb);
+    let (r, g, b_ch) = oklab_to_srgb_f32((
+        la.0 + (lb.0 - la.0) * t,
+        la.1 + (lb.1 - la.1) * t,
+        la.2 + (lb.2 - la.2) * t,
+    ));
+    srgb_f32_to_hsla(r, g, b_ch, a.a + (b.a - a.a) * t)
+}
+
+fn is_immersive_tab(tab: store::AppTab) -> bool {
+    matches!(tab, store::AppTab::NowPlaying | store::AppTab::Lyrics)
+}
+
+/// Single full-window drifting blurred-glass ambient backdrop mounted once behind the entire
+/// app shell (sidebar, top bar, browse screens, Now Playing, Synced Lyrics, queue drawer, and
+/// player bar). Smoothly ramps intensity between calm browse (`0.72`) and immersive Now Playing
+/// / Lyrics (`1.0`) — eliminating double-stacked full-screen shader fill rate.
+pub fn ambient_shell_backdrop() -> impl IntoElement {
     let initial_palette = store::active_ambient_palette();
     let initial_preset = store::appearance_preset();
+    let initial_immersive = is_immersive_tab(store::active_tab());
     update_ambient_mirror(
         initial_palette,
         initial_preset,
@@ -236,6 +396,7 @@ fn ambient_shader_layer(
         store::theme_choice(),
         store::reduced_motion(),
         store::player_snapshot().state.is_playing(),
+        initial_immersive,
     );
     let initial = ambient_shader_palette_triple(initial_palette);
     let prev_colors = signal(initial);
@@ -243,8 +404,11 @@ fn ambient_shader_layer(
     let fade_progress: std::rc::Rc<std::cell::Cell<Option<(std::time::Instant, f32)>>> =
         std::rc::Rc::new(std::cell::Cell::new(None));
     let blend = animated_value(1.0);
+    let intensity = animated_value(if initial_immersive { 1.0 } else { 0.72 });
+    let last_immersive = signal(initial_immersive);
 
     let blend_effect = blend.clone();
+    let intensity_effect = intensity.clone();
     let fade_progress_effect = fade_progress.clone();
     effect(move || {
         let palette = store::active_ambient_palette();
@@ -253,6 +417,7 @@ fn ambient_shader_layer(
         let theme_choice = store::theme_choice();
         let reduced = store::reduced_motion();
         let playing = store::player_snapshot().state.is_playing();
+        let immersive = is_immersive_tab(store::active_tab());
         update_ambient_mirror(
             palette,
             preset,
@@ -260,11 +425,24 @@ fn ambient_shader_layer(
             theme_choice,
             reduced,
             playing,
+            immersive,
         );
+
+        if last_immersive.get_untracked() != immersive {
+            last_immersive.set(immersive);
+            let target_intensity = if immersive { 1.0_f32 } else { 0.72_f32 };
+            let dur = motion::transition_ms(motion::DRAWER_MS, reduced);
+            if dur <= 0.0 {
+                intensity_effect.set(target_intensity);
+            } else {
+                intensity_effect.timing(target_intensity, dur, Easing::EaseInOut);
+            }
+        }
+
         let target = ambient_shader_palette_triple(palette);
         let current_target = next_colors.get_untracked();
         if current_target != target {
-            // Interpolate from the live mid-fade color so rapid track skips never snap or flash.
+            // Sample live presentation color in OKLab so rapid track skips never snap or muddy.
             let raw_t = match fade_progress_effect.get() {
                 Some((started, dur_ms)) if dur_ms > 0.0 => {
                     (started.elapsed().as_secs_f32() * 1000.0 / dur_ms).clamp(0.0, 1.0)
@@ -274,9 +452,9 @@ fn ambient_shader_layer(
             let ease_t = raw_t * raw_t * (3.0 - 2.0 * raw_t);
             let prev = prev_colors.get_untracked();
             let live = (
-                lerp_hsla(prev.0, current_target.0, ease_t),
-                lerp_hsla(prev.1, current_target.1, ease_t),
-                lerp_hsla(prev.2, current_target.2, ease_t),
+                lerp_oklab(prev.0, current_target.0, ease_t),
+                lerp_oklab(prev.1, current_target.1, ease_t),
+                lerp_oklab(prev.2, current_target.2, ease_t),
             );
             prev_colors.set(live);
             next_colors.set(target);
@@ -296,7 +474,7 @@ fn ambient_shader_layer(
     let has_shader = maybe_shader.is_some();
 
     view()
-        .test_id(test_id_name)
+        .test_id("ambient-shell-backdrop")
         .absolute()
         .inset_0()
         .pointer_events(PointerEvents::None)
@@ -307,6 +485,7 @@ fn ambient_shader_layer(
             {
                 let shader_handle = maybe_shader.clone();
                 let blend_uniform = blend.clone();
+                let intensity_uniform = intensity.clone();
                 move || {
                     let Some(program) = shader_handle.clone() else {
                         return view().into_element();
@@ -316,7 +495,7 @@ fn ambient_shader_layer(
                         .size_full()
                         .paused(move || {
                             store::reduced_motion()
-                                || (!always_drift_when_allowed
+                                || (is_immersive_tab(store::active_tab())
                                     && !store::player_snapshot().state.is_playing())
                         })
                         .uniform("prev_c1", move || UniformValue::from(prev_colors.get().0))
@@ -326,23 +505,11 @@ fn ambient_shader_layer(
                         .uniform("next_c2", move || UniformValue::from(next_colors.get().1))
                         .uniform("next_c3", move || UniformValue::from(next_colors.get().2))
                         .uniform("mix_t", &blend_uniform)
+                        .uniform("intensity", &intensity_uniform)
                         .into_element()
                 }
             },
         ))
-}
-
-/// Full-window drifting blurred-glass ambient background mounted once behind the entire app shell
-/// (sidebar, top bar, main content, queue drawer, and bottom player bar). Never mounted inside
-/// virtualized lists, and honors `motion::duration_ms` / `store::reduced_motion()`.
-pub fn ambient_shell_backdrop() -> impl IntoElement {
-    ambient_shader_layer("ambient-shell-backdrop", true)
-}
-
-/// Full-bleed artwork-driven moving ambient shader backdrop for Now Playing & Synced Lyrics,
-/// with smooth palette cross-fade and reduced-motion pausing.
-pub fn ambient_shader_backdrop() -> impl IntoElement {
-    ambient_shader_layer("ambient-now-playing-backdrop", false)
 }
 
 /// Minimal 3-bar animated playing equalizer indicator (GPU shader with static themed bar fallback).
@@ -544,22 +711,13 @@ mod tests {
     }
 
     #[test]
-    fn lerp_hsla_wraps_hue_along_shortest_arc() {
-        let a = Hsla {
-            h: 0.95,
-            s: 0.8,
-            l: 0.4,
-            a: 1.0,
-        };
-        let b = Hsla {
-            h: 0.05,
-            s: 0.6,
-            l: 0.6,
-            a: 1.0,
-        };
-        let mid = lerp_hsla(a, b, 0.5);
-        assert!((mid.h - 0.0).abs() < 1e-4 || (mid.h - 1.0).abs() < 1e-4);
-        assert!((mid.s - 0.7).abs() < 1e-4);
-        assert!((mid.l - 0.5).abs() < 1e-4);
+    fn lerp_oklab_preserves_luminous_chroma_at_midpoint() {
+        // Warm crimson to cool cyan — sRGB midpoint washes out to grey, OKLab preserves vibrancy
+        let a = srgb_f32_to_hsla(0.85, 0.22, 0.28, 1.0);
+        let b = srgb_f32_to_hsla(0.14, 0.70, 0.80, 1.0);
+        let mid = lerp_oklab(a, b, 0.5);
+        assert!(mid.l > 0.35 && mid.l < 0.75, "unexpected midpoint L: {}", mid.l);
+        assert!(mid.s > 0.12, "midpoint saturation collapsed: {}", mid.s);
+        assert!((mid.a - 1.0).abs() < 1e-4);
     }
 }

@@ -7,11 +7,10 @@ use resonance_contract::PlaybackSpeedConfig;
 
 use crate::store;
 use crate::ui::controls::primitives::setting_switch;
-use crate::ui::icons::{IconKind, icon};
+use crate::ui::controls::sheets::{modal_panel_container, modal_sheet_backdrop};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, frosted_card_surface, glass_hairline, glass_specular_hairline,
-    is_desktop_layout, motion, overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card,
-    radius_panel, radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, glass_hairline, motion, pill_glass_hover, pill_glass_surface,
+    radius_card, radius_pill,
 };
 
 fn speed_transition_ms() -> f32 {
@@ -119,60 +118,31 @@ fn speed_chip(val: f32, label: &'static str) -> impl IntoElement {
 /// Modal Playback Speed & Pitch sheet (`test_id("speed-sheet")`).
 pub fn speed_sheet() -> impl IntoElement {
     when(is_speed_sheet_open, || {
-        view()
-            .test_id("speed-sheet")
-            .absolute()
-            .inset_0()
-            .bg(overlay_scrim)
-            .items_center()
-            .justify_center()
-            .p_4()
-            .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
-            .child(
+        modal_sheet_backdrop(
+            "speed-sheet",
+            close_speed_sheet,
+            modal_panel_container(
+                "Playback Speed",
+                "Adjust tempo in 0.05× steps with optional pitch preservation.",
                 view()
-                    .test_id("modal-sheet-panel")
-                    .w_full()
-                    .max_w(px(380.0))
-                    .p_4()
-                    .style_when(
-                        || !is_desktop_layout(),
-                        |s| s.max_w(px(520.0)).pb_safe_area_plus(px(16.0)),
-                    )
                     .gap_4()
-                    .rounded(radius_panel)
-                    .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
-                    .backdrop_material(BackdropMaterial::Thick)
-                    .bg(frosted_card_surface)
-                    .border_1()
-                    .border_color(glass_hairline)
-                    .border_t_color(glass_specular_hairline)
-                    .shadow_2xl()
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .child(
-                                view()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(icon(IconKind::Gauge, 18.0, move || theme().primary))
-                                    .child(
-                                        text("Playback Speed")
-                                            .text_base()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().foreground),
-                                    ),
-                            )
+                            .p_3()
+                            .rounded(radius_card)
+                            .bg(pill_glass_surface)
                             .child(
                                 button()
-                                    .accessibility_label("Close Playback Speed")
+                                    .accessibility_label("Decrease Speed")
                                     .w(px(MOBILE_MIN_TOUCH_TARGET))
                                     .h(px(MOBILE_MIN_TOUCH_TARGET))
                                     .items_center()
                                     .justify_center()
                                     .rounded_full()
+                                    .bg(pill_glass_surface)
                                     .transition()
                                     .duration(speed_transition_ms)
                                     .ease_out()
@@ -181,138 +151,131 @@ pub fn speed_sheet() -> impl IntoElement {
                                     .focus_visible(|s| {
                                         s.outline(px(2.0)).outline_color(move || theme().ring)
                                     })
-                                    .on_press(close_speed_sheet)
-                                    .child(icon(IconKind::Close, 16.0, move || theme().foreground)),
+                                    .on_press(|| step_playback_speed(-0.05))
+                                    .child(
+                                        text("−0.05")
+                                            .text_xs()
+                                            .tabular_nums()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || theme().foreground),
+                                    ),
+                            )
+                            .child(
+                                text(move || {
+                                    SharedString::from(format!(
+                                        "{:.2}×",
+                                        current_speed_config().speed
+                                    ))
+                                })
+                                .test_id("speed-readout")
+                                .text_2xl()
+                                .tabular_nums()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(move || theme().foreground),
+                            )
+                            .child(
+                                button()
+                                    .accessibility_label("Increase Speed")
+                                    .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(pill_glass_surface)
+                                    .transition()
+                                    .duration(speed_transition_ms)
+                                    .ease_out()
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .active(|s| s.scale(speed_press_scale))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .on_press(|| step_playback_speed(0.05))
+                                    .child(
+                                        text("+0.05")
+                                            .text_xs()
+                                            .tabular_nums()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || theme().foreground),
+                                    ),
                             ),
                     )
                     .child(
-                        scroll().max_h(px(460.0)).child(
-                            view()
-                                .gap_4()
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .p_3()
-                                        .rounded(radius_card)
-                                        .bg(move || theme().card)
-                                        .border_1()
-                                        .border_color(glass_hairline)
-                                        .child(
-                                            button()
-                                                .accessibility_label("Decrease Speed")
-                                                .w(px(MOBILE_MIN_TOUCH_TARGET))
-                                                .h(px(MOBILE_MIN_TOUCH_TARGET))
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded_full()
-                                                .bg(pill_glass_surface)
-                                                .transition()
-                                                .duration(speed_transition_ms)
-                                                .ease_out()
-                                                .hover(|s| s.bg(pill_glass_hover))
-                                                .active(|s| s.scale(speed_press_scale))
-                                                .focus_visible(|s| {
-                                                    s.outline(px(2.0))
-                                                        .outline_color(move || theme().ring)
-                                                })
-                                                .on_press(|| step_playback_speed(-0.05))
-                                                .child(
-                                                    text("−0.05")
-                                                        .text_xs()
-                                                        .tabular_nums()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(move || theme().foreground),
-                                                ),
-                                        )
-                                        .child(
-                                            text(move || {
-                                                SharedString::from(format!(
-                                                    "{:.2}×",
-                                                    current_speed_config().speed
-                                                ))
-                                            })
-                                            .test_id("speed-readout")
-                                            .text_2xl()
-                                            .tabular_nums()
-                                            .font_weight(FontWeight::BOLD)
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_center()
+                            .gap_2()
+                            .child(speed_chip(0.75, "0.75×"))
+                            .child(speed_chip(1.00, "1.0×"))
+                            .child(speed_chip(1.25, "1.25×"))
+                            .child(speed_chip(1.50, "1.5×"))
+                            .child(speed_chip(2.00, "2.0×")),
+                    )
+                    .child(setting_switch(
+                        "Preserve Pitch",
+                        || current_speed_config().preserve_pitch,
+                        set_preserve_pitch,
+                    ))
+                    .child(
+                        view()
+                            .flex_row()
+                            .gap_2()
+                            .child(
+                                button()
+                                    .flex_1()
+                                    .on_press(reset_playback_speed)
+                                    .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .px_4()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius_pill)
+                                    .bg(pill_glass_surface)
+                                    .border_1()
+                                    .border_color(glass_hairline)
+                                    .transition()
+                                    .duration(speed_transition_ms)
+                                    .ease_out()
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .active(|s| s.scale(speed_press_scale))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .child(
+                                        text("Reset to 1.0×")
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(move || theme().foreground),
-                                        )
-                                        .child(
-                                            button()
-                                                .accessibility_label("Increase Speed")
-                                                .w(px(MOBILE_MIN_TOUCH_TARGET))
-                                                .h(px(MOBILE_MIN_TOUCH_TARGET))
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded_full()
-                                                .bg(pill_glass_surface)
-                                                .transition()
-                                                .duration(speed_transition_ms)
-                                                .ease_out()
-                                                .hover(|s| s.bg(pill_glass_hover))
-                                                .active(|s| s.scale(speed_press_scale))
-                                                .focus_visible(|s| {
-                                                    s.outline(px(2.0))
-                                                        .outline_color(move || theme().ring)
-                                                })
-                                                .on_press(|| step_playback_speed(0.05))
-                                                .child(
-                                                    text("+0.05")
-                                                        .text_xs()
-                                                        .tabular_nums()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(move || theme().foreground),
-                                                ),
-                                        ),
-                                )
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_2()
-                                        .child(speed_chip(0.75, "0.75×"))
-                                        .child(speed_chip(1.00, "1.0×"))
-                                        .child(speed_chip(1.25, "1.25×"))
-                                        .child(speed_chip(1.50, "1.5×"))
-                                        .child(speed_chip(2.00, "2.0×")),
-                                )
-                                .child(setting_switch(
-                                    "Preserve Pitch",
-                                    || current_speed_config().preserve_pitch,
-                                    set_preserve_pitch,
-                                ))
-                                .child(
-                                    button()
-                                        .on_press(reset_playback_speed)
-                                        .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                                        .px_4()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(radius_pill)
-                                        .bg(pill_glass_surface)
-                                        .border_1()
-                                        .border_color(glass_hairline)
-                                        .transition()
-                                        .duration(speed_transition_ms)
-                                        .ease_out()
-                                        .hover(|s| s.bg(pill_glass_hover))
-                                        .active(|s| s.scale(speed_press_scale))
-                                        .focus_visible(|s| {
-                                            s.outline(px(2.0)).outline_color(move || theme().ring)
-                                        })
-                                        .child(
-                                            text("Reset to 1.0×")
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || theme().foreground),
-                                        ),
-                                ),
-                        ),
+                                    ),
+                            )
+                            .child(
+                                button()
+                                    .accessibility_label("Close Playback Speed")
+                                    .on_press(close_speed_sheet)
+                                    .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .px_4()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius_pill)
+                                    .bg(pill_glass_surface)
+                                    .transition()
+                                    .duration(speed_transition_ms)
+                                    .ease_out()
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .active(|s| s.scale(speed_press_scale))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .child(
+                                        text("Done")
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    ),
+                            ),
                     ),
-            )
+            ),
+        )
     })
 }
