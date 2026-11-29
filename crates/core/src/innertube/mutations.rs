@@ -511,6 +511,7 @@ async fn run_worker(
 
             remap_temp_playlist_id(&mut cmd, &temp_id_map);
 
+            let req_epoch = client.session_epoch();
             match execute_with_retries(&client, &cmd).await {
                 Ok(receipt) => {
                     if let MutationCommand::CreatePlaylist {
@@ -527,11 +528,13 @@ async fn run_worker(
                     err @ (MutationError::Http { status: 401, .. }
                     | MutationError::NotAuthenticated),
                 ) => {
-                    let _ = client.sign_out();
-                    bus.publish(AppEvent::AuthStateChanged {
-                        signed_in: false,
-                        account_name: None,
-                    });
+                    let _ = client.sign_out_if_epoch(req_epoch);
+                    if client.current_session().is_none() {
+                        bus.publish(AppEvent::AuthStateChanged {
+                            signed_in: false,
+                            account_name: None,
+                        });
+                    }
                     bus.publish(AppEvent::MutationFailed {
                         command: cmd,
                         reason: redact_and_cap(&err.to_string()),

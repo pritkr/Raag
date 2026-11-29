@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use lru::LruCache;
 use resonance_contract::{CacheError, CoreError, CoreResult};
@@ -18,6 +18,7 @@ pub struct ArtworkCache {
     dir: PathBuf,
     mem: Mutex<LruCache<String, Vec<u8>>>,
     max_disk_bytes: u64,
+    http: reqwest::Client,
 }
 
 impl ArtworkCache {
@@ -25,10 +26,15 @@ impl ArtworkCache {
         let dir = data_dir.join("artwork");
         fs::create_dir_all(&dir).map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
         let cap = NonZeroUsize::new(mem_entries.max(16)).unwrap();
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(4))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Ok(Self {
             dir,
             mem: Mutex::new(LruCache::new(cap)),
             max_disk_bytes,
+            http,
         })
     }
 
@@ -42,13 +48,13 @@ impl ArtworkCache {
 
     pub fn get(&self, url: &str, size: u32) -> Option<Vec<u8>> {
         let key = Self::cache_key(url, size);
-        if let Some(bytes) = self.mem.lock().unwrap().get(&key).cloned() {
+        if let Some(bytes) = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
             return Some(bytes);
         }
         let path = self.dir.join(format!("{key}.img"));
         if let Ok(bytes) = fs::read(&path) {
             if !bytes.is_empty() {
-                self.mem.lock().unwrap().put(key, bytes.clone());
+                self.mem.lock().unwrap_or_else(|e| e.into_inner()).put(key, bytes.clone());
                 return Some(bytes);
             }
             // Corrupt empty file -> self-heal.
@@ -63,17 +69,31 @@ impl ArtworkCache {
         }
         let key = Self::cache_key(url, size);
         let path = self.dir.join(format!("{key}.img"));
-        let tmp = self.dir.join(format!("{key}.img.tmp"));
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = self
+            .dir
+            .join(format!("{key}.img.{}.{seq}.tmp", std::process::id()));
 
-        let mut f =
-            fs::File::create(&tmp).map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        f.write_all(&bytes)
-            .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        f.sync_all()
-            .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        fs::rename(&tmp, &path).map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+        let write_res = (|| -> CoreResult<()> {
+            let mut f = fs::File::create(&tmp)
+                .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+            f.write_all(&bytes)
+                .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+            f.sync_all()
+                .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(CoreError::Cache(CacheError::Io(e.to_string())));
+        }
 
-        self.mem.lock().unwrap().put(key, bytes);
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).put(key, bytes);
         self.evict_disk_if_needed();
         Ok(())
     }
@@ -89,7 +109,7 @@ impl ArtworkCache {
     }
 
     pub fn clear(&self) -> CoreResult<()> {
-        self.mem.lock().unwrap().clear();
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if self.dir.exists() {
             let _ = fs::remove_dir_all(&self.dir);
             fs::create_dir_all(&self.dir)
@@ -98,10 +118,11 @@ impl ArtworkCache {
         Ok(())
     }
 
-    /// Resolves artwork bytes from L1/L2 cache (or fetches via HTTPS with a tight timeout)
-    /// and extracts a calibrated dual-accent [`crate::palette::AmbientPalette`] off-UI-thread.
+    /// Resolves artwork bytes from L1/L2 cache (or fetches via pooled HTTPS with a tight timeout)
+    /// and extracts a calibrated dual-accent [`crate::palette::AmbientPalette`] off-UI-thread
+    /// without blocking Tokio async worker threads on disk I/O or image decoding.
     pub async fn extract_palette_for_url(
-        &self,
+        self: &Arc<Self>,
         track_id: &str,
         url: &str,
     ) -> Option<crate::palette::AmbientPalette> {
@@ -110,23 +131,36 @@ impl ArtworkCache {
         }
 
         if url.starts_with("data:image/svg+xml") {
-            return crate::palette::extract_and_cache_from_svg_data_uri(track_id, url);
+            let tid = track_id.to_owned();
+            let u = url.to_owned();
+            return tokio::task::spawn_blocking(move || {
+                crate::palette::extract_and_cache_from_svg_data_uri(&tid, &u)
+            })
+            .await
+            .ok()
+            .flatten();
         }
 
         const SAMPLE_SIZE: u32 = 160;
-        if let Some(cached) = self.get(url, SAMPLE_SIZE) {
-            return crate::palette::extract_and_cache_from_image_bytes(track_id, &cached);
+        let this = Arc::clone(self);
+        let url_owned = url.to_owned();
+        let tid_owned = track_id.to_owned();
+        if let Some(palette) = tokio::task::spawn_blocking(move || {
+            this.get(&url_owned, SAMPLE_SIZE)
+                .and_then(|cached| crate::palette::extract_and_cache_from_image_bytes(&tid_owned, &cached))
+        })
+        .await
+        .ok()
+        .flatten()
+        {
+            return Some(palette);
         }
 
         if !url.starts_with("https://") && !url.starts_with("http://") {
             return None;
         }
 
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(4))
-            .build()
-            .ok()?;
-        let resp = client.get(url).send().await.ok()?;
+        let resp = self.http.get(url).send().await.ok()?;
         if !resp.status().is_success() {
             return None;
         }
@@ -138,8 +172,16 @@ impl ArtworkCache {
             return None;
         }
         let raw = bytes.to_vec();
-        let _ = self.put(url, SAMPLE_SIZE, raw.clone());
-        crate::palette::extract_and_cache_from_image_bytes(track_id, &raw)
+        let this = Arc::clone(self);
+        let url_owned = url.to_owned();
+        let tid_owned = track_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let _ = this.put(&url_owned, SAMPLE_SIZE, raw.clone());
+            crate::palette::extract_and_cache_from_image_bytes(&tid_owned, &raw)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     fn evict_disk_if_needed(&self) {

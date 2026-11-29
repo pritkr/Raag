@@ -353,7 +353,7 @@ impl ClientCircuitBreaker {
     }
 
     pub fn state_at(&self, kind: ClientKind, now: Instant) -> CircuitState {
-        let guard = self.clients.read().unwrap();
+        let guard = self.clients.read().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = guard.get(&kind) else {
             return CircuitState::Closed;
         };
@@ -370,7 +370,7 @@ impl ClientCircuitBreaker {
     }
 
     pub fn allow_request_at(&self, kind: ClientKind, now: Instant) -> bool {
-        let mut guard = self.clients.write().unwrap();
+        let mut guard = self.clients.write().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(kind).or_default();
         match entry.phase {
             BreakerPhase::Closed => true,
@@ -402,7 +402,7 @@ impl ClientCircuitBreaker {
     /// Releases an in-flight `HalfOpen` probe slot without tripping or closing the circuit
     /// (used when a probe ends with a non-tripping error or async cancellation).
     pub fn release_probe(&self, kind: ClientKind) {
-        let mut guard = self.clients.write().unwrap();
+        let mut guard = self.clients.write().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = guard.get_mut(&kind)
             && let BreakerPhase::HalfOpenProbing { opened_at, .. } = entry.phase
         {
@@ -411,7 +411,7 @@ impl ClientCircuitBreaker {
     }
 
     pub fn record_success(&self, kind: ClientKind, latency_ms: u64) {
-        let mut guard = self.clients.write().unwrap();
+        let mut guard = self.clients.write().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(kind).or_default();
         Self::push_sample(
             entry,
@@ -433,7 +433,7 @@ impl ClientCircuitBreaker {
         latency_ms: u64,
         now: Instant,
     ) {
-        let mut guard = self.clients.write().unwrap();
+        let mut guard = self.clients.write().unwrap_or_else(|e| e.into_inner());
         let entry = guard.entry(kind).or_default();
         let sample = match http_status {
             Some(403) => OutcomeSample::Http403 { latency_ms },
@@ -457,7 +457,7 @@ impl ClientCircuitBreaker {
 
     pub fn health_snapshot(&self, kind: ClientKind) -> ClientHealthSnapshot {
         let now = Instant::now();
-        let guard = self.clients.read().unwrap();
+        let guard = self.clients.read().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = guard.get(&kind) else {
             return ClientHealthSnapshot {
                 kind,

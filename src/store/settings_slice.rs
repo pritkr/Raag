@@ -45,6 +45,17 @@ impl AppearancePreset {
         }
     }
 
+    pub fn from_id(id: &str) -> Self {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "apple-music" => Self::AppleMusic,
+            "appletify" => Self::AppleTify,
+            "better-ytm" => Self::BetterYtm,
+            "burn" => Self::Burn,
+            "clarity" => Self::Clarity,
+            _ => Self::RaagAmbient,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::RaagAmbient => "Raag Ambient",
@@ -96,11 +107,7 @@ pub struct SettingsSlice {
     pub offline_quality: OfflineQualityPreference,
     pub keep_liked_songs_offline: bool,
     pub atr_watchtime_sync: bool,
-    pub smart_shuffle: bool,
-    pub gapless_playback: bool,
-    pub crossfade_on_skip: bool,
     pub startup_screen: String,
-    pub close_to_tray: bool,
     pub lyrics_romanization: bool,
     pub lyrics_translation: bool,
     pub lyrics_target_lang: String,
@@ -196,18 +203,14 @@ impl SettingsSlice {
             offline_quality: defaults.offline_quality,
             keep_liked_songs_offline: defaults.keep_liked_songs_offline,
             atr_watchtime_sync: defaults.atr_watchtime_sync,
-            smart_shuffle: false,
-            gapless_playback: true,
-            crossfade_on_skip: false,
-            startup_screen: "Home".to_owned(),
-            close_to_tray: true,
-            lyrics_romanization: false,
-            lyrics_translation: false,
-            lyrics_target_lang: "English".to_owned(),
-            lyrics_style: "Default".to_owned(),
-            lyrics_text_size_pct: 100,
-            lyrics_line_weight: "Semibold".to_owned(),
-            lyrics_blur_inactive: true,
+            startup_screen: defaults.startup_screen,
+            lyrics_romanization: defaults.lyrics_romanization,
+            lyrics_translation: defaults.lyrics_translation,
+            lyrics_target_lang: defaults.lyrics_target_lang,
+            lyrics_style: defaults.lyrics_style,
+            lyrics_text_size_pct: defaults.lyrics_text_size_pct,
+            lyrics_line_weight: defaults.lyrics_line_weight,
+            lyrics_blur_inactive: defaults.lyrics_blur_inactive,
             stream_deck_enabled: false,
             lastfm_connected: false,
             listenbrainz_connected: false,
@@ -222,6 +225,7 @@ impl SettingsSlice {
         playback: &mut PlaybackSlice,
     ) {
         self.theme_choice = persisted.theme;
+        self.appearance_preset = AppearancePreset::from_id(&persisted.appearance_preset);
         self.dynamic_background = persisted.dynamic_background;
         self.reduced_motion = persisted.reduced_motion;
         self.dsp_config.loudness_normalization = persisted.loudness_normalization;
@@ -238,6 +242,14 @@ impl SettingsSlice {
         self.offline_quality = persisted.offline_quality;
         self.keep_liked_songs_offline = persisted.keep_liked_songs_offline;
         self.atr_watchtime_sync = persisted.atr_watchtime_sync;
+        self.startup_screen = persisted.startup_screen.clone();
+        self.lyrics_romanization = persisted.lyrics_romanization;
+        self.lyrics_translation = persisted.lyrics_translation;
+        self.lyrics_target_lang = persisted.lyrics_target_lang.clone();
+        self.lyrics_style = persisted.lyrics_style.clone();
+        self.lyrics_text_size_pct = persisted.lyrics_text_size_pct.clamp(75, 160);
+        self.lyrics_line_weight = persisted.lyrics_line_weight.clone();
+        self.lyrics_blur_inactive = persisted.lyrics_blur_inactive;
 
         playback.player.sponsorblock_enabled = persisted.sponsorblock_enabled;
         playback.player.offline_mode = persisted.offline_mode;
@@ -248,6 +260,7 @@ impl SettingsSlice {
     pub fn to_persisted_settings(&self, playback: &PlaybackSlice) -> SettingsV1 {
         let mut settings = SettingsV1::default();
         settings.theme = self.theme_choice;
+        settings.appearance_preset = self.appearance_preset.id().to_owned();
         settings.dynamic_background = self.dynamic_background;
         settings.reduced_motion = self.reduced_motion;
         settings.sponsorblock_enabled = playback.player.sponsorblock_enabled;
@@ -268,6 +281,14 @@ impl SettingsSlice {
         settings.offline_quota_bytes = self.offline_quota_bytes;
         settings.update_channel = self.update_channel.clone();
         settings.local_music_dirs = self.local_music_dirs.clone();
+        settings.startup_screen = self.startup_screen.clone();
+        settings.lyrics_romanization = self.lyrics_romanization;
+        settings.lyrics_translation = self.lyrics_translation;
+        settings.lyrics_target_lang = self.lyrics_target_lang.clone();
+        settings.lyrics_style = self.lyrics_style.clone();
+        settings.lyrics_text_size_pct = self.lyrics_text_size_pct.clamp(75, 160);
+        settings.lyrics_line_weight = self.lyrics_line_weight.clone();
+        settings.lyrics_blur_inactive = self.lyrics_blur_inactive;
         settings
     }
 

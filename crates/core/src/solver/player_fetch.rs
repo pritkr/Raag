@@ -146,7 +146,7 @@ impl PlayerScriptFetcher {
     ) -> CoreResult<FetchedPlayerScript> {
         self.validate_url(player_url)?;
         let lock = {
-            let mut map = self.in_flight.lock().unwrap();
+            let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
             map.entry(player_hash.to_owned())
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone()

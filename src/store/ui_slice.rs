@@ -147,6 +147,34 @@ impl SleepTimerController {
             }
         }
     }
+
+    /// Synchronizes UI sleep-timer presentation from authoritative [`PlaybackController`] state.
+    pub fn sync_from_authoritative(&mut self, state: SleepTimerState, now_unix_ms: u64) {
+        match state {
+            SleepTimerState::Off => {
+                self.mode = SleepTimerMode::Off;
+                self.saved_volume = None;
+                self.fade_started = false;
+            }
+            SleepTimerState::EndOfTrack => {
+                self.mode = SleepTimerMode::EndOfTrack;
+                self.fade_started = false;
+            }
+            SleepTimerState::Countdown { remaining_secs } => {
+                let prev_duration = match self.mode {
+                    SleepTimerMode::Countdown { duration_secs, .. } => {
+                        duration_secs.max(remaining_secs)
+                    }
+                    _ => remaining_secs,
+                };
+                self.mode = SleepTimerMode::Countdown {
+                    ends_at_unix_ms: now_unix_ms
+                        .saturating_add(remaining_secs.saturating_mul(1000)),
+                    duration_secs: prev_duration,
+                };
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

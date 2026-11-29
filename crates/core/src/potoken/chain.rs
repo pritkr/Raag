@@ -59,7 +59,7 @@ impl ChainedPoTokenProvider {
     }
 
     pub fn is_degraded(&self) -> bool {
-        self.diagnostics.read().unwrap().degraded_fallback_active
+        self.diagnostics.read().unwrap_or_else(|e| e.into_inner()).degraded_fallback_active
     }
 
     /// Resolves a PO token for a specific InnerTube client, strictly enforcing
@@ -101,7 +101,7 @@ impl PoTokenProvider for ChainedPoTokenProvider {
                     if let Some(cd) = self.tier_cooldown_until.get(idx) {
                         cd.store(0, Ordering::Release);
                     }
-                    *self.diagnostics.write().unwrap() = PoTokenDiagnostics {
+                    *self.diagnostics.write().unwrap_or_else(|e| e.into_inner()) = PoTokenDiagnostics {
                         status: PoTokenHealthStatus::Healthy,
                         active_provider: provider.provider_name().to_owned(),
                         detail: format!("Minting via {}", provider.provider_name()),
@@ -128,7 +128,7 @@ impl PoTokenProvider for ChainedPoTokenProvider {
             PoTokenError::Unavailable("all po token providers unavailable".to_owned())
         });
         let safe_err = crate::innertube::auth::redact_secrets(&err.to_string());
-        *self.diagnostics.write().unwrap() = PoTokenDiagnostics {
+        *self.diagnostics.write().unwrap_or_else(|e| e.into_inner()) = PoTokenDiagnostics {
             status: PoTokenHealthStatus::DegradedColdStart,
             active_provider: "degraded-fallback".to_owned(),
             detail: format!("PO mint degraded ({safe_err}); using non-PO fallback clients"),
@@ -149,7 +149,7 @@ impl PoTokenProvider for ChainedPoTokenProvider {
     }
 
     fn diagnostics(&self) -> PoTokenDiagnostics {
-        self.diagnostics.read().unwrap().clone()
+        self.diagnostics.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 

@@ -215,6 +215,7 @@ fn settings_v1_persists_across_restart_and_survives_clear_all_caches() {
         atr_watchtime_sync: false,
         update_channel: "beta".into(),
         local_music_dirs: vec!["/tmp/music".into()],
+        ..SettingsV1::default()
     };
 
     {

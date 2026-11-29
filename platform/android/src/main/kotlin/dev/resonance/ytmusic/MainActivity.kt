@@ -70,10 +70,8 @@ class MainActivity : Activity() {
 
         requestNotificationPermissionIfNeeded()
 
-        ContextCompat.startForegroundService(
-            this,
-            Intent(this, PlaybackForegroundService::class.java),
-        )
+        // PlaybackForegroundService is bound via MediaController in onStart() and promoted to
+        // foreground by Media3 when playback begins (avoids Android 12+ 5s FGS timeout crashes).
 
         // 3. Mount NSH Rust host surface when bundled, else minimal fallback host.
         val mountedNsh = tryMountNshHostView()
@@ -173,6 +171,14 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         handleBackNavigation()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (SafFolderPicker.handleActivityResult(this, requestCode, resultCode, data)) {
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun requestNotificationPermissionIfNeeded() {

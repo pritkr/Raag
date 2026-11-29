@@ -2,25 +2,24 @@
 //! off the NSH UI thread.
 //!
 //! Deep facade architecture:
+//! - Non-blocking, retryable background engine bootstrap (`EngineSlot`) so the NSH UI
+//!   thread never stalls on SQLite/proxy/keystore initialization.
+//! - Dedicated FIFO playback command actor so rapid play/skip/seek/queue actions never race.
 //! - Holds unified facades only: [`HybridMusicProvider`], [`OfflineVault`],
 //!   [`SqliteCacheStore`], [`PlaybackController`], and [`MutationWorker`].
-//! - Consumes full-duplex [`AudioBackend::take_telemetry_receiver`] and
-//!   [`AudioBackend::take_command_receiver`] identically on Desktop and Android
-//!   (no blocking OS telemetry threads or platform opcode switches).
-//! - Forwards [`AppEvent`]s from `EventBus` (`PlayerUpdated`, `LyricsLoaded`,
-//!   `DownloadUpdated`, `DownloadRemoved`, `MutationFailed`, `AuthStateChanged`)
-//!   directly into [`LiveUpdate`] without duplicating lyrics fetches or snapshot polling.
+//! - Forwards [`AppEvent`]s from `EventBus` (with lag self-healing) directly into [`LiveUpdate`].
 //! - Exposes a single typed [`EngineCommand`] dispatch seam.
 
 mod boot;
 mod commands;
+mod handlers;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, Sender, unbounded};
 use resonance_contract::{
     AccountProfile, AlbumDetail, ArtistDetail, AudioDspCapability, AuthBackendStatus, CacheStats,
     CastDevice, CastSessionState, DownloadRecord, EventBus, ExplorePage, HomeSection,
@@ -31,6 +30,7 @@ use resonance_contract::{
     SleepTimerState, Track, TrackId, UpdateChannel, UpdateInfo, UpdatePhase, WatchtimeReport,
 };
 use resonance_core::audio_dsp::DspConfig;
+use resonance_core::auth_flows::TvOAuthTokenManager;
 pub use resonance_core::cache::{
     load_cached_library_snapshot, load_persisted_settings, save_persisted_settings,
 };
@@ -287,6 +287,8 @@ pub enum LiveUpdate {
         result: Result<Playlist, String>,
     },
     PlaybackUpdated(PlayerSnapshot),
+    SleepTimerUpdated(SleepTimerState),
+    AndroidBackPressed,
     LyricsLoaded {
         video_id: TrackId,
         lyrics: Option<LyricsDocument>,
@@ -346,7 +348,9 @@ pub enum LiveUpdate {
 /// Instantiable background engine coordinating network, storage, proxy, playback, and downloads.
 pub struct AppEngine {
     pub(super) rt: Runtime,
+    pub(super) data_dir: PathBuf,
     pub(super) provider: Arc<HybridMusicProvider>,
+    #[allow(dead_code)]
     pub(super) player_fetcher: Arc<PlayerScriptFetcher>,
     pub(super) remote_config: Arc<RemoteConfigSyncService>,
     pub(super) cache: Arc<SqliteCacheStore>,
@@ -356,6 +360,7 @@ pub struct AppEngine {
     pub(super) proxy_base_url: String,
     pub(super) vault: Arc<OfflineVault>,
     pub(super) controller: Arc<PlaybackController>,
+    pub(super) playback_tx: tokio::sync::mpsc::UnboundedSender<EngineCommand>,
     pub(super) updater: Arc<UpdaterService>,
     pub(super) cast_manager: Arc<CastManager>,
     pub(super) cast_discovery: Arc<Mutex<Option<CastDiscoveryService>>>,
@@ -367,6 +372,7 @@ pub struct AppEngine {
     pub(super) auth_generation: Arc<AtomicU64>,
     pub(super) explicit_sign_out_pending: Arc<AtomicU64>,
     pub(super) tv_oauth_cancel: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
+    pub(super) tv_oauth_manager: Arc<Mutex<Option<Arc<TvOAuthTokenManager>>>>,
     pub(super) atr_enabled: Arc<AtomicBool>,
     pub(super) integrations: Arc<IntegrationsService>,
     pub(super) stream_deck_stop: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
@@ -375,7 +381,24 @@ pub struct AppEngine {
     pub(super) rx: Receiver<LiveUpdate>,
 }
 
-static APP_ENGINE: OnceLock<Result<AppEngine, String>> = OnceLock::new();
+enum EngineSlot {
+    Uninitialized,
+    Booting { queued: Vec<EngineCommand> },
+    Ready(Arc<AppEngine>),
+    #[allow(dead_code)]
+    Failed(String),
+}
+
+static ENGINE_SLOT: OnceLock<Mutex<EngineSlot>> = OnceLock::new();
+static EARLY_UPDATES: OnceLock<(Sender<LiveUpdate>, Receiver<LiveUpdate>)> = OnceLock::new();
+
+fn engine_slot() -> &'static Mutex<EngineSlot> {
+    ENGINE_SLOT.get_or_init(|| Mutex::new(EngineSlot::Uninitialized))
+}
+
+fn early_updates() -> &'static (Sender<LiveUpdate>, Receiver<LiveUpdate>) {
+    EARLY_UPDATES.get_or_init(unbounded)
+}
 
 impl AppEngine {
     /// Drains all pending [`LiveUpdate`]s without blocking.
@@ -388,33 +411,120 @@ impl AppEngine {
     }
 }
 
-fn engine() -> Result<&'static AppEngine, &'static str> {
-    match APP_ENGINE.get_or_init(AppEngine::boot) {
-        Ok(eng) => Ok(eng),
-        Err(err) => Err(err.as_str()),
+/// Spawns non-blocking background initialization of [`AppEngine`] if not already booting/ready.
+/// If a previous boot failed, calling `ensure_booting()` retries initialization cleanly.
+fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
+    let mut should_spawn = false;
+    let ready_engine: Option<Arc<AppEngine>> = {
+        let mut slot = engine_slot().lock().unwrap_or_else(|e| e.into_inner());
+        match &mut *slot {
+            EngineSlot::Ready(eng) => Some(eng.clone()),
+            EngineSlot::Booting { queued } => {
+                if let Some(c) = cmd.take() {
+                    queued.push(c);
+                }
+                None
+            }
+            EngineSlot::Uninitialized | EngineSlot::Failed(_) => {
+                let mut queued = Vec::new();
+                if let Some(c) = cmd.take() {
+                    queued.push(c);
+                }
+                *slot = EngineSlot::Booting { queued };
+                should_spawn = true;
+                None
+            }
+        }
+    };
+
+    if let Some(eng) = ready_engine {
+        if let Some(c) = cmd {
+            eng.dispatch(c);
+        }
+        return;
+    }
+
+    if should_spawn {
+        let _ = std::thread::Builder::new()
+            .name("raag-engine-boot".into())
+            .spawn(|| match AppEngine::boot() {
+                Ok(engine) => {
+                    let eng = Arc::new(engine);
+                    let pending = {
+                        let mut slot = engine_slot().lock().unwrap_or_else(|e| e.into_inner());
+                        let old = std::mem::replace(&mut *slot, EngineSlot::Ready(eng.clone()));
+                        match old {
+                            EngineSlot::Booting { queued } => queued,
+                            _ => Vec::new(),
+                        }
+                    };
+                    for queued_cmd in pending {
+                        eng.dispatch(queued_cmd);
+                    }
+                }
+                Err(err) => {
+                    log::error!("AppEngine background boot failed: {err}");
+                    let pending = {
+                        let mut slot = engine_slot().lock().unwrap_or_else(|e| e.into_inner());
+                        let old = std::mem::replace(&mut *slot, EngineSlot::Failed(err.clone()));
+                        match old {
+                            EngineSlot::Booting { queued } => queued,
+                            _ => Vec::new(),
+                        }
+                    };
+                    let (early_tx, _) = early_updates();
+                    let _ = early_tx.send(LiveUpdate::StatusBanner(format!(
+                        "Engine startup failed: {err}"
+                    )));
+                    for queued_cmd in pending {
+                        match queued_cmd {
+                            EngineCommand::LoadHome | EngineCommand::LoadHomeWithMood { .. } => {
+                                let _ = early_tx.send(LiveUpdate::HomeMoodLoaded {
+                                    mood: None,
+                                    chips: Vec::new(),
+                                    result: Err(err.clone()),
+                                });
+                            }
+                            EngineCommand::Search {
+                                generation, query, ..
+                            } => {
+                                let _ = early_tx.send(LiveUpdate::SearchLoaded {
+                                    generation,
+                                    query,
+                                    result: Err(err.clone()),
+                                    plays: HashMap::new(),
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            });
     }
 }
 
-/// Drains pending updates from the global background [`AppEngine`].
+/// Drains pending updates from the global background [`AppEngine`] without blocking the UI thread.
 pub fn try_drain_updates() -> Vec<LiveUpdate> {
-    match engine() {
-        Ok(eng) => eng.try_drain_updates(),
-        Err(_) => Vec::new(),
+    let mut out = Vec::new();
+    let (_, early_rx) = early_updates();
+    while let Ok(ev) = early_rx.try_recv() {
+        out.push(ev);
     }
+
+    let ready_engine = {
+        let slot = engine_slot().lock().unwrap_or_else(|e| e.into_inner());
+        match &*slot {
+            EngineSlot::Ready(eng) => Some(eng.clone()),
+            _ => None,
+        }
+    };
+    if let Some(eng) = ready_engine {
+        out.extend(eng.try_drain_updates());
+    }
+    out
 }
 
-/// Dispatches an [`EngineCommand`] to the global background [`AppEngine`].
+/// Dispatches an [`EngineCommand`] to the global background [`AppEngine`] without blocking.
 pub fn dispatch(cmd: EngineCommand) {
-    match engine() {
-        Ok(eng) => eng.dispatch(cmd),
-        Err(err) => match cmd {
-            EngineCommand::LoadHome | EngineCommand::LoadHomeWithMood { .. } => {
-                crate::store::set_home_init_error(err.to_owned())
-            }
-            EngineCommand::Search { query, .. } => {
-                crate::store::set_search_init_error(query, err.to_owned())
-            }
-            _ => {}
-        },
-    }
+    ensure_booting_with_cmd(Some(cmd));
 }

@@ -14,6 +14,7 @@ import androidx.annotation.Keep
 import java.io.ByteArrayInputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -63,7 +64,9 @@ object BotGuardAttestationBridge {
                 return@post
             }
 
+            val cleanedUp = AtomicBoolean(false)
             fun cleanup() {
+                if (!cleanedUp.compareAndSet(false, true)) return
                 runCatching {
                     webView.stopLoading()
                     webView.removeJavascriptInterface("ResonanceAttest")
@@ -121,8 +124,10 @@ object BotGuardAttestationBridge {
                         (function() {
                           try {
                             var cfg = window.ytcfg && window.ytcfg.data_ ? window.ytcfg.data_ : {};
-                            var tok = cfg.PO_TOKEN || cfg.VISITOR_DATA || "";
-                            if (tok && tok.length >= 16) {
+                            var tok = (typeof cfg.PO_TOKEN === "string" && cfg.PO_TOKEN.length >= 16)
+                              ? cfg.PO_TOKEN
+                              : "";
+                            if (tok) {
                               window.ResonanceAttest.onToken(tok);
                             } else {
                               window.ResonanceAttest.onError();

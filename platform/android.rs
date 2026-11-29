@@ -185,11 +185,14 @@ impl MockAndroidBridgeInvoker {
     }
 
     pub fn calls(&self) -> Vec<BridgeCall> {
-        self.calls.lock().unwrap().clone()
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn keystore_snapshot(&self) -> HashMap<String, String> {
-        self.keystore.lock().unwrap().clone()
+        self.keystore
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
@@ -200,35 +203,47 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
         meta: &NowPlayingMetadata,
         generation: u64,
     ) -> CoreResult<()> {
-        self.calls.lock().unwrap().push(BridgeCall::LoadAndPlay {
-            url: url.to_owned(),
-            title: meta.title.clone(),
-            artist: meta.artist.clone(),
-            duration_ms: meta.duration_ms,
-            generation,
-        });
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::LoadAndPlay {
+                url: url.to_owned(),
+                title: meta.title.clone(),
+                artist: meta.artist.clone(),
+                duration_ms: meta.duration_ms,
+                generation,
+            });
         Ok(())
     }
 
     fn audio_play(&self) -> CoreResult<()> {
-        self.calls.lock().unwrap().push(BridgeCall::Play);
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::Play);
         Ok(())
     }
 
     fn audio_pause(&self) -> CoreResult<()> {
-        self.calls.lock().unwrap().push(BridgeCall::Pause);
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::Pause);
         Ok(())
     }
 
     fn audio_stop(&self) -> CoreResult<()> {
-        self.calls.lock().unwrap().push(BridgeCall::Stop);
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::Stop);
         Ok(())
     }
 
     fn audio_seek_ms(&self, position_ms: u64) -> CoreResult<()> {
         self.calls
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(BridgeCall::SeekMs(position_ms));
         Ok(())
     }
@@ -236,7 +251,7 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
     fn audio_set_volume(&self, volume: f32) -> CoreResult<()> {
         self.calls
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(BridgeCall::SetVolume(volume));
         Ok(())
     }
@@ -244,7 +259,7 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
     fn audio_set_playback_speed(&self, speed: f32, preserve_pitch: bool) -> CoreResult<()> {
         self.calls
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(BridgeCall::SetPlaybackSpeed {
                 speed,
                 preserve_pitch,
@@ -253,52 +268,72 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
     }
 
     fn audio_update_metadata(&self, meta: &NowPlayingMetadata, playing: bool, position_ms: u64) {
-        self.calls.lock().unwrap().push(BridgeCall::UpdateMetadata {
-            title: meta.title.clone(),
-            playing,
-            position_ms,
-        });
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::UpdateMetadata {
+                title: meta.title.clone(),
+                playing,
+                position_ms,
+            });
     }
 
     fn keystore_write(&self, key: &str, plaintext: &str) -> Result<bool, String> {
-        self.calls.lock().unwrap().push(BridgeCall::KeystoreWrite {
-            key: key.to_owned(),
-        });
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::KeystoreWrite {
+                key: key.to_owned(),
+            });
         if self.fail_keystore_write.load(Ordering::SeqCst) {
             return Err("simulated hardware keystore write failure".to_owned());
         }
         self.keystore
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(key.to_owned(), plaintext.to_owned());
         Ok(true)
     }
 
     fn keystore_read(&self, key: &str) -> Result<Option<String>, String> {
-        self.calls.lock().unwrap().push(BridgeCall::KeystoreRead {
-            key: key.to_owned(),
-        });
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::KeystoreRead {
+                key: key.to_owned(),
+            });
         if self.fail_keystore_read.load(Ordering::SeqCst) {
             return Err("simulated hardware keystore read failure".to_owned());
         }
-        Ok(self.keystore.lock().unwrap().get(key).cloned())
+        Ok(self
+            .keystore
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .cloned())
     }
 
     fn keystore_delete(&self, key: &str) -> Result<(), String> {
-        self.calls.lock().unwrap().push(BridgeCall::KeystoreDelete {
-            key: key.to_owned(),
-        });
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::KeystoreDelete {
+                key: key.to_owned(),
+            });
         if self.fail_keystore_delete.load(Ordering::SeqCst) {
             return Err("simulated hardware keystore delete failure".to_owned());
         }
-        self.keystore.lock().unwrap().remove(key);
+        self.keystore
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(key);
         Ok(())
     }
 
     fn launch_sign_in_webview(&self) -> CoreResult<()> {
         self.calls
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .push(BridgeCall::LaunchSignInWebView);
         Ok(())
     }
@@ -627,13 +662,17 @@ pub fn decode_android_playback_state(
 /// Registers and returns a fresh receiver for WebView-captured YouTube Music sign-in cookies.
 pub fn subscribe_android_auth_cookies() -> UnboundedReceiver<String> {
     let (tx, rx) = unbounded_channel();
-    *ANDROID_AUTH_COOKIE_TX.lock().unwrap() = Some(tx);
+    *ANDROID_AUTH_COOKIE_TX
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(tx);
     rx
 }
 
 pub struct AndroidMediaBridge {
     invoker: Arc<dyn AndroidBridgeInvoker>,
     generation: AtomicU64,
+    external_generation: AtomicU64,
+    external_generation_pending: AtomicBool,
     playing: AtomicBool,
     position_ms: AtomicU64,
     active_url: Mutex<Option<String>>,
@@ -649,13 +688,17 @@ impl AndroidMediaBridge {
 
     pub fn with_invoker(invoker: Arc<dyn AndroidBridgeInvoker>) -> Self {
         let (tx, rx) = unbounded_channel();
-        *ANDROID_CMD_TX.lock().unwrap() = Some(tx);
+        *ANDROID_CMD_TX.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
         let (tel_tx, tel_rx) = unbounded_channel();
-        *ANDROID_TELEMETRY_TX.lock().unwrap() = Some(tel_tx);
+        *ANDROID_TELEMETRY_TX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(tel_tx);
         let auth_rx = subscribe_android_auth_cookies();
         Self {
             invoker,
             generation: AtomicU64::new(0),
+            external_generation: AtomicU64::new(0),
+            external_generation_pending: AtomicBool::new(false),
             playing: AtomicBool::new(false),
             position_ms: AtomicU64::new(0),
             active_url: Mutex::new(None),
@@ -670,24 +713,39 @@ impl AndroidMediaBridge {
     }
 
     pub fn take_auth_cookie_receiver(&self) -> Option<UnboundedReceiver<String>> {
-        self.auth_cookie_rx.lock().unwrap().take()
+        self.auth_cookie_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     /// Invoked from Kotlin `ResonanceNativeBridge` (MediaSession / BecomingNoisy / AudioFocus).
     pub fn dispatch_from_jni(cmd: MediaCommand) {
-        if let Some(tx) = ANDROID_CMD_TX.lock().unwrap().as_ref() {
+        if let Some(tx) = ANDROID_CMD_TX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             let _ = tx.send(cmd);
         }
     }
 
     pub fn dispatch_audio_telemetry_from_jni(event: AudioTelemetry) {
-        if let Some(tx) = ANDROID_TELEMETRY_TX.lock().unwrap().as_ref() {
+        if let Some(tx) = ANDROID_TELEMETRY_TX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             let _ = tx.send(event);
         }
     }
 
     pub fn dispatch_auth_cookies_from_jni(cookie_header: String) {
-        if let Some(tx) = ANDROID_AUTH_COOKIE_TX.lock().unwrap().as_ref() {
+        if let Some(tx) = ANDROID_AUTH_COOKIE_TX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             let _ = tx.send(cookie_header);
         }
     }
@@ -739,6 +797,14 @@ impl Default for AndroidMediaBridge {
 
 #[async_trait]
 impl AudioBackend for AndroidMediaBridge {
+    fn set_active_generation(&self, generation: u64) {
+        self.generation.store(generation, Ordering::SeqCst);
+        self.external_generation.store(generation, Ordering::SeqCst);
+        self.external_generation_pending
+            .store(true, Ordering::SeqCst);
+        ANDROID_ACTIVE_GENERATION.store(generation, Ordering::SeqCst);
+    }
+
     async fn load_and_play(&self, proxy_url: &str, meta: NowPlayingMetadata) -> CoreResult<()> {
         if !is_loopback_http_url(proxy_url) {
             return Err(CoreError::Playback(PlaybackError::BackendUnavailable(
@@ -748,7 +814,15 @@ impl AudioBackend for AndroidMediaBridge {
                 ),
             )));
         }
-        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = if self
+            .external_generation_pending
+            .swap(false, Ordering::SeqCst)
+        {
+            self.external_generation.load(Ordering::SeqCst)
+        } else {
+            self.generation.fetch_add(1, Ordering::SeqCst) + 1
+        };
+        self.generation.store(generation, Ordering::SeqCst);
         ANDROID_ACTIVE_GENERATION.store(generation, Ordering::SeqCst);
         ANDROID_REPORTED_POSITION_MS.store(0, Ordering::SeqCst);
         ANDROID_REPORTED_DURATION_MS.store(meta.duration_ms, Ordering::SeqCst);
@@ -756,7 +830,7 @@ impl AudioBackend for AndroidMediaBridge {
 
         self.invoker
             .audio_load_and_play(proxy_url, &meta, generation)?;
-        *self.active_url.lock().unwrap() = Some(proxy_url.to_owned());
+        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy_url.to_owned());
         self.position_ms.store(0, Ordering::SeqCst);
         self.playing.store(true, Ordering::SeqCst);
         log::info!(
@@ -821,11 +895,14 @@ impl AudioBackend for AndroidMediaBridge {
     }
 
     fn take_command_receiver(&self) -> Option<UnboundedReceiver<MediaCommand>> {
-        self.cmd_rx.lock().unwrap().take()
+        self.cmd_rx.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn take_telemetry_receiver(&self) -> Option<UnboundedReceiver<AudioTelemetry>> {
-        self.telemetry_rx.lock().unwrap().take()
+        self.telemetry_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 }
 
@@ -878,12 +955,12 @@ impl AndroidKeystoreAuthStore {
     }
 
     fn set_backend(&self, kind: CredentialBackendKind) {
-        *self.backend.lock().unwrap() = kind;
+        *self.backend.lock().unwrap_or_else(|e| e.into_inner()) = kind;
         ACTIVE_ANDROID_BACKEND.store(encode_backend_kind(kind), Ordering::SeqCst);
     }
 
     pub fn backend_kind(&self) -> CredentialBackendKind {
-        *self.backend.lock().unwrap()
+        *self.backend.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -971,15 +1048,36 @@ impl AuthStore for AndroidKeystoreAuthStore {
 }
 
 static ANDROID_BACK_HANDLER_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ANDROID_BACK_PRESSED_TX: Mutex<Option<UnboundedSender<()>>> = Mutex::new(None);
+
+/// Registers and returns a receiver notified whenever Android system/predictive back is
+/// consumed by the Rust navigation stack.
+pub fn subscribe_android_back_pressed() -> UnboundedReceiver<()> {
+    let (tx, rx) = unbounded_channel();
+    *ANDROID_BACK_PRESSED_TX
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    rx
+}
 
 /// Allows the NSH UI/store to register whether a non-root route or modal can consume back.
 pub fn set_android_back_can_pop(can_pop: bool) {
     ANDROID_BACK_HANDLER_ACTIVE.store(can_pop, Ordering::SeqCst);
 }
 
-/// Handles system/predictive back from `MainActivity`; returns `true` if NSH should consume it.
+/// Handles system/predictive back from `MainActivity`; returns `true` if NSH should consume it
+/// and emits an inbound back event so the store pops the active route.
 pub fn handle_inbound_back_pressed() -> bool {
-    ANDROID_BACK_HANDLER_ACTIVE.load(Ordering::SeqCst)
+    let can_pop = ANDROID_BACK_HANDLER_ACTIVE.load(Ordering::SeqCst);
+    if can_pop
+        && let Some(tx) = ANDROID_BACK_PRESSED_TX
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+    {
+        let _ = tx.send(());
+    }
+    can_pop
 }
 
 /// Decodes and dispatches an inbound media command opcode from `ResonanceNativeBridge`.
@@ -1066,6 +1164,7 @@ pub fn handle_inbound_auth_cancelled() {
 }
 
 /// C-ABI JNI callbacks invoked by `dev.resonance.ytmusic.ResonanceNativeBridge`.
+/// Every JNI export is wrapped in `catch_unwind` so a Rust panic can never unwind across FFI.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeInitHost(
@@ -1075,32 +1174,34 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeIn
     files_dir: jni::objects::JString<'_>,
     cache_dir: jni::objects::JString<'_>,
 ) {
-    let Ok(vm) = env.get_java_vm() else {
-        return;
-    };
-    let Ok(global_bridge) = env.new_global_ref(&bridge_class) else {
-        return;
-    };
-    let files_str: String = env
-        .get_string(&files_dir)
-        .map(Into::into)
-        .unwrap_or_default();
-    let cache_str: String = env
-        .get_string(&cache_dir)
-        .map(Into::into)
-        .unwrap_or_default();
-    if !files_str.is_empty() && !cache_str.is_empty() {
-        resonance_core::storage::set_android_app_paths(
-            PathBuf::from(&files_str),
-            PathBuf::from(&cache_str),
-        );
-    }
-    let _ = ANDROID_JNI_HOST.set(AndroidJniHost {
-        vm,
-        bridge_class: global_bridge,
-        _files_dir: files_str,
-        _cache_dir: cache_str,
-    });
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(vm) = env.get_java_vm() else {
+            return;
+        };
+        let Ok(global_bridge) = env.new_global_ref(&bridge_class) else {
+            return;
+        };
+        let files_str: String = env
+            .get_string(&files_dir)
+            .map(Into::into)
+            .unwrap_or_default();
+        let cache_str: String = env
+            .get_string(&cache_dir)
+            .map(Into::into)
+            .unwrap_or_default();
+        if !files_str.is_empty() && !cache_str.is_empty() {
+            resonance_core::storage::set_android_app_paths(
+                PathBuf::from(&files_str),
+                PathBuf::from(&cache_str),
+            );
+        }
+        let _ = ANDROID_JNI_HOST.set(AndroidJniHost {
+            vm,
+            bridge_class: global_bridge,
+            _files_dir: files_str,
+            _cache_dir: cache_str,
+        });
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -1111,7 +1212,9 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     opcode: jni::sys::jint,
     arg_ms: jni::sys::jlong,
 ) {
-    let _ = handle_inbound_media_command(opcode, arg_ms);
+    let _ = std::panic::catch_unwind(|| {
+        let _ = handle_inbound_media_command(opcode, arg_ms);
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -1123,11 +1226,13 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     position_ms: jni::sys::jlong,
     duration_ms: jni::sys::jlong,
 ) {
-    let _ = handle_inbound_playback_progress(
-        generation.max(0) as u64,
-        position_ms.max(0) as u64,
-        duration_ms.max(0) as u64,
-    );
+    let _ = std::panic::catch_unwind(|| {
+        let _ = handle_inbound_playback_progress(
+            generation.max(0) as u64,
+            position_ms.max(0) as u64,
+            duration_ms.max(0) as u64,
+        );
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -1139,12 +1244,14 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     state_code: jni::sys::jint,
     error_msg: jni::objects::JString<'_>,
 ) {
-    let msg = if error_msg.is_null() {
-        None
-    } else {
-        env.get_string(&error_msg).ok().map(Into::into)
-    };
-    let _ = handle_inbound_playback_state(generation.max(0) as u64, state_code, msg);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let msg = if error_msg.is_null() {
+            None
+        } else {
+            env.get_string(&error_msg).ok().map(Into::into)
+        };
+        let _ = handle_inbound_playback_state(generation.max(0) as u64, state_code, msg);
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -1155,20 +1262,22 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeIn
     files_dir: jni::objects::JString<'_>,
     cache_dir: jni::objects::JString<'_>,
 ) {
-    let files_str: String = env
-        .get_string(&files_dir)
-        .map(Into::into)
-        .unwrap_or_default();
-    let cache_str: String = env
-        .get_string(&cache_dir)
-        .map(Into::into)
-        .unwrap_or_default();
-    if !files_str.is_empty() && !cache_str.is_empty() {
-        resonance_core::storage::set_android_app_paths(
-            PathBuf::from(files_str),
-            PathBuf::from(cache_str),
-        );
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let files_str: String = env
+            .get_string(&files_dir)
+            .map(Into::into)
+            .unwrap_or_default();
+        let cache_str: String = env
+            .get_string(&cache_dir)
+            .map(Into::into)
+            .unwrap_or_default();
+        if !files_str.is_empty() && !cache_str.is_empty() {
+            resonance_core::storage::set_android_app_paths(
+                PathBuf::from(files_str),
+                PathBuf::from(cache_str),
+            );
+        }
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -1177,7 +1286,7 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     _env: jni::JNIEnv<'_>,
     _class: jni::objects::JClass<'_>,
 ) -> jni::sys::jboolean {
-    u8::from(handle_inbound_back_pressed())
+    std::panic::catch_unwind(|| u8::from(handle_inbound_back_pressed())).unwrap_or(0)
 }
 
 #[cfg(target_os = "android")]
@@ -1187,13 +1296,15 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     _class: jni::objects::JClass<'_>,
     cookie_header: jni::objects::JString<'_>,
 ) {
-    if cookie_header.is_null() {
-        return;
-    }
-    if let Ok(cookies) = env.get_string(&cookie_header) {
-        let cookies_str: String = cookies.into();
-        let _ = handle_inbound_auth_cookies(&cookies_str);
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if cookie_header.is_null() {
+            return;
+        }
+        if let Ok(cookies) = env.get_string(&cookie_header) {
+            let cookies_str: String = cookies.into();
+            let _ = handle_inbound_auth_cookies(&cookies_str);
+        }
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -1202,7 +1313,9 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     _env: jni::JNIEnv<'_>,
     _class: jni::objects::JClass<'_>,
 ) {
-    handle_inbound_auth_cancelled();
+    let _ = std::panic::catch_unwind(|| {
+        handle_inbound_auth_cancelled();
+    });
 }
 
 /// Non-blocking in-memory snapshot served immediately to Android Auto Binder queries.
@@ -1452,6 +1565,50 @@ pub fn copy_to_android_clipboard(text: &str) -> Result<(), String> {
     }
 }
 
+static DSP_HANDLE_NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static DSP_HANDLE_REGISTRY: std::sync::OnceLock<Mutex<HashMap<i64, Arc<AndroidDspHandle>>>> =
+    std::sync::OnceLock::new();
+
+fn dsp_handle_registry() -> &'static Mutex<HashMap<i64, Arc<AndroidDspHandle>>> {
+    DSP_HANDLE_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Registers a new [`AndroidDspHandle`] in the safe handle table and returns its opaque ID.
+/// Eliminates raw pointer use-after-free / double-free across JNI threads.
+pub fn create_dsp_handle(sample_rate: u32, channel_count: usize) -> i64 {
+    let id = DSP_HANDLE_NEXT_ID.fetch_add(1, Ordering::Relaxed) as i64;
+    let handle = Arc::new(AndroidDspHandle::new(sample_rate, channel_count));
+    dsp_handle_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(id, handle);
+    id
+}
+
+/// Resolves an opaque DSP handle ID to a reference-counted [`AndroidDspHandle`].
+pub fn get_dsp_handle(handle_id: i64) -> Option<Arc<AndroidDspHandle>> {
+    if handle_id <= 0 {
+        return None;
+    }
+    dsp_handle_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&handle_id)
+        .cloned()
+}
+
+/// Removes an opaque DSP handle ID from the registry (idempotent; safe against double-destroy).
+pub fn destroy_dsp_handle(handle_id: i64) -> bool {
+    if handle_id <= 0 {
+        return false;
+    }
+    dsp_handle_registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&handle_id)
+        .is_some()
+}
+
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeCreateDspHandle(
@@ -1460,9 +1617,12 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
     sample_rate: jni::sys::jint,
     channel_count: jni::sys::jint,
 ) -> jni::sys::jlong {
-    let sr = sample_rate.max(8_000) as u32;
-    let ch = channel_count.clamp(1, 8) as usize;
-    Box::into_raw(Box::new(AndroidDspHandle::new(sr, ch))) as jni::sys::jlong
+    std::panic::catch_unwind(|| {
+        let sr = sample_rate.max(8_000) as u32;
+        let ch = channel_count.clamp(1, 8) as usize;
+        create_dsp_handle(sr, ch) as jni::sys::jlong
+    })
+    .unwrap_or(0)
 }
 
 #[cfg(target_os = "android")]
@@ -1477,37 +1637,42 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
     output_buffer: jni::objects::JByteBuffer<'_>,
     is_float: jni::sys::jboolean,
 ) -> jni::sys::jboolean {
-    if handle == 0 || input_offset < 0 || byte_length <= 0 {
-        return 1;
-    }
-    let Ok(in_ptr) = env.get_direct_buffer_address(&input_buffer) else {
-        return 1;
-    };
-    let Ok(in_cap) = env.get_direct_buffer_capacity(&input_buffer) else {
-        return 1;
-    };
-    let Ok(out_ptr) = env.get_direct_buffer_address(&output_buffer) else {
-        return 1;
-    };
-    let Ok(out_cap) = env.get_direct_buffer_capacity(&output_buffer) else {
-        return 1;
-    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if handle <= 0 || input_offset < 0 || byte_length <= 0 {
+            return 1;
+        }
+        let Some(dsp) = get_dsp_handle(handle) else {
+            return 1;
+        };
+        let Ok(in_ptr) = env.get_direct_buffer_address(&input_buffer) else {
+            return 1;
+        };
+        let Ok(in_cap) = env.get_direct_buffer_capacity(&input_buffer) else {
+            return 1;
+        };
+        let Ok(out_ptr) = env.get_direct_buffer_address(&output_buffer) else {
+            return 1;
+        };
+        let Ok(out_cap) = env.get_direct_buffer_capacity(&output_buffer) else {
+            return 1;
+        };
 
-    let off = input_offset as usize;
-    let len = byte_length as usize;
-    let Some(end) = off.checked_add(len) else {
-        return 1;
-    };
-    if in_ptr.is_null() || out_ptr.is_null() || end > in_cap || len > out_cap {
-        return 1;
-    }
+        let off = input_offset as usize;
+        let len = byte_length as usize;
+        let Some(end) = off.checked_add(len) else {
+            return 1;
+        };
+        if in_ptr.is_null() || out_ptr.is_null() || end > in_cap || len > out_cap {
+            return 1;
+        }
 
-    // SAFETY: Pointers and capacities were verified against JNI direct buffer bounds above,
-    // and `handle` was created by `nativeCreateDspHandle` and remains valid until `nativeDestroyDspHandle`.
-    let dsp = unsafe { &*(handle as *const AndroidDspHandle) };
-    let in_slice = unsafe { std::slice::from_raw_parts(in_ptr.add(off), len) };
-    let out_slice = unsafe { std::slice::from_raw_parts_mut(out_ptr, len) };
-    u8::from(dsp.process_pcm_bytes(in_slice, out_slice, is_float != 0))
+        // SAFETY: Direct buffer addresses and bounds were validated above, and `dsp` is held
+        // alive for the full duration of this call by an owned `Arc<AndroidDspHandle>`.
+        let in_slice = unsafe { std::slice::from_raw_parts(in_ptr.add(off), len) };
+        let out_slice = unsafe { std::slice::from_raw_parts_mut(out_ptr, len) };
+        u8::from(dsp.process_pcm_bytes(in_slice, out_slice, is_float != 0))
+    }))
+    .unwrap_or(1)
 }
 
 #[cfg(target_os = "android")]
@@ -1521,29 +1686,29 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
     eq_gains_db: jni::objects::JFloatArray<'_>,
     track_loudness_db: jni::sys::jfloat,
 ) {
-    if handle == 0 {
-        return;
-    }
-    let mut gains = [0.0_f32; 10];
-    if let Ok(arr_len) = env.get_array_length(&eq_gains_db) {
-        let count = (arr_len.max(0) as usize).min(10);
-        if count > 0 {
-            let _ = env.get_float_array_region(&eq_gains_db, 0, &mut gains[..count]);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(dsp) = get_dsp_handle(handle) else {
+            return;
+        };
+        let mut gains = [0.0_f32; 10];
+        if let Ok(arr_len) = env.get_array_length(&eq_gains_db) {
+            let count = (arr_len.max(0) as usize).min(10);
+            if count > 0 {
+                let _ = env.get_float_array_region(&eq_gains_db, 0, &mut gains[..count]);
+            }
         }
-    }
-    let track_db = if track_loudness_db.is_finite() {
-        Some(track_loudness_db)
-    } else {
-        None
-    };
-    // SAFETY: `handle` is owned by `ResonanceDspAudioProcessor` until `nativeDestroyDspHandle`.
-    let dsp = unsafe { &*(handle as *const AndroidDspHandle) };
-    dsp.update_config(
-        loudness_enabled != 0,
-        silence_skip_enabled != 0,
-        gains,
-        track_db,
-    );
+        let track_db = if track_loudness_db.is_finite() {
+            Some(track_loudness_db)
+        } else {
+            None
+        };
+        dsp.update_config(
+            loudness_enabled != 0,
+            silence_skip_enabled != 0,
+            gains,
+            track_db,
+        );
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -1553,12 +1718,9 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
     _class: jni::objects::JClass<'_>,
     handle: jni::sys::jlong,
 ) {
-    if handle != 0 {
-        // SAFETY: Releases the `Box<AndroidDspHandle>` created in `nativeCreateDspHandle`.
-        unsafe {
-            drop(Box::from_raw(handle as *mut AndroidDspHandle));
-        }
-    }
+    let _ = std::panic::catch_unwind(|| {
+        let _ = destroy_dsp_handle(handle);
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -1568,14 +1730,17 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeGe
     _class: jni::objects::JClass<'_>,
     parent_id: jni::objects::JString<'_>,
 ) -> jni::sys::jstring {
-    let parent: String = env
-        .get_string(&parent_id)
-        .map(Into::into)
-        .unwrap_or_default();
-    let json = serialize_android_auto_children_json(&parent);
-    env.new_string(json)
-        .map(|s| s.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let parent: String = env
+            .get_string(&parent_id)
+            .map(Into::into)
+            .unwrap_or_default();
+        let json = serialize_android_auto_children_json(&parent);
+        env.new_string(json)
+            .map(|s| s.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }))
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[cfg(target_os = "android")]
@@ -1585,22 +1750,24 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     _class: jni::objects::JClass<'_>,
     video_id: jni::objects::JString<'_>,
 ) {
-    let Ok(vid) = env.get_string(&video_id) else {
-        return;
-    };
-    let vid_str: String = vid.into();
-    let found = auto_browse_cache().lock().ok().and_then(|c| {
-        c.downloads
-            .iter()
-            .chain(c.home.iter())
-            .chain(c.library.iter())
-            .chain(c.queue.iter())
-            .find(|t| t.id == vid_str)
-            .cloned()
-    });
-    if let Some(track) = found {
-        crate::live_engine::dispatch(crate::live_engine::EngineCommand::PlayTrack(track));
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(vid) = env.get_string(&video_id) else {
+            return;
+        };
+        let vid_str: String = vid.into();
+        let found = auto_browse_cache().lock().ok().and_then(|c| {
+            c.downloads
+                .iter()
+                .chain(c.home.iter())
+                .chain(c.library.iter())
+                .chain(c.queue.iter())
+                .find(|t| t.id == vid_str)
+                .cloned()
+        });
+        if let Some(track) = found {
+            crate::live_engine::dispatch(crate::live_engine::EngineCommand::PlayTrack(track));
+        }
+    }));
 }
 
 #[cfg(target_os = "android")]
@@ -1610,12 +1777,14 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
     _class: jni::objects::JClass<'_>,
     tree_uri: jni::objects::JString<'_>,
 ) {
-    if let Ok(uri) = env.get_string(&tree_uri) {
-        let uri_str: String = uri.into();
-        if !uri_str.trim().is_empty() {
-            crate::live_engine::dispatch(crate::live_engine::EngineCommand::AddLocalFolder(
-                PathBuf::from(uri_str),
-            ));
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Ok(uri) = env.get_string(&tree_uri) {
+            let uri_str: String = uri.into();
+            if !uri_str.trim().is_empty() {
+                crate::live_engine::dispatch(crate::live_engine::EngineCommand::AddLocalFolder(
+                    PathBuf::from(uri_str),
+                ));
+            }
         }
-    }
+    }));
 }

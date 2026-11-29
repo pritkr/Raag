@@ -15,6 +15,7 @@ import java.nio.ByteBuffer
 @OptIn(UnstableApi::class)
 class ResonanceDspAudioProcessor : BaseAudioProcessor() {
 
+    private val handleLock = Any()
     private var dspHandle: Long = 0L
     private var isFloatPcm: Boolean = false
 
@@ -25,15 +26,17 @@ class ResonanceDspAudioProcessor : BaseAudioProcessor() {
         if (encoding != C.ENCODING_PCM_16BIT && encoding != C.ENCODING_PCM_FLOAT) {
             return AudioProcessor.AudioFormat.NOT_SET
         }
-        isFloatPcm = encoding == C.ENCODING_PCM_FLOAT
-        if (dspHandle != 0L) {
-            nativeDestroyDspHandle(dspHandle)
-            dspHandle = 0L
+        synchronized(handleLock) {
+            isFloatPcm = encoding == C.ENCODING_PCM_FLOAT
+            if (dspHandle != 0L) {
+                nativeDestroyDspHandle(dspHandle)
+                dspHandle = 0L
+            }
+            dspHandle = nativeCreateDspHandle(
+                inputAudioFormat.sampleRate,
+                inputAudioFormat.channelCount
+            )
         }
-        dspHandle = nativeCreateDspHandle(
-            inputAudioFormat.sampleRate,
-            inputAudioFormat.channelCount
-        )
         return inputAudioFormat
     }
 
@@ -42,27 +45,30 @@ class ResonanceDspAudioProcessor : BaseAudioProcessor() {
         if (remaining <= 0) return
 
         val out = replaceOutputBuffer(remaining)
-        if (dspHandle != 0L && inputBuffer.isDirect && out.isDirect) {
-            val keep = nativeProcessPcm(
-                dspHandle,
-                inputBuffer,
-                inputBuffer.position(),
-                remaining,
-                out,
-                isFloatPcm
-            )
-            inputBuffer.position(inputBuffer.limit())
-            if (keep) {
-                out.position(0)
-                out.limit(remaining)
+        synchronized(handleLock) {
+            val handle = dspHandle
+            if (handle != 0L && inputBuffer.isDirect && out.isDirect) {
+                val keep = nativeProcessPcm(
+                    handle,
+                    inputBuffer,
+                    inputBuffer.position(),
+                    remaining,
+                    out,
+                    isFloatPcm
+                )
+                inputBuffer.position(inputBuffer.limit())
+                if (keep) {
+                    out.position(0)
+                    out.limit(remaining)
+                } else {
+                    // Silence-skipped block: emit 0-byte output cleanly.
+                    out.position(0)
+                    out.limit(0)
+                }
             } else {
-                // Silence-skipped block: emit 0-byte output cleanly.
-                out.position(0)
-                out.limit(0)
+                out.put(inputBuffer)
+                out.flip()
             }
-        } else {
-            out.put(inputBuffer)
-            out.flip()
         }
     }
 
@@ -72,21 +78,26 @@ class ResonanceDspAudioProcessor : BaseAudioProcessor() {
         eqGainsDb: FloatArray,
         trackLoudnessDb: Float?
     ) {
-        if (dspHandle != 0L) {
-            nativeUpdateDspConfig(
-                dspHandle,
-                loudnessEnabled,
-                silenceSkipEnabled,
-                eqGainsDb,
-                trackLoudnessDb ?: Float.NaN
-            )
+        synchronized(handleLock) {
+            val handle = dspHandle
+            if (handle != 0L) {
+                nativeUpdateDspConfig(
+                    handle,
+                    loudnessEnabled,
+                    silenceSkipEnabled,
+                    eqGainsDb,
+                    trackLoudnessDb ?: Float.NaN
+                )
+            }
         }
     }
 
     override fun onReset() {
-        if (dspHandle != 0L) {
-            nativeDestroyDspHandle(dspHandle)
-            dspHandle = 0L
+        synchronized(handleLock) {
+            if (dspHandle != 0L) {
+                nativeDestroyDspHandle(dspHandle)
+                dspHandle = 0L
+            }
         }
     }
 

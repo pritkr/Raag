@@ -39,7 +39,7 @@ impl OfflineVaultRepo {
         &self,
         now_unix_secs: u64,
     ) -> CoreResult<Vec<DownloadRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute_batch("BEGIN IMMEDIATE;")
             .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?;
 
@@ -107,7 +107,7 @@ impl OfflineVaultRepo {
         tracks: &[Track],
         pinned_at_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute_batch("BEGIN IMMEDIATE;")
             .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?;
 
@@ -169,7 +169,7 @@ impl OfflineVaultRepo {
     }
 
     pub fn list_pinned_collection_rows(&self) -> CoreResult<Vec<PinnedCollectionRow>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare(
                 "SELECT collection_id, kind, title, subtitle, artwork_url, pinned_at
@@ -218,7 +218,7 @@ impl OfflineVaultRepo {
     }
 
     pub fn delete_pinned_collection(&self, collection_id: &str) -> CoreResult<bool> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let _ = conn.execute(
             "DELETE FROM pinned_collection_tracks WHERE collection_id = ?1",
             params![collection_id],
@@ -233,7 +233,7 @@ impl OfflineVaultRepo {
     }
 
     pub fn is_track_pinned(&self, video_id: &str) -> CoreResult<bool> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pinned_collection_tracks WHERE video_id = ?1",
@@ -247,7 +247,7 @@ impl OfflineVaultRepo {
 
 impl OfflineStore for OfflineVaultRepo {
     fn upsert_download(&self, record: &DownloadRecord) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let track_json = serde_json::to_string(&record.track)
             .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Io(e.to_string())))?;
         conn.execute(
@@ -300,7 +300,7 @@ impl OfflineStore for OfflineVaultRepo {
         total_bytes: u64,
         updated_at_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE downloads
              SET status = ?1, bytes_downloaded = ?2, total_bytes = ?3, updated_at = ?4
@@ -326,7 +326,7 @@ impl OfflineStore for OfflineVaultRepo {
         tags_embedded: bool,
         completed_at_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE downloads
              SET status = 'completed',
@@ -359,7 +359,7 @@ impl OfflineStore for OfflineVaultRepo {
         redacted_error: Option<&str>,
         updated_at_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE downloads
              SET status = ?1, error_message = ?2, updated_at = ?3
@@ -376,7 +376,7 @@ impl OfflineStore for OfflineVaultRepo {
     }
 
     fn get_download(&self, video_id: &str) -> CoreResult<Option<DownloadRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row(
             "SELECT video_id, track_json, status, itag, codec, mime_type, relative_path,
                     bytes_downloaded, total_bytes, sha256_hex, tags_embedded,
@@ -391,7 +391,7 @@ impl OfflineStore for OfflineVaultRepo {
     }
 
     fn get_completed_download(&self, video_id: &str) -> CoreResult<Option<DownloadRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row(
             "SELECT video_id, track_json, status, itag, codec, mime_type, relative_path,
                     bytes_downloaded, total_bytes, sha256_hex, tags_embedded,
@@ -406,7 +406,7 @@ impl OfflineStore for OfflineVaultRepo {
     }
 
     fn list_downloads(&self) -> CoreResult<Vec<DownloadRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare(
                 "SELECT video_id, track_json, status, itag, codec, mime_type, relative_path,
@@ -427,7 +427,7 @@ impl OfflineStore for OfflineVaultRepo {
     }
 
     fn delete_download_record(&self, video_id: &str) -> CoreResult<Option<DownloadRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute_batch("BEGIN IMMEDIATE;")
             .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?;
 
@@ -471,7 +471,7 @@ impl OfflineStore for OfflineVaultRepo {
     }
 
     fn offline_stats(&self, max_bytes: u64) -> CoreResult<OfflineStats> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let (completed_count, active_count, total_bytes): (i64, i64, i64) = conn
             .query_row(
                 "SELECT

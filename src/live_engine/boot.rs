@@ -1,5 +1,6 @@
 //! Background engine bootstrap, service wiring, and event/telemetry pumps.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -8,7 +9,10 @@ use async_trait::async_trait;
 use crossbeam_channel::{Sender, unbounded};
 use resonance_contract::{
     AppEvent, AudioBackend, AudioDspCapability, AudioTelemetry, AuthSession, CacheStore,
-    CoreResult, DownloadStatus, EventBus, MediaCommand, SettingsV1, UpdateChannel,
+    CoreResult, DownloadStatus, EventBus, MediaCommand, SettingsV1, SleepTimerState, UpdateChannel,
+};
+use resonance_core::auth_flows::{
+    TvOAuthClient, TvOAuthConfig, TvOAuthTokenManager, TvOAuthTokens,
 };
 use resonance_core::cache::{
     ArtworkCache, ChunkCache, DEFAULT_ARTWORK_DISK_CAP, DEFAULT_MAX_AUDIO_CACHE_BYTES,
@@ -16,7 +20,7 @@ use resonance_core::cache::{
     save_persisted_settings,
 };
 use resonance_core::casting::{CastManager, CastPlaybackDelegate};
-use resonance_core::innertube::auth::redact_secrets;
+use resonance_core::innertube::auth::{EncryptedSecretFile, redact_secrets};
 use resonance_core::innertube::{InnerTubeClient, MutationWorker, RemoteConfigSyncService};
 use resonance_core::integrations::IntegrationsService;
 use resonance_core::local_media::LocalMediaStore;
@@ -34,8 +38,12 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 #[cfg(target_os = "android")]
 use super::EngineCommand;
+use super::handlers;
 use super::{AppEngine, LiveUpdate};
 use crate::platform::{create_platform_auth_store, platform_auth_status};
+
+pub(super) const TV_OAUTH_TOKEN_FILE: &str = "tv_oauth_tokens.enc";
+pub(super) const TV_OAUTH_KEY_FILE: &str = ".tv_oauth_vault.key";
 
 struct PlaybackCastDelegate(Arc<PlaybackController>);
 
@@ -51,11 +59,35 @@ impl CastPlaybackDelegate for PlaybackCastDelegate {
     }
 }
 
+fn load_persisted_tv_oauth(data_dir: &Path) -> Option<Arc<TvOAuthTokenManager>> {
+    let vault = EncryptedSecretFile::new(data_dir, TV_OAUTH_TOKEN_FILE, TV_OAUTH_KEY_FILE);
+    let raw = match vault.load_bytes() {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return None,
+        Err(e) => {
+            log::warn!("failed to load encrypted TV OAuth tokens: {e}");
+            return None;
+        }
+    };
+    let tokens: TvOAuthTokens = match serde_json::from_slice(&raw) {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("failed to deserialize TV OAuth tokens: {e}");
+            return None;
+        }
+    };
+    let client = TvOAuthClient::new(TvOAuthConfig::from_env_or_default()).ok()?;
+    Some(Arc::new(TvOAuthTokenManager::new(client, tokens)))
+}
+
 impl AppEngine {
     /// Boots the production background engine on a dedicated Tokio runtime.
     pub fn boot() -> Result<Self, String> {
+        let worker_threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(4, 8))
+            .unwrap_or(4);
         let rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(worker_threads)
             .enable_all()
             .thread_name("resonance-core")
             .build()
@@ -144,7 +176,7 @@ impl AppEngine {
             cache.clone(),
         ));
         let sponsorblock = Arc::new(HttpSponsorBlockProvider::new());
-        let bus = EventBus::new(128);
+        let bus = EventBus::new(1024);
         let mutations = {
             let _guard = rt.enter();
             MutationWorker::spawn(inner_client.clone(), bus.clone())
@@ -193,6 +225,35 @@ impl AppEngine {
 
         spawn_audio_pumps(&rt, &controller, &tx, audio_telemetry_rx, audio_cmd_rx);
 
+        // Authoritative 1-second sleep timer ticker (keeps working when UI is backgrounded).
+        spawn_sleep_timer_pump(&rt, &controller, &tx);
+
+        // Forward Android hardware/gesture Back events into the NSH UI store.
+        spawn_android_back_pump(&rt, &tx);
+
+        // Dedicated FIFO playback command actor so rapid play/skip/seek/queue mutations never race.
+        let (playback_tx, playback_rx) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let ctrl = controller.clone();
+            let prov = provider.clone();
+            let cast = cast_manager.clone();
+            let ui_tx = tx.clone();
+            #[cfg(target_os = "android")]
+            let bridge = android_bridge.clone();
+            rt.spawn(async move {
+                handlers::playback::run_playback_actor(
+                    playback_rx,
+                    ctrl,
+                    prov,
+                    cast,
+                    ui_tx,
+                    #[cfg(target_os = "android")]
+                    bridge,
+                )
+                .await;
+            });
+        }
+
         #[cfg(target_os = "android")]
         if let Some(mut auth_rx) = android_auth_rx {
             rt.spawn(async move {
@@ -206,9 +267,13 @@ impl AppEngine {
         let explicit_sign_out_pending = Arc::new(AtomicU64::new(0));
         let integrations = Arc::new(IntegrationsService::new());
         let stream_deck_stop = Arc::new(Mutex::new(None));
+        let tv_oauth_manager = Arc::new(Mutex::new(load_persisted_tv_oauth(&dir)));
+
         spawn_event_bus_forwarder(
             &rt,
             &bus,
+            &controller,
+            &provider,
             &tx,
             explicit_sign_out_pending.clone(),
             integrations.clone(),
@@ -313,6 +378,7 @@ impl AppEngine {
 
         Ok(Self {
             rt,
+            data_dir: dir,
             provider,
             player_fetcher: st1.player_fetcher,
             remote_config: st1.remote_config,
@@ -323,6 +389,7 @@ impl AppEngine {
             proxy_base_url: proxy_base,
             vault,
             controller,
+            playback_tx,
             updater,
             cast_manager,
             cast_discovery,
@@ -334,6 +401,7 @@ impl AppEngine {
             auth_generation,
             explicit_sign_out_pending,
             tv_oauth_cancel: Arc::new(Mutex::new(None)),
+            tv_oauth_manager,
             atr_enabled,
             integrations,
             stream_deck_stop,
@@ -363,7 +431,9 @@ fn spawn_audio_pumps(
         let ctrl = controller.clone();
         rt.spawn(async move {
             while let Some(ev) = tel_rx.recv().await {
-                let _ = ctrl.handle_audio_telemetry(ev).await;
+                if let Err(e) = ctrl.handle_audio_telemetry(ev).await {
+                    log::warn!("audio telemetry handler error: {}", redact_secrets(&e.to_string()));
+                }
             }
         });
     }
@@ -375,18 +445,63 @@ fn spawn_audio_pumps(
         rt.spawn(async move {
             while let Some(cmd) = cmd_rx.recv().await {
                 if let Err(e) = ctrl.handle_media_command(cmd).await {
-                    let _ = ui_tx.send(LiveUpdate::StatusBanner(redact_secrets(&format!(
-                        "Media command failed: {e}"
-                    ))));
+                    handlers::surface_error(&ui_tx, "Media command failed", &e);
                 }
             }
         });
     }
 }
 
+fn spawn_sleep_timer_pump(
+    rt: &Runtime,
+    controller: &Arc<PlaybackController>,
+    tx: &Sender<LiveUpdate>,
+) {
+    let ctrl = controller.clone();
+    let ui_tx = tx.clone();
+    rt.spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_state = SleepTimerState::Off;
+        loop {
+            interval.tick().await;
+            let before = ctrl.sleep_timer().await;
+            if matches!(before, SleepTimerState::Countdown { .. }) {
+                if let Err(e) = ctrl.tick_sleep_timer(1).await {
+                    log::warn!("sleep timer tick error: {}", redact_secrets(&e.to_string()));
+                }
+            }
+            let after = ctrl.sleep_timer().await;
+            if after != last_state {
+                let expired = matches!(before, SleepTimerState::Countdown { .. })
+                    && matches!(after, SleepTimerState::Off);
+                last_state = after;
+                let _ = ui_tx.send(LiveUpdate::SleepTimerUpdated(after));
+                if expired {
+                    let _ = ui_tx.send(LiveUpdate::StatusBanner(
+                        "Sleep timer paused playback".into(),
+                    ));
+                }
+            }
+        }
+    });
+}
+
+fn spawn_android_back_pump(rt: &Runtime, tx: &Sender<LiveUpdate>) {
+    let mut back_rx = crate::platform::android::subscribe_android_back_pressed();
+    let ui_tx = tx.clone();
+    rt.spawn(async move {
+        while back_rx.recv().await.is_some() {
+            let _ = ui_tx.send(LiveUpdate::AndroidBackPressed);
+        }
+    });
+}
+
 fn spawn_event_bus_forwarder(
     rt: &Runtime,
     bus: &EventBus,
+    controller: &Arc<PlaybackController>,
+    provider: &Arc<HybridMusicProvider>,
     tx: &Sender<LiveUpdate>,
     explicit_sign_out_pending: Arc<AtomicU64>,
     integrations: Arc<IntegrationsService>,
@@ -394,6 +509,8 @@ fn spawn_event_bus_forwarder(
 ) {
     let mut bus_rx = bus.subscribe();
     let ui_tx = tx.clone();
+    let ctrl = controller.clone();
+    let prov = provider.clone();
     rt.spawn(async move {
         let mut last_track: Option<resonance_contract::Track> = None;
         let mut last_max_pos_ms: u64 = 0;
@@ -508,7 +625,11 @@ fn spawn_event_bus_forwarder(
                     _ => {}
                 },
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    log::warn!("event bus lagged by {skipped} events; continuing forwarder loop");
+                    log::warn!("event bus lagged by {skipped} events; resyncing authoritative state");
+                    let fresh_snap = ctrl.snapshot().await;
+                    let _ = ui_tx.send(LiveUpdate::PlaybackUpdated(fresh_snap));
+                    let status = platform_auth_status(prov.current_session().as_ref());
+                    let _ = ui_tx.send(LiveUpdate::AuthStatus(status));
                     continue;
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

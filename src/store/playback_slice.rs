@@ -165,7 +165,7 @@ impl PlaybackSlice {
                 0
             });
         self.player.queue.current_index = Some(pos);
-        if self.player.queue.shuffle {
+        if !live && self.player.queue.shuffle {
             let len = self.player.queue.items.len();
             if inserted_at_front || !QueueManager::shuffle_deck_sync_cursor(&mut self.shuffle_deck, pos) {
                 QueueManager::shuffle_deck_rebuild(&mut self.shuffle_deck, len, Some(pos));
@@ -216,8 +216,13 @@ impl PlaybackSlice {
         let len = tracks.len();
         self.player.queue.items = tracks;
         self.player.queue.shuffle = true;
-        QueueManager::shuffle_deck_rebuild(&mut self.shuffle_deck, len, None);
-        let first_idx = self.shuffle_deck.order.first().copied().unwrap_or(0);
+        let first_idx = if live {
+            self.shuffle_deck = ShuffleDeck::default();
+            (rand::random::<u64>() as usize) % len
+        } else {
+            QueueManager::shuffle_deck_rebuild(&mut self.shuffle_deck, len, None);
+            self.shuffle_deck.order.first().copied().unwrap_or(0)
+        };
         self.activate_queue_index(first_idx, live, proxy_url_for)
     }
 
@@ -285,7 +290,7 @@ impl PlaybackSlice {
         if len == 0 {
             return None;
         }
-        let next_idx = if self.player.queue.shuffle && !self.shuffle_deck.order.is_empty() {
+        let next_idx = if !live && self.player.queue.shuffle && !self.shuffle_deck.order.is_empty() {
             QueueManager::shuffle_deck_next(
                 &mut self.shuffle_deck,
                 len,
@@ -315,7 +320,7 @@ impl PlaybackSlice {
         if self.player.queue.items.is_empty() {
             return None;
         }
-        let prev = if self.player.queue.shuffle && !self.shuffle_deck.order.is_empty() {
+        let prev = if !live && self.player.queue.shuffle && !self.shuffle_deck.order.is_empty() {
             QueueManager::shuffle_deck_prev(&mut self.shuffle_deck)?
         } else {
             QueueManager::resolve_previous_index(&self.player.queue).ok()?
@@ -329,7 +334,7 @@ impl PlaybackSlice {
         live: bool,
         proxy_url_for: impl Fn(&str) -> String,
     ) -> Option<Track> {
-        if self.player.queue.shuffle {
+        if !live && self.player.queue.shuffle {
             QueueManager::shuffle_deck_sync_cursor(&mut self.shuffle_deck, index);
         }
         self.activate_queue_index(index, live, proxy_url_for)
@@ -432,8 +437,17 @@ impl PlaybackSlice {
     }
 
     pub fn toggle_shuffle(&mut self) {
+        self.toggle_shuffle_with_mode(false);
+    }
+
+    pub fn toggle_shuffle_with_mode(&mut self, live: bool) {
         let next = !self.player.queue.shuffle;
         self.player.queue.shuffle = next;
+        if live {
+            // In live mode, PlaybackController owns the sole authoritative shuffle deck.
+            self.shuffle_deck = ShuffleDeck::default();
+            return;
+        }
         if next {
             QueueManager::shuffle_deck_rebuild(
                 &mut self.shuffle_deck,

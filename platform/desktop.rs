@@ -161,12 +161,12 @@ impl DesktopAuthStore {
     }
 
     fn set_backend(&self, kind: CredentialBackendKind) {
-        *self.backend.lock().unwrap() = kind;
+        *self.backend.lock().unwrap_or_else(|e| e.into_inner()) = kind;
         ACTIVE_DESKTOP_BACKEND.store(encode_backend_kind(kind), Ordering::SeqCst);
     }
 
     pub fn backend_kind(&self) -> CredentialBackendKind {
-        *self.backend.lock().unwrap()
+        *self.backend.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn status_for_session(&self, session: Option<&AuthSession>) -> AuthBackendStatus {
@@ -358,7 +358,12 @@ impl SystemMediaControlsBridge {
                 .is_none();
             if needs_init {
                 self.init_system_media_controls(Some(hwnd));
-                if let Some(meta) = self.last_meta.lock().unwrap().clone() {
+                if let Some(meta) = self
+                    .last_meta
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                {
                     self.sync_souvlaki_metadata(&meta);
                     self.sync_souvlaki_playback();
                 }
@@ -378,11 +383,14 @@ impl SystemMediaControlsBridge {
     }
 
     pub fn take_command_receiver(&self) -> Option<UnboundedReceiver<MediaCommand>> {
-        self.cmd_rx.lock().unwrap().take()
+        self.cmd_rx.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     pub fn last_metadata(&self) -> Option<NowPlayingMetadata> {
-        self.last_meta.lock().unwrap().clone()
+        self.last_meta
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn position_ms(&self) -> u64 {
@@ -395,7 +403,7 @@ impl SystemMediaControlsBridge {
 
     pub fn sync_metadata(&self, meta: &NowPlayingMetadata) {
         self.duration_ms.store(meta.duration_ms, Ordering::SeqCst);
-        *self.last_meta.lock().unwrap() = Some(meta.clone());
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = Some(meta.clone());
         self.has_track.store(true, Ordering::SeqCst);
         self.sync_souvlaki_metadata(meta);
     }
@@ -405,7 +413,7 @@ impl SystemMediaControlsBridge {
         self.position_ms.store(position_ms, Ordering::SeqCst);
         self.has_track.store(has_track, Ordering::SeqCst);
         if !has_track {
-            *self.last_meta.lock().unwrap() = None;
+            *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         self.sync_souvlaki_playback();
     }
@@ -532,8 +540,12 @@ impl SystemMediaControlsBridge {
     ))]
     fn sync_souvlaki_playback(&self) {
         use souvlaki::{MediaPlayback, MediaPosition};
-        let has_track =
-            self.has_track.load(Ordering::SeqCst) || self.last_meta.lock().unwrap().is_some();
+        let has_track = self.has_track.load(Ordering::SeqCst)
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         let playing = self.playing.load(Ordering::SeqCst);
         let pos = self.position_ms.load(Ordering::SeqCst);
         let playback = match map_souvlaki_playback(playing, pos, has_track) {

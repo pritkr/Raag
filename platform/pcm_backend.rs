@@ -142,11 +142,14 @@ impl PcmAudioBackend {
     }
 
     pub fn set_dsp_config(&self, config: DspConfig) {
-        *self.dsp_config.lock().unwrap() = config;
+        *self.dsp_config.lock().unwrap_or_else(|e| e.into_inner()) = config;
     }
 
     pub fn dsp_config(&self) -> DspConfig {
-        self.dsp_config.lock().unwrap().clone()
+        self.dsp_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn media_controls(&self) -> &SystemMediaControlsBridge {
@@ -163,8 +166,8 @@ impl PcmAudioBackend {
 #[async_trait]
 impl AudioBackend for PcmAudioBackend {
     async fn load_and_play(&self, proxy_url: &str, meta: NowPlayingMetadata) -> CoreResult<()> {
-        *self.active_url.lock().unwrap() = Some(proxy_url.to_owned());
-        *self.last_meta.lock().unwrap() = Some(meta.clone());
+        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy_url.to_owned());
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = Some(meta.clone());
         self.frames_played.store(0, Ordering::SeqCst);
         self.seek_base_ms.store(0, Ordering::SeqCst);
         self.playing.store(true, Ordering::SeqCst);
@@ -175,8 +178,16 @@ impl AudioBackend for PcmAudioBackend {
 
     async fn play(&self) -> CoreResult<()> {
         self.playing.store(true, Ordering::SeqCst);
-        let has_track =
-            self.active_url.lock().unwrap().is_some() || self.last_meta.lock().unwrap().is_some();
+        let has_track = self
+            .active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         self.media_controls
             .sync_playback(true, self.computed_position_ms(), has_track);
         Ok(())
@@ -184,8 +195,16 @@ impl AudioBackend for PcmAudioBackend {
 
     async fn pause(&self) -> CoreResult<()> {
         self.playing.store(false, Ordering::SeqCst);
-        let has_track =
-            self.active_url.lock().unwrap().is_some() || self.last_meta.lock().unwrap().is_some();
+        let has_track = self
+            .active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         self.media_controls
             .sync_playback(false, self.computed_position_ms(), has_track);
         Ok(())
@@ -195,8 +214,8 @@ impl AudioBackend for PcmAudioBackend {
         self.playing.store(false, Ordering::SeqCst);
         self.frames_played.store(0, Ordering::SeqCst);
         self.seek_base_ms.store(0, Ordering::SeqCst);
-        *self.active_url.lock().unwrap() = None;
-        *self.last_meta.lock().unwrap() = None;
+        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.media_controls.sync_playback(false, 0, false);
         Ok(())
     }
@@ -204,8 +223,16 @@ impl AudioBackend for PcmAudioBackend {
     async fn seek_ms(&self, position_ms: u64) -> CoreResult<()> {
         self.frames_played.store(0, Ordering::SeqCst);
         self.seek_base_ms.store(position_ms, Ordering::SeqCst);
-        let has_track =
-            self.active_url.lock().unwrap().is_some() || self.last_meta.lock().unwrap().is_some();
+        let has_track = self
+            .active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         self.media_controls.sync_playback(
             self.playing.load(Ordering::SeqCst),
             position_ms,
@@ -226,7 +253,7 @@ impl AudioBackend for PcmAudioBackend {
     }
 
     async fn update_now_playing(&self, meta: NowPlayingMetadata, playing: bool, position_ms: u64) {
-        *self.last_meta.lock().unwrap() = Some(meta.clone());
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = Some(meta.clone());
         self.playing.store(playing, Ordering::SeqCst);
         self.media_controls.sync_metadata(&meta);
         self.media_controls

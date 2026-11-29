@@ -44,7 +44,7 @@ impl AppStateRepo {
     }
 
     pub fn record_history(&self, entry: &HistoryEntry) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let json = serde_json::to_string(&entry.track)
             .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
         conn.execute(
@@ -56,7 +56,7 @@ impl AppStateRepo {
     }
 
     pub fn load_history(&self, limit: usize) -> CoreResult<Vec<HistoryEntry>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare(
                 "SELECT track_json, played_at FROM listening_history ORDER BY played_at DESC LIMIT ?1",

@@ -207,7 +207,11 @@ impl LoopbackProxy {
     }
 
     pub fn set_local_media_store(&self, store: Arc<LocalMediaStore>) {
-        *self.state.local_store.write().unwrap() = Some(store);
+        *self
+            .state
+            .local_store
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(store);
     }
 
     pub fn local_url(&self, track_id: &str) -> String {
@@ -220,18 +224,30 @@ impl LoopbackProxy {
 
     /// Registers a resolved stream so the proxy can immediately serve it without an extra resolve.
     pub fn register_stream(&self, stream: StreamInfo) {
-        self.state.slots.write().unwrap().register(stream);
+        self.state
+            .slots
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .register(stream);
     }
 
     /// Explicitly binds a resolved stream to the `current_track` buffer slot (promoting warmed
     /// chunks if it was previously prepared in the `next_track` slot).
     pub fn register_current_stream(&self, stream: StreamInfo) {
-        self.state.slots.write().unwrap().set_current(stream);
+        self.state
+            .slots
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_current(stream);
     }
 
     /// Explicitly binds an upcoming stream to the `next_track` dual-buffer slot.
     pub fn register_next_stream(&self, stream: StreamInfo) {
-        self.state.slots.write().unwrap().set_next(stream);
+        self.state
+            .slots
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_next(stream);
     }
 
     /// Pre-warms the `next_track` slot by fetching up to `chunks_to_warm` aligned 256 KB
@@ -259,7 +275,7 @@ impl LoopbackProxy {
             self.state
                 .slots
                 .write()
-                .unwrap()
+                .unwrap_or_else(|e| e.into_inner())
                 .record_warmed_chunk(&video_id, warmed);
         }
         Ok(warmed)
@@ -267,7 +283,11 @@ impl LoopbackProxy {
 
     /// Returns a snapshot of the `current_track` and `next_track` dual-buffer slots.
     pub fn dual_buffer_status(&self) -> DualBufferStatus {
-        self.state.slots.read().unwrap().status()
+        self.state
+            .slots
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .status()
     }
 
     /// Returns the number of concurrent chunk fetches coalesced via single-flight deduplication.
@@ -479,7 +499,11 @@ async fn handle_request(
         return Ok(handle_artwork_request(req, state).await.map(ProxyBody::Full));
     }
     if path.starts_with("/local/") || path.starts_with("/local-art/") {
-        let local_store = state.local_store.read().unwrap().clone();
+        let local_store = state
+            .local_store
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some(resp) =
             local_route::handle_local_request(&req, local_store.as_ref(), state.artwork.as_ref())
                 .await
@@ -538,7 +562,11 @@ async fn handle_request(
     }
 
     // Determine content length & mime type from chunk cache first (enables instant offline replay!)
-    let mut stream_info = state.slots.read().unwrap().get(video_id);
+    let mut stream_info = state
+        .slots
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(video_id);
 
     let known_cached_len = state
         .chunks
@@ -562,7 +590,11 @@ async fn handle_request(
         if stream_info.is_none() {
             match state.provider.resolve_stream(video_id).await {
                 Ok(info) => {
-                    state.slots.write().unwrap().register(info.clone());
+                    state
+                        .slots
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .register(info.clone());
                     stream_info = Some(info);
                 }
                 Err(e) => {
@@ -653,16 +685,17 @@ async fn handle_request(
         total_len,
         MAX_COALESCED_WINDOW_CHUNKS,
     );
-    let chunk_indices: Vec<u64> = windows
-        .into_iter()
-        .flat_map(|w| w.first_chunk..=w.last_chunk)
-        .collect();
-    let Some(&first_chunk_idx) = chunk_indices.first() else {
+    let Some(first_window) = windows.first().copied() else {
         return Ok(simple_proxy_response(
             StatusCode::BAD_GATEWAY,
             "empty chunk range",
         ));
     };
+    let first_chunk_idx = first_window.first_chunk;
+    let total_chunks: u64 = windows
+        .iter()
+        .map(|w| w.last_chunk - w.first_chunk + 1)
+        .sum();
 
     if let Some(g) = request_gen
         && g < state.active_generation.load(Ordering::SeqCst)
@@ -675,22 +708,23 @@ async fn handle_request(
 
     // Eagerly fetch the first chunk before writing HTTP headers so 403/502/409 errors return
     // clean HTTP status codes while still flushing byte 0 immediately without buffering the song.
-    let first_bytes = match fetch_chunk_with_403_recovery(&state, video_id, itag, first_chunk_idx).await {
-        Ok((bytes, _)) => bytes,
-        Err(e) => {
-            return Ok(simple_proxy_response(
-                StatusCode::BAD_GATEWAY,
-                &format!("chunk fetch failed: {e}"),
-            ));
-        }
-    };
+    let first_bytes =
+        match fetch_chunk_with_403_recovery(&state, video_id, itag, first_chunk_idx).await {
+            Ok((bytes, _)) => bytes,
+            Err(e) => {
+                return Ok(simple_proxy_response(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("chunk fetch failed: {e}"),
+                ));
+            }
+        };
     let first_slice = slice_chunk_bytes(&first_bytes, first_chunk_idx, req_start, req_end);
 
     let mut builder = Response::builder()
         .header(CONTENT_TYPE, &clean_mime)
         .header(ACCEPT_RANGES, "bytes");
 
-    if chunk_indices.len() == 1 {
+    if total_chunks == 1 {
         let actual_len = first_slice.len() as u64;
         let actual_end = req_start + actual_len.saturating_sub(1);
         builder = builder.header(CONTENT_LENGTH, actual_len.to_string());
@@ -726,11 +760,20 @@ async fn handle_request(
     if !first_slice.is_empty() {
         let _ = tx.try_send(Ok(first_slice));
     }
-    let rest_chunks = chunk_indices[1..].to_vec();
+
+    // Build remaining chunk windows (skipping `first_chunk_idx` which was already sent).
+    let mut rest_windows: Vec<(u64, u64)> = Vec::with_capacity(windows.len());
+    if first_window.last_chunk > first_chunk_idx {
+        rest_windows.push((first_chunk_idx + 1, first_window.last_chunk));
+    }
+    for w in windows.into_iter().skip(1) {
+        rest_windows.push((w.first_chunk, w.last_chunk));
+    }
+
     let stream_state = state.clone();
     let video_id_owned = video_id.to_owned();
     tokio::spawn(async move {
-        for chunk_idx in rest_chunks {
+        'window_loop: for (win_first, win_last) in rest_windows {
             if let Some(g) = request_gen
                 && g < stream_state.active_generation.load(Ordering::SeqCst)
             {
@@ -742,21 +785,38 @@ async fn handle_request(
                     .await;
                 break;
             }
-            match fetch_chunk_with_403_recovery(&stream_state, &video_id_owned, itag, chunk_idx)
-                .await
+            match fetch_window_with_403_recovery(
+                &stream_state,
+                &video_id_owned,
+                itag,
+                win_first,
+                win_last,
+                total_len,
+            )
+            .await
             {
-                Ok((bytes, _)) => {
-                    let slice = slice_chunk_bytes(&bytes, chunk_idx, req_start, req_end);
-                    if !slice.is_empty() && tx.send(Ok(slice)).await.is_err() {
-                        break;
+                Ok(chunks) => {
+                    for (chunk_idx, bytes) in chunks {
+                        if let Some(g) = request_gen
+                            && g < stream_state.active_generation.load(Ordering::SeqCst)
+                        {
+                            let _ = tx
+                                .send(Err(std::io::Error::new(
+                                    std::io::ErrorKind::Interrupted,
+                                    "cancelled: superseded track generation",
+                                )))
+                                .await;
+                            break 'window_loop;
+                        }
+                        let slice = slice_chunk_bytes(&bytes, chunk_idx, req_start, req_end);
+                        if !slice.is_empty() && tx.send(Ok(slice)).await.is_err() {
+                            break 'window_loop;
+                        }
                     }
                 }
                 Err(e) => {
                     let _ = tx
-                        .send(Err(std::io::Error::new(
-                            std::io::ErrorKind::Other,
-                            format!("chunk fetch failed: {e}"),
-                        )))
+                        .send(Err(std::io::Error::other(format!("chunk fetch failed: {e}"))))
                         .await;
                     break;
                 }
@@ -789,10 +849,187 @@ fn slice_chunk_bytes(chunk_bytes: &[u8], chunk_idx: u64, req_start: u64, req_end
     }
 }
 
+/// Fetches a contiguous aligned chunk window `[first_chunk..=last_chunk]`.
+///
+/// - When single-chunk or partially cached, delegates per-chunk to `fetch_chunk_with_403_recovery`
+///   so `ChunkCoalescer` deduplicates concurrent callers and cached chunks avoid network I/O.
+/// - When all chunks in a multi-chunk window are uncached, issues ONE coalesced upstream Range
+///   request (cutting HTTP round-trips up to 4x), slices into 256 KB chunks, and persists each
+///   chunk asynchronously via `ChunkCache::write_chunk_async`.
+async fn fetch_window_with_403_recovery(
+    state: &ProxyState,
+    video_id: &str,
+    itag: u32,
+    first_chunk: u64,
+    last_chunk: u64,
+    total_len: u64,
+) -> CoreResult<Vec<(u64, Vec<u8>)>> {
+    if first_chunk >= last_chunk {
+        let (bytes, _) = fetch_chunk_with_403_recovery(state, video_id, itag, first_chunk).await?;
+        return Ok(vec![(first_chunk, bytes)]);
+    }
+
+    let count = (last_chunk - first_chunk + 1) as usize;
+    let mut cached: Vec<Option<Vec<u8>>> = Vec::with_capacity(count);
+    let mut cached_count = 0usize;
+    for chunk_idx in first_chunk..=last_chunk {
+        match state.chunks.read_chunk_async(video_id, itag, chunk_idx).await {
+            Ok(Some((bytes, _))) => {
+                cached_count += 1;
+                cached.push(Some(bytes));
+            }
+            _ => cached.push(None),
+        }
+    }
+
+    if cached_count == count {
+        return Ok((first_chunk..=last_chunk)
+            .zip(cached)
+            .filter_map(|(idx, b)| b.map(|v| (idx, v)))
+            .collect());
+    }
+
+    // Partially cached: reuse cached chunks and fetch missing ones via single-flight coalescer.
+    if cached_count > 0 {
+        let mut out = Vec::with_capacity(count);
+        for (offset, maybe_bytes) in cached.into_iter().enumerate() {
+            let chunk_idx = first_chunk + offset as u64;
+            if let Some(bytes) = maybe_bytes {
+                out.push((chunk_idx, bytes));
+            } else {
+                let (bytes, _) =
+                    fetch_chunk_with_403_recovery(state, video_id, itag, chunk_idx).await?;
+                out.push((chunk_idx, bytes));
+            }
+        }
+        return Ok(out);
+    }
+
+    // All chunks uncached: issue a single coalesced upstream Range request for the window.
+    for attempt in 0..2 {
+        let info = {
+            let cached_slot = state
+                .slots
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(video_id);
+            match cached_slot {
+                Some(s) if attempt == 0 && s.itag == itag => s,
+                _ => {
+                    let fresh = state.provider.resolve_stream(video_id).await?;
+                    state
+                        .slots
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .register(fresh.clone());
+                    if fresh.itag != itag {
+                        return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                            "re-resolved stream itag changed ({itag} -> {}); reload required",
+                            fresh.itag
+                        ))));
+                    }
+                    fresh
+                }
+            }
+        };
+
+        let effective_total = if info.content_length > 0 {
+            info.content_length
+        } else {
+            total_len
+        };
+        let range_start = first_chunk * CHUNK_SIZE;
+        let raw_end = (last_chunk + 1) * CHUNK_SIZE - 1;
+        let range_end = if effective_total > 0 {
+            raw_end.min(effective_total.saturating_sub(1))
+        } else {
+            raw_end
+        };
+
+        let resp = state
+            .http
+            .get(&info.url)
+            .header(RANGE, format!("bytes={range_start}-{range_end}"))
+            .send()
+            .await
+            .map_err(|e| CoreError::Offline(format!("upstream window fetch failed: {e}")))?;
+
+        if resp.status() == reqwest::StatusCode::FORBIDDEN && attempt == 0 {
+            log::warn!(
+                "loopback proxy caught HTTP 403 mid-stream for {video_id} window {first_chunk}..={last_chunk}; invalidating cache and re-resolving"
+            );
+            state
+                .slots
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(video_id);
+            state.provider.invalidate_stream_cache(video_id);
+            continue;
+        }
+
+        if !resp.status().is_success() {
+            return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                "HTTP {} on window {first_chunk}..={last_chunk}",
+                resp.status()
+            ))));
+        }
+
+        let detected_total = resp
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit_once('/'))
+            .and_then(|(_, tot)| tot.parse::<u64>().ok())
+            .unwrap_or(effective_total);
+
+        let body = resp
+            .bytes()
+            .await
+            .map_err(|e| CoreError::Offline(format!("window body read failed: {e}")))?;
+
+        let final_total = if detected_total > 0 {
+            detected_total
+        } else {
+            range_start + body.len() as u64
+        };
+
+        let mut out = Vec::with_capacity(count);
+        let mut cursor = 0usize;
+        for chunk_idx in first_chunk..=last_chunk {
+            let chunk_start = chunk_idx * CHUNK_SIZE;
+            let expected_len = if final_total > chunk_start {
+                CHUNK_SIZE.min(final_total - chunk_start) as usize
+            } else {
+                CHUNK_SIZE as usize
+            };
+            if cursor + expected_len <= body.len() && expected_len > 0 {
+                let slice = body[cursor..cursor + expected_len].to_vec();
+                cursor += expected_len;
+                let _ = state
+                    .chunks
+                    .write_chunk_async(video_id, itag, chunk_idx, slice.clone(), final_total)
+                    .await;
+                out.push((chunk_idx, slice));
+            } else {
+                // Upstream capped range response shorter than window; fetch remaining chunks individually.
+                let (bytes, _) =
+                    fetch_chunk_with_403_recovery(state, video_id, itag, chunk_idx).await?;
+                out.push((chunk_idx, bytes));
+            }
+        }
+        return Ok(out);
+    }
+
+    Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+        "failed to recover 403 for {video_id}"
+    ))))
+}
+
 /// Fetches a 256 KB chunk from `ChunkCache` first; on cache miss collapses concurrent
 /// callers through `ChunkCoalescer` into a single upstream fetch.
 /// If upstream returns HTTP `403 Forbidden` (expired ~6h URL or Wi-Fi/5G IP handoff),
-/// transparently re-resolves the stream via `MusicProvider::resolve_stream` and retries.
+/// transparently invalidates cached stream metadata, re-resolves via `MusicProvider::resolve_stream`,
+/// and retries.
 async fn fetch_chunk_with_403_recovery(
     state: &ProxyState,
     video_id: &str,
@@ -800,7 +1037,9 @@ async fn fetch_chunk_with_403_recovery(
     chunk_index: u64,
 ) -> CoreResult<(Vec<u8>, u64)> {
     // Tier 1 Cache Hit: instant offline replay (< 50ms) with SHA-256 verification.
-    if let Ok(Some((bytes, total_len))) = state.chunks.read_chunk(video_id, itag, chunk_index) {
+    if let Ok(Some((bytes, total_len))) =
+        state.chunks.read_chunk_async(video_id, itag, chunk_index).await
+    {
         return Ok((bytes, total_len));
     }
 
@@ -814,20 +1053,30 @@ async fn fetch_chunk_with_403_recovery(
         .coalescer
         .fetch_or_join(key, || async move {
             // Re-check cache inside single-flight leader in case another caller just committed.
-            if let Ok(Some((bytes, total_len))) =
-                state.chunks.read_chunk(video_id, itag, chunk_index)
+            if let Ok(Some((bytes, total_len))) = state
+                .chunks
+                .read_chunk_async(video_id, itag, chunk_index)
+                .await
             {
                 return Ok((bytes, total_len));
             }
 
             for attempt in 0..2 {
                 let info = {
-                    let cached = state.slots.read().unwrap().get(video_id);
+                    let cached = state
+                        .slots
+                        .read()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get(video_id);
                     match cached {
                         Some(s) if attempt == 0 && s.itag == itag => s,
                         _ => {
                             let fresh = state.provider.resolve_stream(video_id).await?;
-                            state.slots.write().unwrap().register(fresh.clone());
+                            state
+                                .slots
+                                .write()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .register(fresh.clone());
                             if fresh.itag != itag {
                                 return Err(CoreError::Playback(PlaybackError::StreamExpired(
                                     format!(
@@ -858,9 +1107,14 @@ async fn fetch_chunk_with_403_recovery(
 
                 if resp.status() == reqwest::StatusCode::FORBIDDEN && attempt == 0 {
                     log::warn!(
-                        "loopback proxy caught HTTP 403 mid-stream for {video_id} chunk {chunk_index}; transparently re-resolving"
+                        "loopback proxy caught HTTP 403 mid-stream for {video_id} chunk {chunk_index}; invalidating cache and transparently re-resolving"
                     );
-                    state.slots.write().unwrap().remove(video_id);
+                    state
+                        .slots
+                        .write()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(video_id);
+                    state.provider.invalidate_stream_cache(video_id);
                     continue;
                 }
 
@@ -891,10 +1145,11 @@ async fn fetch_chunk_with_403_recovery(
                     range_start + bytes.len() as u64
                 };
 
-                // Atomically persist chunk with SHA-256 integrity hash & LRU eviction.
+                // Atomically persist chunk with SHA-256 integrity hash & LRU eviction off Tokio workers.
                 let _ = state
                     .chunks
-                    .write_chunk(video_id, itag, chunk_index, &bytes, final_total);
+                    .write_chunk_async(video_id, itag, chunk_index, bytes.clone(), final_total)
+                    .await;
 
                 return Ok((bytes, final_total));
             }

@@ -36,13 +36,13 @@ impl EjsMemoCache {
     /// and promoting hits back into L1.
     pub fn get(&self, player_hash: &str, raw_n: &str) -> Option<String> {
         let key = (player_hash.to_owned(), raw_n.to_owned());
-        if let Some(hit) = self.mem.lock().unwrap().get(&key).cloned() {
+        if let Some(hit) = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
             return Some(hit);
         }
         if let Some(db) = &self.sqlite
             && let Ok(Some(hit)) = db.transient().get_ejs_memo(player_hash, raw_n)
         {
-            self.mem.lock().unwrap().insert(key, hit.clone());
+            self.mem.lock().unwrap_or_else(|e| e.into_inner()).insert(key, hit.clone());
             return Some(hit);
         }
         None
@@ -56,7 +56,7 @@ impl EjsMemoCache {
         solved_n: &str,
         ast_meta_json: Option<&str>,
     ) {
-        self.mem.lock().unwrap().insert(
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).insert(
             (player_hash.to_owned(), raw_n.to_owned()),
             solved_n.to_owned(),
         );
@@ -68,7 +68,7 @@ impl EjsMemoCache {
     }
 
     pub fn clear(&self) {
-        self.mem.lock().unwrap().clear();
+        self.mem.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if let Some(db) = &self.sqlite {
             let _ = db.transient().clear_ejs_memo();
         }

@@ -90,7 +90,7 @@ impl QuickJsRuntime {
     }
 
     fn dispatch(&self, mut job: WorkerJob) -> CoreResult<()> {
-        let mut guard = self.worker.lock().unwrap();
+        let mut guard = self.worker.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tx) = guard.as_ref() {
             match tx.send(job) {
                 Ok(()) => return Ok(()),
@@ -409,6 +409,49 @@ impl DenoSidecarRuntime {
             wrapper_js.to_owned(),
         ]
     }
+
+    fn build_stdin_sandbox_args() -> [&'static str; 5] {
+        ["eval", "--no-prompt", "--no-remote", "--no-npm", "-"]
+    }
+
+    /// Executes `script` inside a zero-privilege `deno eval` child process, piping the script
+    /// over stdin (avoiding OS `ARG_MAX` limits) and enforcing `.kill_on_drop(true)` so timed-out
+    /// processes are terminated immediately rather than orphaned.
+    async fn run_deno_stdin(&self, script: String) -> CoreResult<std::process::Output> {
+        use tokio::io::AsyncWriteExt;
+
+        let deno_bin = self.deno_binary.clone();
+        let fut = async move {
+            let mut child = tokio::process::Command::new(&deno_bin)
+                .args(Self::build_stdin_sandbox_args())
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .map_err(|e| CoreError::Solver(format!("failed to spawn deno sidecar: {e}")))?;
+
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(script.as_bytes())
+                    .await
+                    .map_err(|e| CoreError::Solver(format!("failed to write deno stdin: {e}")))?;
+                stdin
+                    .shutdown()
+                    .await
+                    .map_err(|e| CoreError::Solver(format!("failed to close deno stdin: {e}")))?;
+            }
+
+            child
+                .wait_with_output()
+                .await
+                .map_err(|e| CoreError::Solver(format!("deno sidecar wait error: {e}")))
+        };
+
+        tokio::time::timeout(self.timeout, fut)
+            .await
+            .map_err(|_| CoreError::Solver("deno sidecar timed out".to_owned()))?
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -424,7 +467,8 @@ impl JsRuntime for DenoSidecarRuntime {
         n_param: Option<String>,
         sig_param: Option<String>,
     ) -> CoreResult<SolvedChallenge> {
-        let source = fs::read_to_string(script_path)
+        let source = tokio::fs::read_to_string(script_path)
+            .await
             .map_err(|e| CoreError::Solver(format!("read solver script: {e}")))?;
         let req_json = serde_json::json!({
             "n": n_param,
@@ -434,24 +478,7 @@ impl JsRuntime for DenoSidecarRuntime {
         let wrapper = format!(
             "{source}\nconst __req = {req_json};\nconst __out = {{\n  n_param: __req.n !== null ? String(solveN(__req.n)) : null,\n  sig_param: __req.sig !== null ? String(solveSig(__req.sig)) : null,\n}};\nconsole.log(JSON.stringify(__out));"
         );
-        let args = Self::build_sandbox_args(&wrapper);
-
-        let deno_bin = self.deno_binary.clone();
-        let output = tokio::time::timeout(
-            self.timeout,
-            tokio::task::spawn_blocking(move || {
-                std::process::Command::new(&deno_bin)
-                    .args(&args)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .output()
-            }),
-        )
-        .await
-        .map_err(|_| CoreError::Solver("deno sidecar timed out".to_owned()))?
-        .map_err(|e| CoreError::Solver(format!("deno sidecar task join error: {e}")))?
-        .map_err(|e| CoreError::Solver(format!("failed to spawn deno sidecar: {e}")))?;
+        let output = self.run_deno_stdin(wrapper).await?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -489,30 +516,15 @@ impl JsRuntime for DenoSidecarRuntime {
         input_json: &str,
         _preprocess_mode: bool,
     ) -> CoreResult<EjsOutput> {
-        let source = fs::read_to_string(bundle_path)
+        let source = tokio::fs::read_to_string(bundle_path)
+            .await
             .map_err(|e| CoreError::Solver(format!("read solver bundle: {e}")))?;
         let wrapper = format!(
             "{source}\nconst __in = JSON.parse({input_json_str});\nconsole.log(JSON.stringify(jsc(__in)));",
             input_json_str = serde_json::to_string(input_json)
                 .map_err(|e| CoreError::Solver(format!("quote jsc input: {e}")))?
         );
-        let args = Self::build_sandbox_args(&wrapper);
-        let deno_bin = self.deno_binary.clone();
-        let output = tokio::time::timeout(
-            self.timeout,
-            tokio::task::spawn_blocking(move || {
-                std::process::Command::new(&deno_bin)
-                    .args(&args)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .output()
-            }),
-        )
-        .await
-        .map_err(|_| CoreError::Solver("deno sidecar timed out".to_owned()))?
-        .map_err(|e| CoreError::Solver(format!("deno sidecar task join error: {e}")))?
-        .map_err(|e| CoreError::Solver(format!("failed to spawn deno sidecar: {e}")))?;
+        let output = self.run_deno_stdin(wrapper).await?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);

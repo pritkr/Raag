@@ -21,7 +21,7 @@ impl TransientCacheRepo {
     }
 
     pub fn set_kv(&self, key: &str, value: &str) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO kv_store (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -32,7 +32,7 @@ impl TransientCacheRepo {
     }
 
     pub fn get_kv(&self, key: &str) -> CoreResult<Option<String>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row(
             "SELECT value FROM kv_store WHERE key = ?1",
             params![key],
@@ -43,7 +43,7 @@ impl TransientCacheRepo {
     }
 
     pub fn get_metadata(&self, key: &str, now_unix_secs: u64) -> CoreResult<Option<(String, bool)>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let row: Option<(String, i64, i64)> = conn
             .query_row(
                 "SELECT payload_json, updated_at, ttl_secs FROM metadata_cache WHERE cache_key = ?1",
@@ -67,7 +67,7 @@ impl TransientCacheRepo {
         ttl_secs: u64,
         now_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO metadata_cache (cache_key, payload_json, updated_at, ttl_secs)
              VALUES (?1, ?2, ?3, ?4)
@@ -82,7 +82,7 @@ impl TransientCacheRepo {
     }
 
     pub fn evict_metadata(&self, key: &str) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "DELETE FROM metadata_cache WHERE cache_key = ?1",
             params![key],
@@ -102,7 +102,7 @@ impl TransientCacheRepo {
         sha256_hex: &str,
         now_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO audio_chunks (video_id, itag, chunk_index, byte_len, total_len, sha256_hex, last_accessed)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -132,7 +132,7 @@ impl TransientCacheRepo {
         chunk_index: u64,
         now_unix_secs: u64,
     ) -> CoreResult<Option<(u64, u64, String)>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let row: Option<(i64, i64, String)> = conn
             .query_row(
                 "SELECT byte_len, total_len, sha256_hex FROM audio_chunks
@@ -154,7 +154,7 @@ impl TransientCacheRepo {
     }
 
     pub fn known_total_len(&self, video_id: &str, itag: u32) -> CoreResult<Option<u64>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let total: Option<i64> = conn
             .query_row(
                 "SELECT total_len FROM audio_chunks WHERE video_id = ?1 AND itag = ?2 AND total_len > 0 LIMIT 1",
@@ -167,7 +167,7 @@ impl TransientCacheRepo {
     }
 
     pub fn delete_chunk_meta(&self, video_id: &str, itag: u32, chunk_index: u64) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "DELETE FROM audio_chunks WHERE video_id = ?1 AND itag = ?2 AND chunk_index = ?3",
             params![video_id, itag, chunk_index as i64],
@@ -178,7 +178,7 @@ impl TransientCacheRepo {
 
     /// Returns oldest chunks `(video_id, itag, chunk_index)` to evict until under `max_bytes`.
     pub fn lru_chunks_over_limit(&self, max_bytes: u64) -> CoreResult<Vec<(String, u32, u64)>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let total: i64 = conn
             .query_row(
                 "SELECT COALESCE(SUM(byte_len), 0) FROM audio_chunks",
@@ -220,14 +220,14 @@ impl TransientCacheRepo {
     }
 
     pub fn clear_audio_chunk_rows(&self) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute("DELETE FROM audio_chunks", [])
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
         Ok(())
     }
 
     pub fn get_ejs_memo(&self, player_hash: &str, raw_n: &str) -> CoreResult<Option<String>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row(
             "SELECT solved_n FROM ejs_memo_cache WHERE player_hash = ?1 AND raw_n = ?2",
             params![player_hash, raw_n],
@@ -245,7 +245,7 @@ impl TransientCacheRepo {
         ast_meta_json: Option<&str>,
         now_unix_secs: u64,
     ) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO ejs_memo_cache (player_hash, raw_n, solved_n, ast_meta_json, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -266,14 +266,14 @@ impl TransientCacheRepo {
     }
 
     pub fn clear_ejs_memo(&self) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute("DELETE FROM ejs_memo_cache", [])
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
         Ok(())
     }
 
     pub fn stats(&self) -> CoreResult<CacheStats> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let (audio_chunk_bytes, audio_chunk_count): (i64, i64) = conn
             .query_row(
                 "SELECT COALESCE(SUM(byte_len), 0), COUNT(*) FROM audio_chunks",
@@ -295,7 +295,7 @@ impl TransientCacheRepo {
     }
 
     pub fn clear_all_caches(&self) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute_batch(
             "DELETE FROM metadata_cache WHERE cache_key NOT LIKE 'settings:%' AND cache_key NOT LIKE 'library:%'; DELETE FROM audio_chunks;",
         )

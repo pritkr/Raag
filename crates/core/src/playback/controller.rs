@@ -30,11 +30,12 @@ pub struct PlaybackController {
     lyrics: Arc<dyn LyricsProvider>,
     sponsorblock: Arc<dyn resonance_contract::SponsorBlockProvider>,
     bus: EventBus,
-    play_generation: AtomicU64,
+    play_generation: Arc<AtomicU64>,
     pause_epoch: AtomicU64,
     last_now_playing_sync_ms: AtomicU64,
     last_resume_persist_ms: AtomicU64,
-    fsm: Mutex<PlaybackFsm>,
+    load_lock: Mutex<()>,
+    fsm: Arc<Mutex<PlaybackFsm>>,
 }
 
 impl PlaybackController {
@@ -58,11 +59,12 @@ impl PlaybackController {
             lyrics,
             sponsorblock,
             bus,
-            play_generation: AtomicU64::new(0),
+            play_generation: Arc::new(AtomicU64::new(0)),
             pause_epoch: AtomicU64::new(0),
             last_now_playing_sync_ms: AtomicU64::new(0),
             last_resume_persist_ms: AtomicU64::new(0),
-            fsm: Mutex::new(PlaybackFsm::from_restored_queue(restored_queue)),
+            load_lock: Mutex::new(()),
+            fsm: Arc::new(Mutex::new(PlaybackFsm::from_restored_queue(restored_queue))),
         }
     }
 
@@ -182,7 +184,8 @@ impl PlaybackController {
             let was_playing = fsm.snapshot.state.is_playing();
             match QueueManager::remove(&mut fsm.snapshot.queue, index) {
                 Some(None) => {
-                    self.play_generation.fetch_add(1, Ordering::SeqCst);
+                    let new_gen = self.play_generation.fetch_add(1, Ordering::SeqCst) + 1;
+                    self.audio.set_active_generation(new_gen);
                     self.proxy.advance_generation();
                     fsm.clear_to_idle();
                     should_stop_audio = true;
@@ -195,7 +198,8 @@ impl PlaybackController {
                     if was_playing {
                         should_reload_active = true;
                     } else {
-                        self.play_generation.fetch_add(1, Ordering::SeqCst);
+                        let new_gen = self.play_generation.fetch_add(1, Ordering::SeqCst) + 1;
+                        self.audio.set_active_generation(new_gen);
                         self.proxy.advance_generation();
                         should_stop_audio = true;
                     }
@@ -208,15 +212,20 @@ impl PlaybackController {
             return self.load_and_play_current(0).await;
         }
         if should_stop_audio {
+            let _load_guard = self.load_lock.lock().await;
             let _ = self.audio.stop().await;
         }
         Ok(())
     }
 
     pub async fn clear_queue(&self) -> CoreResult<()> {
-        self.play_generation.fetch_add(1, Ordering::SeqCst);
+        let new_gen = self.play_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.audio.set_active_generation(new_gen);
         self.proxy.advance_generation();
-        let _ = self.audio.stop().await;
+        {
+            let _load_guard = self.load_lock.lock().await;
+            let _ = self.audio.stop().await;
+        }
         let mut fsm = self.fsm.lock().await;
         fsm.clear_to_idle();
         self.publish_and_persist(&fsm);
@@ -449,89 +458,94 @@ impl PlaybackController {
             }
         };
 
-        if self.play_generation.load(Ordering::SeqCst) != my_gen {
-            return Ok(());
-        }
-
-        if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
-            let mut fsm = self.fsm.lock().await;
-            if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                fsm.codec_badge = codec_badge;
-                fsm.snapshot.duration_ms = duration_ms;
-                fsm.snapshot.active_proxy_url = None;
-                fsm.enter_paused();
-                self.publish_and_persist(&fsm);
-            }
-            return Ok(());
-        }
-
         {
-            let mut fsm = self.fsm.lock().await;
-            fsm.codec_badge = codec_badge;
-            fsm.enter_buffering(proxy_url.clone(), duration_ms, offline_used);
-            self.publish_and_persist(&fsm);
-        }
+            let _load_guard = self.load_lock.lock().await;
 
-        let meta = NowPlayingMetadata {
-            track_id: track.id.clone(),
-            title: track.title.clone(),
-            artist: track.artist_display(),
-            album: track.album.as_ref().map(|a| a.title.clone()),
-            artwork_url: track.artwork_url.clone(),
-            duration_ms,
-        };
-
-        if let Err(e) = self.audio.load_and_play(&proxy_url, meta.clone()).await {
             if self.play_generation.load(Ordering::SeqCst) != my_gen {
                 return Ok(());
             }
-            let mut fsm = self.fsm.lock().await;
-            fsm.enter_error(e.to_string());
-            self.publish_and_persist(&fsm);
-            return Err(e);
-        }
 
-        if self.play_generation.load(Ordering::SeqCst) != my_gen {
-            let queue_empty = self.fsm.lock().await.snapshot.current_track.is_none();
-            if queue_empty {
-                let _ = self.audio.stop().await;
-            }
-            return Ok(());
-        }
-
-        if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
-            let _ = self.audio.pause().await;
-            let mut fsm = self.fsm.lock().await;
-            if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                fsm.enter_paused();
-                self.publish_and_persist(&fsm);
-            }
-            return Ok(());
-        }
-
-        if resume_ms > 0 {
-            let _ = self.audio.seek_ms(resume_ms).await;
-        }
-
-        self.audio.update_now_playing(meta, true, resume_ms).await;
-
-        let _ = self.cache.record_history(&HistoryEntry {
-            track: track.clone(),
-            played_at_unix_secs: unix_secs(),
-        });
-
-        {
-            let mut fsm = self.fsm.lock().await;
-            if self.play_generation.load(Ordering::SeqCst) != my_gen {
-                return Ok(());
-            }
             if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
-                fsm.enter_paused();
-                self.publish_and_persist(&fsm);
+                let mut fsm = self.fsm.lock().await;
+                if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                    fsm.codec_badge = codec_badge;
+                    fsm.snapshot.duration_ms = duration_ms;
+                    fsm.snapshot.active_proxy_url = None;
+                    fsm.enter_paused();
+                    self.publish_and_persist(&fsm);
+                }
                 return Ok(());
             }
-            fsm.enter_playing();
-            self.publish_and_persist(&fsm);
+
+            {
+                let mut fsm = self.fsm.lock().await;
+                fsm.codec_badge = codec_badge;
+                fsm.enter_buffering(proxy_url.clone(), duration_ms, offline_used);
+                self.publish_and_persist(&fsm);
+            }
+
+            let meta = NowPlayingMetadata {
+                track_id: track.id.clone(),
+                title: track.title.clone(),
+                artist: track.artist_display(),
+                album: track.album.as_ref().map(|a| a.title.clone()),
+                artwork_url: track.artwork_url.clone(),
+                duration_ms,
+            };
+
+            self.audio.set_active_generation(my_gen);
+            if let Err(e) = self.audio.load_and_play(&proxy_url, meta.clone()).await {
+                if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                    return Ok(());
+                }
+                let mut fsm = self.fsm.lock().await;
+                fsm.enter_error(e.to_string());
+                self.publish_and_persist(&fsm);
+                return Err(e);
+            }
+
+            if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                let queue_empty = self.fsm.lock().await.snapshot.current_track.is_none();
+                if queue_empty {
+                    let _ = self.audio.stop().await;
+                }
+                return Ok(());
+            }
+
+            if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
+                let _ = self.audio.pause().await;
+                let mut fsm = self.fsm.lock().await;
+                if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                    fsm.enter_paused();
+                    self.publish_and_persist(&fsm);
+                }
+                return Ok(());
+            }
+
+            if resume_ms > 0 {
+                let _ = self.audio.seek_ms(resume_ms).await;
+            }
+
+            self.audio.update_now_playing(meta, true, resume_ms).await;
+
+            let _ = self.cache.record_history(&HistoryEntry {
+                track: track.clone(),
+                played_at_unix_secs: unix_secs(),
+            });
+
+            {
+                let mut fsm = self.fsm.lock().await;
+                if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                    return Ok(());
+                }
+                if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
+                    fsm.enter_paused();
+                    self.publish_and_persist(&fsm);
+                    return Ok(());
+                }
+                fsm.enter_playing();
+                self.publish_and_persist(&fsm);
+            }
         }
 
         // Fetch lyrics and SponsorBlock segments asynchronously without blocking playback start.
@@ -590,21 +604,32 @@ impl PlaybackController {
         });
 
         if !is_local_track {
-            let segs = sb_provider
-                .fetch_segments(&track.id)
-                .await
-                .unwrap_or_default();
-            if !segs.is_empty() {
-                let mut fsm = self.fsm.lock().await;
-                if fsm
-                    .snapshot
-                    .current_track
-                    .as_ref()
-                    .is_some_and(|t| t.id == track.id)
-                {
-                    fsm.sponsor_segments = segs;
+            let fsm_ref = Arc::clone(&self.fsm);
+            let gen_ref = Arc::clone(&self.play_generation);
+            let track_id = track.id.clone();
+            let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+            tokio::spawn(async move {
+                let segs = sb_provider
+                    .fetch_segments(&track_id)
+                    .await
+                    .unwrap_or_default();
+                if !segs.is_empty() && gen_ref.load(Ordering::SeqCst) == my_gen {
+                    let mut fsm = fsm_ref.lock().await;
+                    if gen_ref.load(Ordering::SeqCst) == my_gen
+                        && fsm
+                            .snapshot
+                            .current_track
+                            .as_ref()
+                            .is_some_and(|t| t.id == track_id)
+                    {
+                        fsm.sponsor_segments = segs;
+                    }
                 }
-            }
+                let _ = done_tx.send(());
+            });
+            // Brief grace window so cached/in-memory providers finish synchronously while slow
+            // network requests never block track startup.
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(15), done_rx).await;
         }
 
         Ok(())

@@ -50,6 +50,8 @@ impl SqliteCacheStore {
         let conn = Connection::open(&db_path)
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
 
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
         conn.pragma_update(None, "synchronous", "NORMAL")

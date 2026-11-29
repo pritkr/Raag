@@ -128,7 +128,7 @@ impl RemoteConfigSyncService {
     }
 
     pub fn status(&self) -> RemoteConfigStatus {
-        self.status.read().unwrap().clone()
+        self.status.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Synchronously loads the last verified cached `ClientMatrix` from `cache_dir/remote_config/`
@@ -140,13 +140,13 @@ impl RemoteConfigSyncService {
             && let Ok(matrix) = serde_json::from_str::<ClientMatrix>(&raw)
             && validate_matrix_invariants(&matrix).is_ok()
         {
-            let mut st = self.status.write().unwrap();
+            let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
             st.matrix_revision = matrix.updated_at_unix_secs;
             st.matrix_source = matrix.source.clone();
             return Ok(matrix);
         }
         let embedded = ClientMatrix::embedded_default()?;
-        let mut st = self.status.write().unwrap();
+        let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
         st.matrix_revision = embedded.updated_at_unix_secs;
         st.matrix_source = embedded.source.clone();
         Ok(embedded)
@@ -222,7 +222,7 @@ impl RemoteConfigSyncService {
             now,
         );
 
-        let mut st = self.status.write().unwrap();
+        let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
         st.matrix_revision = remote_matrix.updated_at_unix_secs;
         st.matrix_source = remote_matrix.source.clone();
         st.signature_verified = true;
@@ -314,7 +314,7 @@ impl RemoteConfigSyncService {
             now,
         );
 
-        let mut st = self.status.write().unwrap();
+        let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
         st.solver_bundle_version = remote_manifest.bundle_version.clone();
         st.signature_verified = true;
         st.last_sync_unix_secs = Some(now);

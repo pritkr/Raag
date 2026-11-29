@@ -140,14 +140,14 @@ impl StaticPoTokenProvider {
     }
 
     pub fn set(&self, token: Option<PoToken>) {
-        *self.token.write().unwrap() = token;
+        *self.token.write().unwrap_or_else(|e| e.into_inner()) = token;
     }
 }
 
 #[async_trait]
 impl PoTokenProvider for StaticPoTokenProvider {
     async fn mint_token(&self, _req: &PoTokenRequest) -> Result<PoToken, PoTokenError> {
-        let guard = self.token.read().unwrap();
+        let guard = self.token.read().unwrap_or_else(|e| e.into_inner());
         let Some(tok) = guard.as_ref() else {
             return Err(PoTokenError::Unavailable(
                 "static po token not configured".to_owned(),
@@ -162,7 +162,7 @@ impl PoTokenProvider for StaticPoTokenProvider {
     }
 
     fn invalidate(&self, scope: PoTokenScope) {
-        let mut guard = self.token.write().unwrap();
+        let mut guard = self.token.write().unwrap_or_else(|e| e.into_inner());
         if guard.as_ref().is_some_and(|t| t.scope == scope) {
             *guard = None;
         }

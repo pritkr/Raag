@@ -76,7 +76,7 @@ mod host {
                     loop {
                         std::thread::sleep(Duration::from_millis(200));
                         let now = Instant::now();
-                        let mut guard = state_bg.lock().unwrap();
+                        let mut guard = state_bg.lock().unwrap_or_else(|e| e.into_inner());
                         let Some(clock) = guard.as_mut() else {
                             continue;
                         };
@@ -145,7 +145,7 @@ mod host {
         }
 
         fn command(&self, command: AudioCommand, events: &AudioSink) {
-            let mut guard = self.state.lock().unwrap();
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             match command {
                 AudioCommand::Open { id, src, settings } => {
                     let duration_ms = Self::lookup_duration_ms(&src);
@@ -1019,12 +1019,12 @@ mod host {
 
         let resp = match (method, path.as_str()) {
             (Method::GET, "/api/nsh/tree") => {
-                let mut st = state.lock().unwrap();
+                let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                 json_response(StatusCode::OK, &st.snapshot())
             }
             (Method::POST, "/api/nsh/press") => {
                 if let Ok(p) = serde_json::from_slice::<PressReq>(&body_bytes) {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     let lx = p.x.unwrap_or(8.0);
                     let ly = p.y.unwrap_or(8.0);
                     let (ox, oy) = st.scene.page_origin(p.id);
@@ -1091,7 +1091,7 @@ mod host {
             }
             (Method::POST, "/api/nsh/focus") => {
                 if let Ok(p) = serde_json::from_slice::<PressReq>(&body_bytes) {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     st.control
                         .dispatch_event(p.id, EventKind::Focus, EventPayload::None);
                     st.sync_flush();
@@ -1105,7 +1105,7 @@ mod host {
             }
             (Method::POST, "/api/nsh/input") => {
                 if let Ok(inp) = serde_json::from_slice::<InputReq>(&body_bytes) {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     let count = if let Some(n) = st.scene.nodes.get_mut(&inp.id) {
                         n.input_count += 1;
                         n.input_value = inp.text.clone();
@@ -1132,7 +1132,7 @@ mod host {
             }
             (Method::POST, "/api/nsh/submit") => {
                 if let Ok(inp) = serde_json::from_slice::<InputReq>(&body_bytes) {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     let count = st
                         .scene
                         .nodes
@@ -1158,7 +1158,7 @@ mod host {
             }
             (Method::POST, "/api/nsh/scroll") => {
                 if let Ok(sc) = serde_json::from_slice::<ScrollReq>(&body_bytes) {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     let applied = if let Some(n) = st.scene.nodes.get_mut(&sc.id) {
                         n.scroll_offset = Point::new(Points(sc.x), Points(sc.y));
                         n.scroll_applied += 1;
@@ -1179,7 +1179,7 @@ mod host {
             }
             (Method::POST, "/api/nsh/config") => {
                 if let Ok(cfg) = serde_json::from_slice::<ConfigReq>(&body_bytes) {
-                    let mut st = state.lock().unwrap();
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(d) = cfg.device {
                         st.scene.device = d;
                     }

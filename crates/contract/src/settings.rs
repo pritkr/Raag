@@ -100,6 +100,15 @@ pub struct SettingsV1 {
     pub atr_watchtime_sync: bool,
     pub update_channel: String,        // "stable" | "beta"
     pub local_music_dirs: Vec<String>, // persisted folder roots (consumed by W2C)
+    pub appearance_preset: String,
+    pub startup_screen: String,
+    pub lyrics_romanization: bool,
+    pub lyrics_translation: bool,
+    pub lyrics_target_lang: String,
+    pub lyrics_style: String,
+    pub lyrics_text_size_pct: u16,
+    pub lyrics_line_weight: String,
+    pub lyrics_blur_inactive: bool,
 }
 
 impl Default for SettingsV1 {
@@ -128,6 +137,15 @@ impl Default for SettingsV1 {
             atr_watchtime_sync: true,
             update_channel: "stable".into(),
             local_music_dirs: Vec::new(),
+            appearance_preset: "raag-ambient".into(),
+            startup_screen: "Home".into(),
+            lyrics_romanization: false,
+            lyrics_translation: false,
+            lyrics_target_lang: "English".into(),
+            lyrics_style: "Default".into(),
+            lyrics_text_size_pct: 100,
+            lyrics_line_weight: "Semibold".into(),
+            lyrics_blur_inactive: true,
         }
     }
 }

@@ -56,6 +56,8 @@ class PlaybackForegroundService : MediaLibraryService() {
     @Volatile
     private var currentGeneration: Long = 0L
 
+    private var lastAppliedMetadataKey: String? = null
+
     private val progressHandler = Handler(Looper.getMainLooper())
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -339,6 +341,7 @@ class PlaybackForegroundService : MediaLibraryService() {
         currentGeneration = generation
 
         val metadata = buildMediaMetadata(title, artist, album, artworkUrl)
+        lastAppliedMetadataKey = metadataKey(title, artist, album, artworkUrl)
         val item = MediaItem.Builder()
             .setUri(uri)
             .setMediaMetadata(metadata)
@@ -360,6 +363,7 @@ class PlaybackForegroundService : MediaLibraryService() {
 
     fun stopPlayback() {
         stopProgressTicker()
+        lastAppliedMetadataKey = null
         player?.stop()
         player?.clearMediaItems()
     }
@@ -433,25 +437,33 @@ class PlaybackForegroundService : MediaLibraryService() {
         album: String?,
         artworkUrl: String?,
         playing: Boolean,
-        positionMs: Long,
+        @Suppress("UNUSED_PARAMETER") positionMs: Long,
     ) {
         val exo = player ?: return
+        val key = metadataKey(title, artist, album, artworkUrl)
         val current = exo.currentMediaItem
-        if (current != null) {
+        if (current != null && key != lastAppliedMetadataKey) {
+            lastAppliedMetadataKey = key
             val updated = current.buildUpon()
                 .setMediaMetadata(buildMediaMetadata(title, artist, album, artworkUrl))
                 .build()
             exo.replaceMediaItem(exo.currentMediaItemIndex, updated)
         }
-        if (kotlin.math.abs(exo.currentPosition - positionMs) > 1500L) {
-            exo.seekTo(positionMs.coerceAtLeast(0L))
-        }
-        if (playing && !exo.isPlaying) {
+        // Do not call exo.seekTo() here: PlaybackController drives explicit seeks via seekToMs(),
+        // whereas updateNowPlayingMetadata is invoked periodically from progress telemetry.
+        if (playing && !exo.isPlaying && exo.playbackState == Player.STATE_READY) {
             exo.play()
         } else if (!playing && exo.isPlaying) {
             exo.pause()
         }
     }
+
+    private fun metadataKey(
+        title: String,
+        artist: String,
+        album: String?,
+        artworkUrl: String?,
+    ): String = "$title\u0000$artist\u0000${album.orEmpty()}\u0000${artworkUrl.orEmpty()}"
 
     private fun buildMediaMetadata(
         title: String,

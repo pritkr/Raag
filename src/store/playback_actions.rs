@@ -29,11 +29,18 @@ pub fn active_ambient_palette() -> AmbientPalette {
     })
 }
 
-/// Applies a background-extracted artwork palette and triggers reactive ambient cross-fade.
+/// Applies a background-extracted artwork palette and triggers reactive ambient cross-fade
+/// when it corresponds to the currently active track.
 pub fn apply_extracted_palette(track_id: &str, palette: AmbientPalette) {
     cache_extracted_palette(track_id, palette);
     playback_signal().update(|p| {
-        p.palette_revision = p.palette_revision.wrapping_add(1);
+        if p.player
+            .current_track
+            .as_ref()
+            .is_some_and(|t| t.id == track_id)
+        {
+            p.palette_revision = p.palette_revision.wrapping_add(1);
+        }
     });
 }
 
@@ -280,12 +287,13 @@ pub fn clear_queue() {
 }
 
 pub fn toggle_shuffle() {
+    let live = !is_fixture_mode();
     let mut enabled = false;
     playback_signal().update(|p| {
-        p.toggle_shuffle();
+        p.toggle_shuffle_with_mode(live);
         enabled = p.player.queue.shuffle;
     });
-    if !is_fixture_mode() {
+    if live {
         live_engine::dispatch(EngineCommand::SetShuffle(enabled));
     }
 }

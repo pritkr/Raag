@@ -37,28 +37,53 @@ pub struct NshAudioBus {
     pub control_rx: crossbeam_channel::Receiver<NshAudioControl>,
     telemetry_tx: Mutex<Option<UnboundedSender<AudioTelemetry>>>,
     control_waker: Mutex<Option<Waker>>,
+    active_generation: AtomicU64,
 }
 
 impl NshAudioBus {
     pub fn send_control(&self, cmd: NshAudioControl) {
         let _ = self.control_tx.send(cmd);
-        if let Some(w) = self.control_waker.lock().unwrap().take() {
+        if let Some(w) = self
+            .control_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             w.wake();
         }
     }
 
     pub fn wake_control(&self) {
-        if let Some(w) = self.control_waker.lock().unwrap().take() {
+        if let Some(w) = self
+            .control_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             w.wake();
         }
     }
 
+    pub fn set_active_generation(&self, generation: u64) {
+        self.active_generation.store(generation, Ordering::SeqCst);
+    }
+
+    pub fn active_generation(&self) -> Option<u64> {
+        let g = self.active_generation.load(Ordering::SeqCst);
+        (g > 0).then_some(g)
+    }
+
     pub fn attach_telemetry_sender(&self, tx: UnboundedSender<AudioTelemetry>) {
-        *self.telemetry_tx.lock().unwrap() = Some(tx);
+        *self.telemetry_tx.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
     }
 
     pub fn send_telemetry(&self, event: AudioTelemetry) {
-        if let Some(tx) = self.telemetry_tx.lock().unwrap().as_ref() {
+        if let Some(tx) = self
+            .telemetry_tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             let _ = tx.send(event);
         }
     }
@@ -74,6 +99,7 @@ pub fn nsh_audio_bus() -> &'static NshAudioBus {
             control_rx,
             telemetry_tx: Mutex::new(None),
             control_waker: Mutex::new(None),
+            active_generation: AtomicU64::new(0),
         }
     })
 }
@@ -366,10 +392,11 @@ pub fn mount_nsh_audio_driver() {
                     if let Ok(cmd) = bus.control_rx.try_recv() {
                         return Poll::Ready(Some(cmd));
                     }
-                    *bus.control_waker.lock().unwrap() = Some(cx.waker().clone());
+                    *bus.control_waker.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(cx.waker().clone());
                     // Re-check after registering waker to avoid missed wakeups.
                     if let Ok(cmd) = bus.control_rx.try_recv() {
-                        *bus.control_waker.lock().unwrap() = None;
+                        *bus.control_waker.lock().unwrap_or_else(|e| e.into_inner()) = None;
                         return Poll::Ready(Some(cmd));
                     }
                     Poll::Pending
@@ -391,10 +418,12 @@ pub fn mount_nsh_audio_driver() {
                         settings.rate = playback_speed.clamp(0.25, 3.0);
                         let player = audio_player(&proxy_url, settings);
                         player.play();
-                        let parsed_gen = parse_generation_from_url(&proxy_url);
+                        let synced_gen = bus
+                            .active_generation()
+                            .or_else(|| parse_generation_from_url(&proxy_url));
                         let waker = {
                             let mut state = driver_for_ctrl.borrow_mut();
-                            let generation = if let Some(g) = parsed_gen {
+                            let generation = if let Some(g) = synced_gen {
                                 state.next_generation = state.next_generation.max(g);
                                 g
                             } else {
@@ -575,7 +604,10 @@ impl NshAudioBackend {
     }
 
     pub fn take_control_receiver(&self) -> Option<UnboundedReceiver<NshAudioControl>> {
-        self.control_rx.lock().unwrap().take()
+        self.control_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     pub fn inject_command(&self, cmd: MediaCommand) {
@@ -583,11 +615,17 @@ impl NshAudioBackend {
     }
 
     pub fn active_stream_url(&self) -> Option<String> {
-        self.active_url.lock().unwrap().clone()
+        self.active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub fn last_metadata(&self) -> Option<NowPlayingMetadata> {
-        self.last_meta.lock().unwrap().clone()
+        self.last_meta
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     pub async fn set_playback_speed(&self, speed: f32) -> CoreResult<()> {
@@ -603,7 +641,12 @@ impl NshAudioBackend {
     fn emit_control(&self, cmd: NshAudioControl) {
         // Only buffer into the per-instance observer channel once a caller/test has taken
         // `control_rx`; otherwise production playback leaks unbounded messages in RAM.
-        if self.control_rx.lock().unwrap().is_none() {
+        if self
+            .control_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+        {
             let _ = self.control_tx.send(cmd.clone());
         }
         nsh_audio_bus().send_control(cmd);
@@ -618,9 +661,13 @@ impl Default for NshAudioBackend {
 
 #[async_trait]
 impl AudioBackend for NshAudioBackend {
+    fn set_active_generation(&self, generation: u64) {
+        nsh_audio_bus().set_active_generation(generation);
+    }
+
     async fn load_and_play(&self, proxy_url: &str, meta: NowPlayingMetadata) -> CoreResult<()> {
-        *self.active_url.lock().unwrap() = Some(proxy_url.to_owned());
-        *self.last_meta.lock().unwrap() = Some(meta.clone());
+        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy_url.to_owned());
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = Some(meta.clone());
         self.position_ms.store(0, Ordering::SeqCst);
         self.playing.store(true, Ordering::SeqCst);
         self.media_controls.sync_metadata(&meta);
@@ -638,8 +685,16 @@ impl AudioBackend for NshAudioBackend {
 
     async fn play(&self) -> CoreResult<()> {
         self.playing.store(true, Ordering::SeqCst);
-        let has_track =
-            self.active_url.lock().unwrap().is_some() || self.last_meta.lock().unwrap().is_some();
+        let has_track = self
+            .active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         self.media_controls
             .sync_playback(true, self.position_ms.load(Ordering::SeqCst), has_track);
         self.emit_control(NshAudioControl::Play);
@@ -648,8 +703,16 @@ impl AudioBackend for NshAudioBackend {
 
     async fn pause(&self) -> CoreResult<()> {
         self.playing.store(false, Ordering::SeqCst);
-        let has_track =
-            self.active_url.lock().unwrap().is_some() || self.last_meta.lock().unwrap().is_some();
+        let has_track = self
+            .active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         self.media_controls.sync_playback(
             false,
             self.position_ms.load(Ordering::SeqCst),
@@ -662,8 +725,8 @@ impl AudioBackend for NshAudioBackend {
     async fn stop(&self) -> CoreResult<()> {
         self.playing.store(false, Ordering::SeqCst);
         self.position_ms.store(0, Ordering::SeqCst);
-        *self.active_url.lock().unwrap() = None;
-        *self.last_meta.lock().unwrap() = None;
+        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.media_controls.sync_playback(false, 0, false);
         self.emit_control(NshAudioControl::Stop);
         Ok(())
@@ -671,8 +734,16 @@ impl AudioBackend for NshAudioBackend {
 
     async fn seek_ms(&self, position_ms: u64) -> CoreResult<()> {
         self.position_ms.store(position_ms, Ordering::SeqCst);
-        let has_track =
-            self.active_url.lock().unwrap().is_some() || self.last_meta.lock().unwrap().is_some();
+        let has_track = self
+            .active_url
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .last_meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some();
         self.media_controls.sync_playback(
             self.playing.load(Ordering::SeqCst),
             position_ms,
@@ -695,7 +766,7 @@ impl AudioBackend for NshAudioBackend {
     }
 
     async fn update_now_playing(&self, meta: NowPlayingMetadata, playing: bool, position_ms: u64) {
-        *self.last_meta.lock().unwrap() = Some(meta.clone());
+        *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = Some(meta.clone());
         self.playing.store(playing, Ordering::SeqCst);
         self.position_ms.store(position_ms, Ordering::SeqCst);
         self.media_controls.sync_metadata(&meta);
@@ -708,6 +779,9 @@ impl AudioBackend for NshAudioBackend {
     }
 
     fn take_telemetry_receiver(&self) -> Option<UnboundedReceiver<AudioTelemetry>> {
-        self.telemetry_rx.lock().unwrap().take()
+        self.telemetry_rx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 }

@@ -18,7 +18,7 @@ use super::library_slice::LibraryFilter;
 use super::ui_slice::AppTab;
 use super::{
     catalog_signal, is_fixture_mode, library_signal, mutations_signal, playback_signal, set_tab,
-    settings_signal, ui_signal,
+    settings_signal, sync_android_back_state, ui_signal,
 };
 
 // ── Catalog, Explore, Moods & Search ─────────────────────────────────────────
@@ -702,10 +702,12 @@ pub fn open_collection(
             browse_id: live_id,
         });
     }
+    sync_android_back_state();
 }
 
 pub fn close_collection() {
     catalog_signal().update(|c| c.close_collection());
+    sync_android_back_state();
 }
 
 pub fn collection_search_query() -> String {
@@ -913,6 +915,7 @@ pub fn open_artist_entity(channel_id: String) {
             channel_id,
         });
     }
+    sync_android_back_state();
 }
 
 pub fn open_album_entity(browse_id: String) {
@@ -978,6 +981,7 @@ pub fn open_album_entity(browse_id: String) {
             browse_id,
         });
     }
+    sync_android_back_state();
 }
 
 pub fn toggle_subscribe_artist(channel_id: String, subscribe: bool) {

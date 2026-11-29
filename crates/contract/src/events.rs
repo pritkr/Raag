@@ -104,7 +104,7 @@ pub struct EventBus {
 
 impl EventBus {
     pub fn new(capacity: usize) -> Self {
-        let (tx, _) = broadcast::channel(capacity.max(32));
+        let (tx, _) = broadcast::channel(capacity.max(256));
         Self { tx }
     }
 
@@ -119,6 +119,6 @@ impl EventBus {
 
 impl Default for EventBus {
     fn default() -> Self {
-        Self::new(256)
+        Self::new(1024)
     }
 }

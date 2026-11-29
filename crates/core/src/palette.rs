@@ -121,20 +121,30 @@ fn extracted_ids() -> &'static RwLock<HashSet<String>> {
     EXTRACTED_IDS.get_or_init(|| RwLock::new(HashSet::new()))
 }
 
+const MAX_PALETTE_CACHE_ENTRIES: usize = 2048;
+
 /// Returns `true` if real cover-art pixels/colors have already been extracted for `track_id`.
 pub fn has_extracted_palette(track_id: &str) -> bool {
     extracted_ids()
         .read()
-        .map(|g| g.contains(track_id))
-        .unwrap_or(false)
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(track_id)
 }
 
 /// Stores an externally extracted palette (for example from a background worker) in the cache.
 pub fn cache_extracted_palette(track_id: &str, palette: AmbientPalette) {
-    if let Ok(mut guard) = cache().write() {
+    {
+        let mut guard = cache().write().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= MAX_PALETTE_CACHE_ENTRIES && !guard.contains_key(track_id) {
+            guard.clear();
+        }
         guard.insert(track_id.to_owned(), palette);
     }
-    if let Ok(mut guard) = extracted_ids().write() {
+    {
+        let mut guard = extracted_ids().write().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= MAX_PALETTE_CACHE_ENTRIES && !guard.contains(track_id) {
+            guard.clear();
+        }
         guard.insert(track_id.to_owned());
     }
 }
@@ -153,10 +163,13 @@ pub fn palette_for_track_with_artwork(
     seed_text: &str,
     artwork_url: Option<&str>,
 ) -> AmbientPalette {
-    if let Ok(guard) = cache().read()
-        && let Some(hit) = guard.get(track_id)
+    if let Some(hit) = cache()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(track_id)
+        .copied()
     {
-        return *hit;
+        return hit;
     }
 
     if let Some(uri) = artwork_url
@@ -172,7 +185,11 @@ pub fn palette_for_track_with_artwork(
         hash = hash.wrapping_mul(1099511628211);
     }
     let palette = EDITORIAL_PALETTES[(hash as usize) % EDITORIAL_PALETTES.len()];
-    if let Ok(mut guard) = cache().write() {
+    {
+        let mut guard = cache().write().unwrap_or_else(|e| e.into_inner());
+        if guard.len() >= MAX_PALETTE_CACHE_ENTRIES && !guard.contains_key(track_id) {
+            guard.clear();
+        }
         guard.insert(track_id.to_owned(), palette);
     }
     palette
@@ -342,8 +359,11 @@ fn extract_and_cache_from_svg_str(track_id: &str, svg: &str) -> Option<AmbientPa
                 let chroma = max_c - min_c;
                 if chroma >= 14 {
                     // Weight gradient stop colors slightly higher than accent strokes.
+                    // Scan raw bytes to avoid UTF-8 char-boundary panics near multi-byte titles.
                     let prefix_start = i.saturating_sub(18);
-                    let is_stop = svg[prefix_start..i].contains("stop-color");
+                    let is_stop = bytes[prefix_start..i]
+                        .windows(b"stop-color".len())
+                        .any(|w| w == b"stop-color");
                     let reps = if is_stop { 4 } else { 1 };
                     for _ in 0..reps {
                         rgb_samples.extend_from_slice(&rgb);
@@ -559,17 +579,33 @@ fn decode_bmp_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
     let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs() as usize;
     let bpp = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
     let compression = u32::from_le_bytes([bytes[30], bytes[31], bytes[32], bytes[33]]);
-    if compression != 0 || (bpp != 24 && bpp != 32) || width == 0 || height == 0 || data_offset >= bytes.len() {
+    if compression != 0
+        || (bpp != 24 && bpp != 32)
+        || width == 0
+        || height == 0
+        || width > 16_384
+        || height > 16_384
+        || data_offset >= bytes.len()
+    {
         return None;
     }
     let bytes_per_px = bpp / 8;
-    let stride = (width * bytes_per_px).div_ceil(4) * 4;
+    let row_bytes = width.checked_mul(bytes_per_px)?;
+    let stride = row_bytes.div_ceil(4).checked_mul(4)?;
     let row_step = (height / 32).max(1);
     let col_step = (width / 32).max(1);
     let mut rgb = Vec::new();
     for y in (0..height).step_by(row_step) {
-        let row_start = data_offset.saturating_add(y.saturating_mul(stride));
-        if row_start + width * bytes_per_px > bytes.len() {
+        let Some(row_start) = y
+            .checked_mul(stride)
+            .and_then(|off| data_offset.checked_add(off))
+        else {
+            break;
+        };
+        let Some(row_end) = row_start.checked_add(row_bytes) else {
+            break;
+        };
+        if row_end > bytes.len() {
             break;
         }
         for x in (0..width).step_by(col_step) {
@@ -682,6 +718,9 @@ impl<'a> JpegBitReader<'a> {
         if n == 0 {
             return Some(0);
         }
+        if n > 16 {
+            return None;
+        }
         if self.bits < n {
             self.refill();
         }
@@ -718,7 +757,7 @@ impl<'a> JpegBitReader<'a> {
 }
 
 fn receive_extend(bits: u16, count: u8) -> i32 {
-    if count == 0 {
+    if count == 0 || count > 16 {
         return 0;
     }
     let vt = 1i32 << (count - 1);
@@ -898,15 +937,21 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
         }
         let mut comp_dc_avg = [0i32; 3];
         for &(cidx, td, ta) in &scan_comps {
+            if cidx >= dc_pred.len() || cidx >= comps.len() {
+                return None;
+            }
             let dc_tbl = dc_tables[td].as_ref()?;
             let ac_tbl = ac_tables[ta].as_ref()?;
             let (_, hs, vs, qid) = comps[cidx];
-            let blocks = (hs as usize).saturating_mul(vs as usize);
+            let blocks = (hs as usize).saturating_mul(vs as usize).min(16);
             let q = quant_dc[(qid as usize).min(3)];
             let mut sum_dc = 0i32;
 
             for _ in 0..blocks {
                 let s = br.decode_huff(dc_tbl)?;
+                if s > 16 {
+                    return None;
+                }
                 let diff = if s > 0 {
                     let bits = br.read_bits(s)?;
                     receive_extend(bits, s)
@@ -994,5 +1039,16 @@ mod tests {
             .expect("should parse SVG data URI colors");
         assert!(has_extracted_palette("unit-svg-test"));
         assert_ne!(pal.dark_accent, pal.dark_secondary);
+    }
+
+    #[test]
+    fn svg_and_jpeg_decoders_never_panic_on_multibyte_utf8_or_malformed_bytes() {
+        let utf8_svg = r##"<svg><text>日本語🎵ééééé</text><stop stop-color="#e63946"/><stop stop-color="#1d3557"/></svg>"##;
+        let pal = extract_and_cache_from_image_bytes("unit-utf8-svg", utf8_svg.as_bytes());
+        assert!(pal.is_some());
+
+        // Malformed JPEG with bogus header/entropy must cleanly return None without panic.
+        let bad_jpeg = [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x10, 0x00, 0x10, 0x03];
+        assert!(extract_and_cache_from_image_bytes("unit-bad-jpeg", &bad_jpeg).is_none());
     }
 }

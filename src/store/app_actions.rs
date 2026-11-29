@@ -22,7 +22,7 @@ use super::{
     all_library_songs, apply_nsh_appearance, cast_signal, catalog_signal, is_fixture_mode,
     local_media_signal, persist_settings_now, play_all_shuffled, play_queue, play_track,
     playback_signal, player_snapshot, rooms_signal, set_autoplay_radio, settings_signal,
-    toggle_play_pause, ui_signal, updater_signal,
+    sync_android_back_state, toggle_play_pause, ui_signal, updater_signal,
 };
 
 // ── UI & Navigation ──────────────────────────────────────────────────────────
@@ -36,6 +36,7 @@ pub fn set_tab(tab: AppTab) {
         catalog_signal().update(|c| c.clear_entity_routes());
     }
     ui_signal().update(|u| u.set_tab(tab));
+    sync_android_back_state();
 }
 
 pub fn can_go_back() -> bool {
@@ -53,19 +54,23 @@ pub fn go_back() {
         catalog_signal().update(|c| {
             let _ = c.go_back_entity();
         });
+        sync_android_back_state();
         return;
     }
     let at_home = ui_signal().with(|u| u.active_tab == AppTab::Home);
     let has_col = catalog_signal().with(|c| c.selected_collection.is_some());
     if at_home && has_col {
         catalog_signal().update(|c| c.selected_collection = None);
+        sync_android_back_state();
         return;
     }
     ui_signal().update(|u| u.go_back());
+    sync_android_back_state();
 }
 
 pub fn go_forward() {
     ui_signal().update(|u| u.go_forward());
+    sync_android_back_state();
 }
 
 pub fn sidebar_collapsed() -> bool {
@@ -116,6 +121,7 @@ pub fn open_settings_account() {
         u.settings_section = super::ui_slice::SettingsSection::Account;
         u.set_tab(AppTab::Settings);
     });
+    sync_android_back_state();
 }
 
 pub fn open_settings_shortcuts() {
@@ -126,6 +132,7 @@ pub fn open_settings_shortcuts() {
         u.settings_section = super::ui_slice::SettingsSection::KeyboardShortcuts;
         u.set_tab(AppTab::Settings);
     });
+    sync_android_back_state();
 }
 
 pub fn settings_search_query() -> String {
@@ -494,63 +501,45 @@ pub fn set_crossfade_ms(ms: u32) {
     persist_settings_now(true);
 }
 
-pub fn set_smart_shuffle(enabled: bool) {
-    settings_signal().update(|s| s.smart_shuffle = enabled);
-    set_status_banner(if enabled {
-        "Smart shuffle enabled"
-    } else {
-        "Smart shuffle disabled"
-    });
-}
-
-pub fn set_gapless_playback(enabled: bool) {
-    settings_signal().update(|s| s.gapless_playback = enabled);
-    set_status_banner(if enabled {
-        "Gapless playback enabled"
-    } else {
-        "Gapless playback disabled"
-    });
-}
-
-pub fn set_crossfade_on_skip(enabled: bool) {
-    settings_signal().update(|s| s.crossfade_on_skip = enabled);
-}
-
 pub fn set_startup_screen(screen: String) {
     settings_signal().update(|s| s.startup_screen = screen.clone());
+    persist_settings_now(true);
     set_status_banner(format!("Startup screen set to {screen}"));
-}
-
-pub fn set_close_to_tray(enabled: bool) {
-    settings_signal().update(|s| s.close_to_tray = enabled);
 }
 
 pub fn set_lyrics_romanization(enabled: bool) {
     settings_signal().update(|s| s.lyrics_romanization = enabled);
+    persist_settings_now(true);
 }
 
 pub fn set_lyrics_translation(enabled: bool) {
     settings_signal().update(|s| s.lyrics_translation = enabled);
+    persist_settings_now(true);
 }
 
 pub fn set_lyrics_target_lang(lang: String) {
     settings_signal().update(|s| s.lyrics_target_lang = lang);
+    persist_settings_now(true);
 }
 
 pub fn set_lyrics_style(style: String) {
     settings_signal().update(|s| s.lyrics_style = style);
+    persist_settings_now(true);
 }
 
 pub fn set_lyrics_text_size_pct(pct: u16) {
     settings_signal().update(|s| s.lyrics_text_size_pct = pct.clamp(75, 160));
+    persist_settings_now(true);
 }
 
 pub fn set_lyrics_line_weight(weight: String) {
     settings_signal().update(|s| s.lyrics_line_weight = weight);
+    persist_settings_now(true);
 }
 
 pub fn set_lyrics_blur_inactive(enabled: bool) {
     settings_signal().update(|s| s.lyrics_blur_inactive = enabled);
+    persist_settings_now(true);
 }
 
 pub fn lyrics_blur_inactive() -> bool {
@@ -1170,7 +1159,7 @@ pub fn cancel_update_download() {
         live_engine::dispatch(EngineCommand::CancelUpdateDownload);
     }
     updater_signal().update(|u| u.phase = UpdatePhase::Idle);
-    set_status_banner("Cancelled update download");
+    set_status_banner("Canceled update download");
 }
 
 pub fn open_release_url(url: String) {

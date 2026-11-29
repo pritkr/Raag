@@ -126,7 +126,12 @@ impl InnerTubeClient {
     }
 
     pub fn po_token_diagnostics(&self) -> PoTokenDiagnostics {
-        if let Some(provider) = self.po_token_provider.read().unwrap().as_ref() {
+        if let Some(provider) = self
+            .po_token_provider
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             provider.diagnostics()
         } else {
             PoTokenDiagnostics {
@@ -141,32 +146,60 @@ impl InnerTubeClient {
     }
 
     pub fn update_client_matrix(&self, matrix: ClientMatrix) {
-        *self.client_matrix.write().unwrap() = matrix;
+        *self
+            .client_matrix
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = matrix;
     }
 
     pub fn with_po_token_provider(self, provider: Arc<dyn PoTokenProvider>) -> Self {
-        *self.po_token_provider.write().unwrap() = Some(provider);
+        *self
+            .po_token_provider
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(provider);
         self
     }
 
     pub fn set_po_token_provider(&self, provider: Option<Arc<dyn PoTokenProvider>>) {
-        *self.po_token_provider.write().unwrap() = provider;
+        *self
+            .po_token_provider
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = provider;
     }
 
     pub fn invalidate_po_token(&self) {
-        if let Some(provider) = self.po_token_provider.read().unwrap().as_ref() {
+        if let Some(provider) = self
+            .po_token_provider
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             provider.invalidate(PoTokenScope::Gvs);
         }
     }
 
+    /// Evicts cached `StreamInfo` for `video_id` and invalidates the cached GVS PO token so
+    /// a subsequent `resolve_stream` after HTTP 403 always fetches a fresh signed URL.
+    pub fn invalidate_stream_cache(&self, video_id: &str) {
+        let _ = self.cache.evict_metadata(&format!("stream:{video_id}"));
+        self.invalidate_po_token();
+    }
+
     pub fn set_premium_account(&self, premium: bool) {
-        *self.is_premium_account.write().unwrap() = premium;
+        *self
+            .is_premium_account
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = premium;
     }
 
     pub fn account_tier(&self) -> AccountTier {
         if self.current_session().is_none() {
             AccountTier::Anonymous
-        } else if *self.is_premium_account.read().unwrap() {
+        } else if *self
+            .is_premium_account
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+        {
             AccountTier::PremiumSignedIn
         } else {
             AccountTier::FreeSignedIn
@@ -178,16 +211,23 @@ impl InnerTubeClient {
     }
 
     pub fn current_session(&self) -> Option<AuthSession> {
-        self.session.read().unwrap().clone()
+        self.session
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn session_epoch(&self) -> u64 {
+        self.session_epoch.load(Ordering::SeqCst)
     }
 
     pub(crate) fn session_with_epoch(&self) -> (u64, Option<AuthSession>) {
-        let guard = self.session.read().unwrap();
+        let guard = self.session.read().unwrap_or_else(|e| e.into_inner());
         (self.session_epoch.load(Ordering::SeqCst), guard.clone())
     }
 
     pub(crate) fn rotate_session_if_epoch(&self, expected_epoch: u64, updated: AuthSession) {
-        let mut guard = self.session.write().unwrap();
+        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
         if self.session_epoch.load(Ordering::SeqCst) == expected_epoch && guard.is_some() {
             let _ = self.auth_store.save_session(&updated);
             *guard = Some(updated);
@@ -195,7 +235,7 @@ impl InnerTubeClient {
     }
 
     pub(crate) fn sign_out_if_epoch(&self, expected_epoch: u64) -> CoreResult<()> {
-        let mut guard = self.session.write().unwrap();
+        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
         if self.session_epoch.load(Ordering::SeqCst) == expected_epoch {
             self.session_epoch.fetch_add(1, Ordering::SeqCst);
             self.auth_store.clear_session()?;
@@ -209,14 +249,14 @@ impl InnerTubeClient {
         if let Some(vd) = &session.visitor_data {
             self.persist_visitor_data(vd);
         }
-        let mut guard = self.session.write().unwrap();
+        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
         self.session_epoch.fetch_add(1, Ordering::SeqCst);
         *guard = Some(session);
         Ok(())
     }
 
     pub fn sign_out(&self) -> CoreResult<()> {
-        let mut guard = self.session.write().unwrap();
+        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
         self.session_epoch.fetch_add(1, Ordering::SeqCst);
         self.auth_store.clear_session()?;
         *guard = None;
@@ -224,13 +264,19 @@ impl InnerTubeClient {
     }
 
     pub fn set_player_solver(&self, player_hash: String, solver_js: String) {
-        *self.player_solver_js.write().unwrap() = Some((player_hash, solver_js));
+        *self
+            .player_solver_js
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some((player_hash, solver_js));
     }
 
     /// Attaches a live [`PlayerScriptFetcher`] so `WEB_REMIX` ciphered and `n`-throttled streams
     /// automatically discover, cache, and evaluate `base.js` via `QuickJsSolver`.
     pub fn set_player_fetcher(&self, fetcher: Arc<PlayerScriptFetcher>) {
-        *self.player_fetcher.write().unwrap() = Some(fetcher);
+        *self
+            .player_fetcher
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(fetcher);
     }
 
     pub fn with_player_fetcher(self, fetcher: Arc<PlayerScriptFetcher>) -> Self {
@@ -241,7 +287,11 @@ impl InnerTubeClient {
     /// Pre-warms the active YouTube `base.js` script on disk in the background so first ciphered
     /// playback avoids discovery latency.
     pub async fn warm_player_solver(&self) -> CoreResult<()> {
-        let fetcher = self.player_fetcher.read().unwrap().clone();
+        let fetcher = self
+            .player_fetcher
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let Some(fetcher) = fetcher else {
             return Ok(());
         };
@@ -250,18 +300,24 @@ impl InnerTubeClient {
     }
 
     pub fn set_api_base_override(&self, base: Option<String>) {
-        *self.api_base_override.write().unwrap() = base;
+        *self
+            .api_base_override
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = base;
     }
 
     pub fn current_visitor_data(&self) -> Option<String> {
-        self.visitor_data.read().unwrap().clone()
+        self.visitor_data
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     fn persist_visitor_data(&self, vd: &str) {
         if vd.is_empty() {
             return;
         }
-        let mut guard = self.visitor_data.write().unwrap();
+        let mut guard = self.visitor_data.write().unwrap_or_else(|e| e.into_inner());
         if guard.as_deref() != Some(vd) {
             *guard = Some(vd.to_owned());
             let _ = self.cache.set_visitor_data(vd);
@@ -283,7 +339,7 @@ impl InnerTubeClient {
         let base = self
             .api_base_override
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
             .unwrap_or_else(|| client.api_base.to_owned());
         let url = format!("{base}/{endpoint}?prettyPrint=false");
@@ -379,7 +435,7 @@ impl InnerTubeClient {
     pub(crate) fn web_remix_base_url(&self) -> String {
         self.api_base_override
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
             .unwrap_or_else(|| WEB_REMIX.api_base.to_owned())
     }
@@ -408,7 +464,7 @@ impl InnerTubeClient {
         let entry = self
             .client_matrix
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry_for(client.kind)
             .cloned();
 
@@ -423,7 +479,11 @@ impl InnerTubeClient {
         };
 
         let pot_value = if needs_pot {
-            let provider = self.po_token_provider.read().unwrap().clone();
+            let provider = self
+                .po_token_provider
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
             if let Some(provider) = provider {
                 let session_hash = self.current_session().map(|sess| {
                     let mut h = Sha256::new();
@@ -582,14 +642,22 @@ impl InnerTubeClient {
         signature_cipher: &str,
         required: bool,
     ) -> CoreResult<String> {
-        let cached_solver = self.player_solver_js.read().unwrap().clone();
+        let cached_solver = self
+            .player_solver_js
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some((hash, js)) = cached_solver {
             return self
                 .solver
                 .solve_cipher_url(&hash, &js, signature_cipher)
                 .await;
         }
-        let fetcher = self.player_fetcher.read().unwrap().clone();
+        let fetcher = self
+            .player_fetcher
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some(fetcher) = fetcher
             && let Some(ejs_bundle) = self.solver.active_ejs_bundle_source()
         {
@@ -772,11 +840,15 @@ impl MusicProvider for InnerTubeClient {
         }
 
         let tier = self.account_tier();
-        let has_gvs_po = self.po_token_provider.read().unwrap().is_some();
+        let has_gvs_po = self
+            .po_token_provider
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some();
         let chain = self
             .client_matrix
             .read()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .playback_chain(tier, has_gvs_po, false, false);
 
         struct ProbeGuard<'a> {
@@ -852,6 +924,10 @@ impl MusicProvider for InnerTubeClient {
         }))
     }
 
+    fn invalidate_stream_cache(&self, video_id: &str) {
+        InnerTubeClient::invalidate_stream_cache(self, video_id);
+    }
+
     async fn ytm_lyrics(&self, video_id: &str) -> CoreResult<Option<LyricsDocument>> {
         let next_resp = self
             .post_innertube(&WEB_REMIX, "next", json!({ "videoId": video_id }))
@@ -870,5 +946,9 @@ impl MusicProvider for InnerTubeClient {
 impl PlaybackResolver for InnerTubeClient {
     async fn resolve_stream(&self, video_id: &str) -> CoreResult<StreamInfo> {
         <Self as MusicProvider>::resolve_stream(self, video_id).await
+    }
+
+    fn invalidate_stream_cache(&self, video_id: &str) {
+        InnerTubeClient::invalidate_stream_cache(self, video_id);
     }
 }

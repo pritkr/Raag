@@ -83,7 +83,7 @@ impl ChunkCache {
         Ok(Some((bytes, total_len)))
     }
 
-    /// Atomically persists a chunk via `.tmp` -> `fsync` -> `rename` and enforces LRU eviction.
+    /// Atomically persists a chunk via unique `.tmp` -> `fsync` -> `rename` and enforces LRU eviction.
     pub fn write_chunk(
         &self,
         video_id: &str,
@@ -92,20 +92,36 @@ impl ChunkCache {
         data: &[u8],
         total_len: u64,
     ) -> CoreResult<()> {
+        static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let path = self.chunk_path(video_id, itag, chunk_index);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
         }
 
-        let tmp = path.with_extension("bin.tmp");
-        let mut f =
-            fs::File::create(&tmp).map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        f.write_all(data)
-            .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        f.sync_all()
-            .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        fs::rename(&tmp, &path).map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+        let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("chunk.bin");
+        let tmp = path.with_file_name(format!("{file_name}.{}.{seq}.tmp", std::process::id()));
+        let write_res = (|| -> CoreResult<()> {
+            let mut f = fs::File::create(&tmp)
+                .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+            f.write_all(data)
+                .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+            f.sync_all()
+                .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&tmp, &path) {
+            let _ = fs::remove_file(&tmp);
+            return Err(CoreError::Cache(CacheError::Io(e.to_string())));
+        }
 
         let sha_hex = hex::encode(Sha256::digest(data));
         self.db.transient().record_chunk_meta(
@@ -120,6 +136,39 @@ impl ChunkCache {
 
         self.evict_if_needed()?;
         Ok(())
+    }
+
+    /// Offloads blocking disk + SQLite chunk writes onto Tokio's blocking pool so
+    /// async streaming worker threads are never starved by `fsync`.
+    pub async fn write_chunk_async(
+        self: &Arc<Self>,
+        video_id: impl AsRef<str>,
+        itag: u32,
+        chunk_index: u64,
+        data: Vec<u8>,
+        total_len: u64,
+    ) -> CoreResult<()> {
+        let this = Arc::clone(self);
+        let video_id = video_id.as_ref().to_owned();
+        tokio::task::spawn_blocking(move || {
+            this.write_chunk(&video_id, itag, chunk_index, &data, total_len)
+        })
+        .await
+        .map_err(|e| CoreError::Cache(CacheError::Io(format!("chunk write join error: {e}"))))?
+    }
+
+    /// Offloads blocking disk + SHA-256 verification chunk reads onto Tokio's blocking pool.
+    pub async fn read_chunk_async(
+        self: &Arc<Self>,
+        video_id: impl AsRef<str>,
+        itag: u32,
+        chunk_index: u64,
+    ) -> CoreResult<Option<(Vec<u8>, u64)>> {
+        let this = Arc::clone(self);
+        let video_id = video_id.as_ref().to_owned();
+        tokio::task::spawn_blocking(move || this.read_chunk(&video_id, itag, chunk_index))
+            .await
+            .map_err(|e| CoreError::Cache(CacheError::Io(format!("chunk read join error: {e}"))))?
     }
 
     pub fn evict_if_needed(&self) -> CoreResult<usize> {

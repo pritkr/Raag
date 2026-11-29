@@ -227,29 +227,23 @@ pub(crate) fn apply_nsh_appearance(choice: ThemeChoice) {
     }));
 }
 
+pub(crate) fn sync_android_back_state() {
+    crate::platform::android::set_android_back_can_pop(can_go_back());
+}
+
 /// Mounts the non-blocking background live-engine update pump when NOT running in `--fixture` mode.
 pub fn mount_live_engine_bridge() {
     if is_fixture_mode() {
         return;
     }
+    sync_android_back_state();
     live_engine::dispatch(EngineCommand::LoadHome);
     live_engine::dispatch(EngineCommand::LoadExplore);
     live_engine::dispatch(EngineCommand::LoadLocalMedia);
     spawn(async {
-        let mut sleep_tick_accum: u8 = 0;
         loop {
             for update in live_engine::try_drain_updates() {
                 apply_live_update(update);
-            }
-            sleep_tick_accum = sleep_tick_accum.saturating_add(1);
-            if sleep_tick_accum >= 12 {
-                sleep_tick_accum = 0;
-                if ui_signal().with(|u| {
-                    matches!(u.sleep_timer.mode, ui_slice::SleepTimerMode::Countdown { .. })
-                }) {
-                    let now_ms = resonance_core::unix_secs().saturating_mul(1000);
-                    crate::ui::controls::sleep_timer_sheet::tick_sleep_timer(now_ms);
-                }
             }
             timer(Duration::from_millis(80)).await;
         }
@@ -382,6 +376,14 @@ fn apply_live_update(update: LiveUpdate) {
                 snapshot.offline_mode = p.player.offline_mode;
                 p.player = snapshot;
             });
+        }
+        LiveUpdate::SleepTimerUpdated(state) => {
+            let now_ms = resonance_core::unix_secs().saturating_mul(1000);
+            playback_signal().update(|p| p.set_sleep_timer(state));
+            ui_signal().update(|u| u.sleep_timer.sync_from_authoritative(state, now_ms));
+        }
+        LiveUpdate::AndroidBackPressed => {
+            go_back();
         }
         LiveUpdate::LyricsLoaded { video_id, lyrics } => {
             playback_signal().update(|p| {
@@ -533,6 +535,22 @@ fn apply_live_update(update: LiveUpdate) {
                         }
                     }
                 });
+            }
+            let startup_tab = match settings.startup_screen.as_str() {
+                "Explore" => AppTab::Explore,
+                "Library" => AppTab::Library,
+                "Listen together" => AppTab::ListenTogether,
+                _ => AppTab::Home,
+            };
+            if startup_tab != AppTab::Home {
+                ui_signal().update(|u| {
+                    if u.nav_history.len() == 1 && u.nav_pos == 0 && u.active_tab == AppTab::Home {
+                        u.active_tab = startup_tab;
+                        u.nav_history = vec![startup_tab];
+                        u.nav_pos = 0;
+                    }
+                });
+                sync_android_back_state();
             }
             apply_nsh_appearance(loaded_theme);
             if !is_fixture_mode() {

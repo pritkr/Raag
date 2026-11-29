@@ -16,6 +16,9 @@ pub trait MusicProvider: Send + Sync {
     async fn liked_songs(&self) -> CoreResult<Vec<Track>>;
     async fn autoplay_next(&self, video_id: &str) -> CoreResult<Vec<Track>>;
     async fn resolve_stream(&self, video_id: &str) -> CoreResult<StreamInfo>;
+    /// Evicts any cached stream URL (and stale PO token binding if applicable) for `video_id`,
+    /// ensuring subsequent `resolve_stream` calls fetch a fresh upstream URL (e.g. after HTTP 403).
+    fn invalidate_stream_cache(&self, _video_id: &str) {}
     async fn ytm_lyrics(&self, video_id: &str) -> CoreResult<Option<LyricsDocument>>;
 }
 
@@ -47,6 +50,11 @@ pub trait AudioBackend: Send + Sync {
     ) -> Option<tokio::sync::mpsc::UnboundedReceiver<AudioTelemetry>> {
         None
     }
+
+    /// Synchronizes the platform backend's telemetry generation counter with
+    /// `PlaybackController`'s authoritative `play_generation` so queue clears,
+    /// removals, and failed loads never cause generation drift.
+    fn set_active_generation(&self, _generation: u64) {}
 }
 
 pub trait AuthStore: Send + Sync {

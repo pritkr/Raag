@@ -31,6 +31,8 @@ impl LocalMediaStore {
         }
         let conn = Connection::open(db_path)
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
         conn.pragma_update(None, "synchronous", "NORMAL")
@@ -50,6 +52,12 @@ impl LocalMediaStore {
 
     /// Registers a canonicalized local music folder root.
     pub fn add_root(&self, root_path: &Path, now_unix_secs: u64) -> CoreResult<LocalFolderRoot> {
+        let raw_lossy = root_path.to_string_lossy();
+        if raw_lossy.starts_with("content://") {
+            return Err(CoreError::Cache(CacheError::Io(
+                "Android SAF content:// URI could not be resolved to a local filesystem directory; select a folder in internal storage (e.g. Music)".to_owned(),
+            )));
+        }
         let canonical = std::fs::canonicalize(root_path)
             .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
         if !canonical.is_dir() {
@@ -59,7 +67,7 @@ impl LocalMediaStore {
             ))));
         }
         let root_str = canonical.to_string_lossy().into_owned();
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "INSERT INTO local_roots (root_path, added_at, last_scanned_at)
              VALUES (?1, ?2, NULL)
@@ -94,7 +102,7 @@ impl LocalMediaStore {
 
     /// Removes a registered root and all indexed tracks belonging to it.
     pub fn remove_root(&self, root_path: &str) -> CoreResult<usize> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn
             .transaction()
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
@@ -116,7 +124,7 @@ impl LocalMediaStore {
 
     /// Lists all registered local roots with live track counts.
     pub fn list_roots(&self) -> CoreResult<Vec<LocalFolderRoot>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare(
                 "SELECT r.root_path, r.added_at, r.last_scanned_at, COUNT(t.track_id)
@@ -151,7 +159,7 @@ impl LocalMediaStore {
 
     /// Updates `last_scanned_at` for a root.
     pub fn mark_root_scanned(&self, root_path: &str, now_unix_secs: u64) -> CoreResult<()> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
             "UPDATE local_roots SET last_scanned_at = ?2 WHERE root_path = ?1",
             params![root_path, now_unix_secs as i64],
@@ -165,7 +173,7 @@ impl LocalMediaStore {
         &self,
         canonical_path: &str,
     ) -> CoreResult<Option<(u64, u64, String)>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let row: Option<(i64, i64, String)> = conn
             .query_row(
                 "SELECT file_size_bytes, mtime_unix_secs, track_id
@@ -188,7 +196,7 @@ impl LocalMediaStore {
         if records.is_empty() {
             return Ok(());
         }
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         for chunk in records.chunks(100) {
             let tx = conn
                 .transaction()
@@ -243,7 +251,7 @@ impl LocalMediaStore {
         root_path: &str,
         seen_canonical_paths: &HashSet<String>,
     ) -> CoreResult<u32> {
-        let mut conn = self.conn.lock().unwrap();
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let existing: Vec<(String, String)> = {
             let mut stmt = conn
                 .prepare("SELECT track_id, canonical_path FROM local_tracks WHERE root_path = ?1")
@@ -285,7 +293,7 @@ impl LocalMediaStore {
 
     /// Lists all indexed local tracks ordered by title.
     pub fn list_tracks(&self) -> CoreResult<Vec<LocalTrackRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn
             .prepare(
                 "SELECT track_id, canonical_path, root_path, file_size_bytes, mtime_unix_secs,
@@ -308,7 +316,7 @@ impl LocalMediaStore {
 
     /// Looks up a single indexed local track by `track_id` (`local:<16-hex>`).
     pub fn get_track_by_id(&self, track_id: &str) -> CoreResult<Option<LocalTrackRecord>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.query_row(
             "SELECT track_id, canonical_path, root_path, file_size_bytes, mtime_unix_secs,
                     mime_type, sample_rate_hz, bitrate_kbps, embedded_lyrics, track_json
@@ -322,7 +330,7 @@ impl LocalMediaStore {
 
     /// Priority 0 lyrics lookup for `local:*` tracks.
     pub fn get_embedded_lyrics(&self, track_id: &str) -> CoreResult<Option<String>> {
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let raw: Option<Option<String>> = conn
             .query_row(
                 "SELECT embedded_lyrics FROM local_tracks WHERE track_id = ?1",

@@ -30,4 +30,8 @@ pub trait BrowseDelegate: Send + Sync {
 #[async_trait]
 pub trait PlaybackResolver: Send + Sync {
     async fn resolve_stream(&self, video_id: &str) -> CoreResult<StreamInfo>;
+
+    /// Evicts any cached stream URL / integrity token for `video_id` so the next resolve
+    /// fetches a fresh signed URL after upstream HTTP 403 expiration.
+    fn invalidate_stream_cache(&self, _video_id: &str) {}
 }

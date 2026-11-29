@@ -249,19 +249,49 @@ impl HybridMusicProvider {
 
     /// Loads `FEmusic_home` filtered by optional mood `params`, returning both shelves and
     /// live YouTube Music mood chips when available.
+    ///
+    /// When `params` is `None`, routes through [`MusicProvider::home`] so SWR caching and
+    /// `ytmapi -> rustypipe -> InnerTube` failover stay active.
     pub async fn home_with_mood(
         &self,
         params: Option<&str>,
     ) -> CoreResult<(Vec<HomeSection>, Vec<MoodCategory>)> {
-        if let Some(inner) = &self.inner {
-            if let Ok((sections, chips)) = inner.home_with_params(params).await
-                && !sections.is_empty()
-            {
-                return Ok((sections, chips));
-            }
+        let chips_key = "hybrid:home_mood_chips:v1";
+        let trimmed_params = params.map(str::trim).filter(|p| !p.is_empty());
+
+        if trimmed_params.is_none() {
+            let (cached_chips, _) = self.read_swr::<Vec<MoodCategory>>(chips_key);
+            let sections = self.home().await?;
+            return Ok((sections, cached_chips.unwrap_or_default()));
         }
+
+        let mood_param = trimmed_params.unwrap();
+        let mood_cache_key = format!("hybrid:home_mood:{mood_param}");
+        let (cached_mood, is_stale) = self.read_swr::<Vec<HomeSection>>(&mood_cache_key);
+        if let Some(fresh) = cached_mood.as_ref().filter(|s| !is_stale && !s.is_empty()) {
+            let (cached_chips, _) = self.read_swr::<Vec<MoodCategory>>(chips_key);
+            return Ok((fresh.clone(), cached_chips.unwrap_or_default()));
+        }
+
+        if let Some(inner) = &self.inner
+            && let Ok((sections, chips)) = inner.home_with_params(Some(mood_param)).await
+            && !sections.is_empty()
+        {
+            self.write_swr(&mood_cache_key, &sections, TTL_HYBRID_HOME_SECS);
+            if !chips.is_empty() {
+                self.write_swr(chips_key, &chips, TTL_HYBRID_HOME_SECS);
+            }
+            return Ok((sections, chips));
+        }
+
+        if let Some(stale) = cached_mood.filter(|s| !s.is_empty()) {
+            let (cached_chips, _) = self.read_swr::<Vec<MoodCategory>>(chips_key);
+            return Ok((stale, cached_chips.unwrap_or_default()));
+        }
+
         let sections = self.home().await?;
-        Ok((sections, Vec::new()))
+        let (cached_chips, _) = self.read_swr::<Vec<MoodCategory>>(chips_key);
+        Ok((sections, cached_chips.unwrap_or_default()))
     }
 
     pub fn set_po_token_provider(&self, provider: Option<Arc<dyn PoTokenProvider>>) {
@@ -562,6 +592,18 @@ impl MusicProvider for HybridMusicProvider {
                 video_id: video_id.to_owned(),
             })
         }))
+    }
+
+    fn invalidate_stream_cache(&self, video_id: &str) {
+        if let Some(inner) = &self.inner {
+            inner.invalidate_stream_cache(video_id);
+        }
+        if let Some(primary) = &self.primary_playback {
+            primary.invalidate_stream_cache(video_id);
+        }
+        if let Some(secondary) = &self.secondary_playback {
+            secondary.invalidate_stream_cache(video_id);
+        }
     }
 
     async fn ytm_lyrics(&self, video_id: &str) -> CoreResult<Option<LyricsDocument>> {

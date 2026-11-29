@@ -1,8 +1,8 @@
 //! Atomic `.part` resumable download worker (`DownloadManager`).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs;
+use std::io::{Read, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +14,7 @@ use resonance_contract::{
     MusicProvider, OfflineStorageError, OfflineStore, StreamInfo, Track, TrackId,
 };
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Mutex, Semaphore, watch};
 use tokio::task::JoinHandle;
 
@@ -529,13 +530,14 @@ impl DownloadManager {
             };
             part_path = ppath;
 
-            // 4. Open .part file and align resume offset to CHUNK_SIZE.
-            let mut file = match OpenOptions::new()
+            // 4. Open .part file asynchronously and align resume offset to CHUNK_SIZE.
+            let mut file = match tokio::fs::OpenOptions::new()
                 .create(true)
                 .truncate(restart_count > 0)
                 .read(true)
                 .write(true)
                 .open(&part_path)
+                .await
             {
                 Ok(f) => f,
                 Err(e) => {
@@ -546,17 +548,19 @@ impl DownloadManager {
             };
 
             total_bytes = stream.content_length;
-            let part_len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            let part_len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
             let capped_len = if total_bytes > 0 {
                 part_len.min(total_bytes)
             } else {
                 part_len
             };
             let aligned_offset = (capped_len / CHUNK_SIZE) * CHUNK_SIZE;
-            if let Err(e) = file
-                .set_len(aligned_offset)
-                .and_then(|_| file.seek(SeekFrom::Start(aligned_offset)).map(|_| ()))
-            {
+            if let Err(e) = file.set_len(aligned_offset).await {
+                let msg = redact_error_message(&e.to_string());
+                self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
+                return;
+            }
+            if let Err(e) = file.seek(SeekFrom::Start(aligned_offset)).await {
                 let msg = redact_error_message(&e.to_string());
                 self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
                 return;
@@ -576,14 +580,14 @@ impl DownloadManager {
                     return;
                 }
 
-                // Tier 1 ChunkCache reuse (zero network I/O).
+                // Tier 1 ChunkCache reuse (zero network I/O, non-blocking).
                 if let Ok(Some((bytes, chunk_total))) =
-                    self.chunks.read_chunk(&video_id, stream.itag, chunk_idx)
+                    self.chunks.read_chunk_async(&video_id, stream.itag, chunk_idx).await
                 {
                     if total_bytes == 0 && chunk_total > 0 {
                         total_bytes = chunk_total;
                     }
-                    if let Err(e) = file.write_all(&bytes) {
+                    if let Err(e) = file.write_all(&bytes).await {
                         let msg = redact_error_message(&e.to_string());
                         self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
                         return;
@@ -614,7 +618,7 @@ impl DownloadManager {
                     ChunkFetch::Data(b) => b,
                     ChunkFetch::StreamChanged(new_stream) => {
                         drop(file);
-                        let _ = fs::remove_file(&part_path);
+                        let _ = tokio::fs::remove_file(&part_path).await;
                         if restart_count >= 1 {
                             self.mark_failed_and_emit(
                                 &video_id,
@@ -634,8 +638,8 @@ impl DownloadManager {
                         return;
                     }
                     ChunkFetch::Paused(err_msg) => {
-                        let _ = file.flush();
-                        let _ = file.sync_all();
+                        let _ = file.flush().await;
+                        let _ = file.sync_all().await;
                         drop(file);
                         record.bytes_downloaded = offset;
                         record.total_bytes = total_bytes;
@@ -671,7 +675,7 @@ impl DownloadManager {
                     break;
                 }
 
-                if let Err(e) = file.write_all(&chunk_bytes) {
+                if let Err(e) = file.write_all(&chunk_bytes).await {
                     let msg = redact_error_message(&e.to_string());
                     self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
                     return;
@@ -694,7 +698,12 @@ impl DownloadManager {
             }
 
             // 6. Flush + sync_all and close .part handle.
-            if let Err(e) = file.flush().and_then(|_| file.sync_all()) {
+            if let Err(e) = file.flush().await {
+                let msg = redact_error_message(&e.to_string());
+                self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
+                return;
+            }
+            if let Err(e) = file.sync_all().await {
                 let msg = redact_error_message(&e.to_string());
                 self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
                 return;
@@ -859,6 +868,7 @@ impl DownloadManager {
             if resp.status() == reqwest::StatusCode::FORBIDDEN {
                 if reresolve_count < 2 {
                     reresolve_count += 1;
+                    self.provider.invalidate_stream_cache(video_id);
                     let fresh = tokio::select! {
                         _ = cancel_rx.changed() => {
                             return ChunkFetch::Aborted(*cancel_rx.borrow());
