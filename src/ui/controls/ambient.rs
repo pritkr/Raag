@@ -26,42 +26,53 @@ struct Uniforms {
     mix_t: f32,
 };
 
+fn tri_dither(pos: vec2f) -> f32 {
+    let h1 = fract(sin(dot(pos, vec2f(12.9898, 78.233))) * 43758.5453);
+    let h2 = fract(sin(dot(pos + vec2f(1.37, 2.91), vec2f(39.346, 11.135))) * 24634.6345);
+    return (h1 + h2 - 1.0) / 255.0;
+}
+
 fn shade(uv: vec2f) -> vec4f {
     let t = clamp(uniforms.mix_t, 0.0, 1.0);
-    let c1 = mix(uniforms.prev_c1.rgb, uniforms.next_c1.rgb, t);
-    let c2 = mix(uniforms.prev_c2.rgb, uniforms.next_c2.rgb, t);
-    let c3 = mix(uniforms.prev_c3.rgb, uniforms.next_c3.rgb, t);
+    // Smoothstep cross-fade curve for silkier track-to-track color morphing
+    let ease_t = t * t * (3.0 - 2.0 * t);
+    let c1 = mix(uniforms.prev_c1.rgb, uniforms.next_c1.rgb, ease_t);
+    let c2 = mix(uniforms.prev_c2.rgb, uniforms.next_c2.rgb, ease_t);
+    let c3 = mix(uniforms.prev_c3.rgb, uniforms.next_c3.rgb, ease_t);
 
     let aspect = vec2f(max(nsh.size.x / max(nsh.size.y, 1.0), 0.5), 1.0);
     let p = (uv - vec2f(0.5, 0.5)) * aspect;
 
-    // Lush, visibly moving liquid-aurora orbs orbiting smoothly across the glass canvas
-    let phase = nsh.time * 0.54;
-    let center1 = vec2f(-0.24 + sin(phase * 0.79) * 0.42, -0.18 + cos(phase * 0.59) * 0.34) * aspect;
-    let center2 = vec2f(0.28 + cos(phase * 0.67 + 2.1) * 0.44, 0.14 + sin(phase * 0.53 + 1.4) * 0.38) * aspect;
-    let center3 = vec2f(-0.08 + sin(phase * 0.51 + 4.0) * 0.44, 0.24 + cos(phase * 0.71 + 3.2) * 0.32) * aspect;
-    let center4 = vec2f(0.20 + cos(phase * 0.43 + 0.9) * 0.38, -0.24 + sin(phase * 0.63 + 2.6) * 0.30) * aspect;
+    // Calm, fluid ytm-rs blurred-glass orbital drift (organic Lissajous trajectories)
+    let phase = nsh.time * 0.24;
+    let center1 = vec2f(-0.22 + sin(phase * 0.71) * 0.36, -0.16 + cos(phase * 0.53) * 0.30) * aspect;
+    let center2 = vec2f(0.26 + cos(phase * 0.61 + 2.1) * 0.38, 0.14 + sin(phase * 0.47 + 1.4) * 0.32) * aspect;
+    let center3 = vec2f(-0.06 + sin(phase * 0.45 + 4.0) * 0.36, 0.22 + cos(phase * 0.63 + 3.2) * 0.28) * aspect;
+    let center4 = vec2f(0.18 + cos(phase * 0.39 + 0.9) * 0.34, -0.22 + sin(phase * 0.57 + 2.6) * 0.26) * aspect;
 
     let d1 = length(p - center1);
     let d2 = length(p - center2);
     let d3 = length(p - center3);
     let d4 = length(p - center4);
 
-    let breath = 0.94 + 0.16 * sin(phase * 0.92);
-    let w1 = exp(-d1 * d1 * 1.08) * 0.90 * breath;
-    let w2 = exp(-d2 * d2 * 1.18) * 0.80;
-    let w3 = exp(-d3 * d3 * 1.38) * 0.62;
-    let w4 = exp(-d4 * d4 * 1.56) * 0.52;
+    let breath = 0.96 + 0.10 * sin(phase * 0.85);
+    let w1 = exp(-d1 * d1 * 0.96) * 0.84 * breath;
+    let w2 = exp(-d2 * d2 * 1.04) * 0.74;
+    let w3 = exp(-d3 * d3 * 1.22) * 0.56;
+    let w4 = exp(-d4 * d4 * 1.38) * 0.44;
 
     var col = c1;
-    col = mix(col, c2, clamp(w1, 0.0, 0.86));
-    col = mix(col, c3, clamp(w2, 0.0, 0.76));
-    col = mix(col, mix(c2, c3, 0.52) * 1.18, clamp(w3, 0.0, 0.56));
-    col = mix(col, mix(c1, c2, 0.78) * 1.08, clamp(w4, 0.0, 0.46));
+    col = mix(col, c2, clamp(w1, 0.0, 0.82));
+    col = mix(col, c3, clamp(w2, 0.0, 0.72));
+    col = mix(col, mix(c2, c3, 0.52) * 1.12, clamp(w3, 0.0, 0.50));
+    col = mix(col, mix(c1, c2, 0.76) * 1.06, clamp(w4, 0.0, 0.40));
 
     // Gentle frosted-glass perimeter vignette so text and chrome remain crisp
-    let edge = clamp(length(uv - vec2f(0.48, 0.45)) * 1.05, 0.0, 1.0);
-    col = mix(col, c1 * 0.72, edge * edge * 0.34);
+    let edge = clamp(length(uv - vec2f(0.48, 0.45)) * 1.04, 0.0, 1.0);
+    col = mix(col, c1 * 0.70, edge * edge * 0.36);
+
+    // Subtle triangular dithering eliminates 8-bit dark-mode gradient banding
+    col = col + vec3f(tri_dither(uv * nsh.size));
 
     return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
 }
@@ -399,7 +410,7 @@ pub fn animated_play_pause_icon(
         if now != prev {
             was_playing.set(now);
             if !store::reduced_motion() {
-                scale_effect.set(0.82);
+                scale_effect.set(0.90);
                 scale_effect.timing(1.0, motion::SWAP_MS, Easing::EaseOut);
             } else {
                 scale_effect.set(1.0);
@@ -444,17 +455,17 @@ pub fn animated_like_heart(
             was_liked.set(now);
             if !store::reduced_motion() {
                 if now {
-                    scale_effect.set(0.72);
+                    scale_effect.set(0.90);
                     scale_effect.spring(
                         1.0,
                         Spring {
-                            stiffness: 380.0,
-                            damping: 13.0,
+                            stiffness: 420.0,
+                            damping: 18.0,
                             ..Spring::default()
                         },
                     );
                 } else {
-                    scale_effect.set(0.88);
+                    scale_effect.set(0.93);
                     scale_effect.timing(1.0, motion::PRESS_MS, Easing::EaseOut);
                 }
             } else {

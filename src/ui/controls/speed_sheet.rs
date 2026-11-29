@@ -9,8 +9,9 @@ use crate::store;
 use crate::ui::controls::primitives::setting_switch;
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, frosted_card_surface, glass_hairline, glass_specular_hairline, motion,
-    overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card, radius_panel, radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, frosted_card_surface, glass_hairline, glass_specular_hairline,
+    is_desktop_layout, motion, overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_panel, radius_pill,
 };
 
 fn speed_transition_ms() -> f32 {
@@ -126,14 +127,23 @@ pub fn speed_sheet() -> impl IntoElement {
             .items_center()
             .justify_center()
             .p_4()
+            .style_when(
+                || !is_desktop_layout(),
+                |s| s.justify_end().p_2(),
+            )
             .child(
                 view()
+                    .test_id("modal-sheet-panel")
                     .w_full()
                     .max_w(px(380.0))
                     .p_4()
+                    .style_when(
+                        || !is_desktop_layout(),
+                        |s| s.max_w(px(520.0)).pb_safe_area_plus(px(16.0)),
+                    )
                     .gap_4()
                     .rounded(radius_panel)
-                    .backdrop_blur(px(28.0))
+                    .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
                     .backdrop_material(BackdropMaterial::Thick)
                     .bg(frosted_card_surface)
                     .border_1()

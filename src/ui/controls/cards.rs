@@ -166,7 +166,7 @@ pub fn media_square_card(
                 .when_some(on_more, |v, cb| {
                     v.child(
                         button()
-                            .accessibility_label("Play Next")
+                            .accessibility_label("Track Actions")
                             .w(move || {
                                 px(if is_desktop_layout() {
                                     26.0

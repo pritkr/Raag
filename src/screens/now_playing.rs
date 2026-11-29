@@ -179,20 +179,6 @@ fn top_header_bar(desktop: bool) -> impl IntoElement {
                             .test_id("now-playing-source-badge")
                             .text_xs()
                             .text_color(move || theme().muted_foreground),
-                        )
-                        .child(
-                            text("•")
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground),
-                        )
-                        .child(
-                            text(move || {
-                                SharedString::from(store::player_snapshot().state.name())
-                            })
-                            .test_id("player-state-label")
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().primary),
                         ),
                 ),
         )
@@ -292,7 +278,7 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
                 .inset_1()
                 .rounded(radius_panel)
                 .bg(move || ambient_accent_color(store::active_ambient_palette()))
-                .blur(px(28.0))
+                .blur(px(motion::GLASS_BLUR_OVERLAY))
                 .opacity(0.48)
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true),
@@ -1271,15 +1257,9 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                         );
                     }
 
-                    // Vertical focal auto-centering: keep 1 softly blurred preceding line above
-                    // the active karaoke line when autoscroll is active.
-                    let start_slice = if !autoscroll_paused.get() {
-                        active_idx.map(|a| a.saturating_sub(1)).unwrap_or(0)
-                    } else {
-                        0
-                    };
-
-                    for (idx, line) in doc.lines.iter().enumerate().skip(start_slice) {
+                    // Render full synced lyrics smoothly inside the scroll stage (never hard-slice
+                    // prior lines out of the tree, avoiding abrupt vertical pops on cue change).
+                    for (idx, line) in doc.lines.iter().enumerate() {
                         let is_active = active_idx == Some(idx);
                         let start_ms = line.start_ms;
                         let end_ms = line.end_ms;
@@ -1334,6 +1314,8 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                 word_row = word_row.justify_center();
                             }
 
+                            // Uniform FontWeight::BOLD across sung & unsung segments prevents
+                            // horizontal kerning jitter while characters sweep across a word.
                             let mut seen_chars = 0usize;
                             for word in words {
                                 let w_len = word.chars().count().max(1);
@@ -1342,24 +1324,21 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                 seen_chars = word_end;
 
                                 if lit_chars >= word_end {
-                                    // Fully sung word
                                     word_row = word_row.child(
                                         text(word)
                                             .text_size(px(active_font_px))
-                                            .font_weight(FontWeight::EXTRA_BOLD)
+                                            .font_weight(FontWeight::BOLD)
                                             .text_color(color_lyric_active),
                                     );
                                 } else if lit_chars <= word_start {
-                                    // Unsung upcoming word in active line
                                     word_row = word_row.child(
                                         text(word)
                                             .text_size(px(active_font_px))
-                                            .font_weight(base_weight)
+                                            .font_weight(FontWeight::BOLD)
                                             .text_color(color_lyric_active)
                                             .opacity(0.42),
                                     );
                                 } else {
-                                    // Active character-by-character sweep inside the current word
                                     let split_at = lit_chars - word_start;
                                     let chars: Vec<char> = word.chars().collect();
                                     let sung_part: String = chars[..split_at].iter().collect();
@@ -1371,13 +1350,13 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                             .child(
                                                 text(sung_part)
                                                     .text_size(px(active_font_px))
-                                                    .font_weight(FontWeight::EXTRA_BOLD)
+                                                    .font_weight(FontWeight::BOLD)
                                                     .text_color(color_lyric_active),
                                             )
                                             .child(
                                                 text(unsung_part)
                                                     .text_size(px(active_font_px))
-                                                    .font_weight(base_weight)
+                                                    .font_weight(FontWeight::BOLD)
                                                     .text_color(color_lyric_active)
                                                     .opacity(0.42),
                                             ),

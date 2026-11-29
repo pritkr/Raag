@@ -6,9 +6,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clampBackdropBlurPx,
   formatHostError,
   INITIAL_PREVIEW_STATE,
+  overlayAnimationClass,
   previewReducer,
+  resolveAmbientPlaybackRate,
+  shouldDismissSheetSwipe,
   type NshTreeResponse,
 } from './previewState';
 
@@ -104,3 +108,48 @@ test('previewReducer fences out-of-order tree responses and stale failures', () 
   assert.equal(state.error, 'Engine unreachable');
   assert.equal(state.lastAppliedSeq, 3);
 });
+
+test('clampBackdropBlurPx enforces < 20px glass blur budget', () => {
+  assert.equal(clampBackdropBlurPx(0), 0);
+  assert.equal(clampBackdropBlurPx(-5), 0);
+  assert.equal(clampBackdropBlurPx(14), 14);
+  assert.equal(clampBackdropBlurPx(18), 18);
+  assert.equal(clampBackdropBlurPx(28), 18);
+  assert.equal(clampBackdropBlurPx(42), 18);
+});
+
+test('resolveAmbientPlaybackRate smoothly scales drift without snapping', () => {
+  assert.equal(resolveAmbientPlaybackRate(true, false), 1.0);
+  assert.equal(resolveAmbientPlaybackRate(false, false), 0.28);
+  assert.equal(resolveAmbientPlaybackRate(true, true), 0);
+  assert.equal(resolveAmbientPlaybackRate(false, true), 0);
+});
+
+test('shouldDismissSheetSwipe honors velocity > 0.11 px/ms and 96px distance', () => {
+  assert.equal(shouldDismissSheetSwipe(0, 100), false);
+  assert.equal(shouldDismissSheetSwipe(40, 500), false); // 0.08 px/ms
+  assert.equal(shouldDismissSheetSwipe(30, 200), true); // 0.15 px/ms flick
+  assert.equal(shouldDismissSheetSwipe(110, 2000), true); // distance > 96px
+});
+
+test('overlayAnimationClass applies origin-aware popovers, mobile drawers, and reduced-motion gating', () => {
+  assert.equal(
+    overlayAnimationClass('shortcuts-popover', false, false),
+    'nsh-popover-enter nsh-popover-from-top-right',
+  );
+  assert.equal(
+    overlayAnimationClass('volume-popover', false, false),
+    'nsh-popover-enter nsh-popover-from-bottom-right',
+  );
+  assert.equal(
+    overlayAnimationClass('modal-sheet-panel', true, false),
+    'nsh-drawer-mobile',
+  );
+  assert.equal(
+    overlayAnimationClass('modal-sheet-panel', false, false),
+    'nsh-popover-enter nsh-popover-from-center',
+  );
+  assert.equal(overlayAnimationClass('global-status-toast', false, false), 'nsh-toast-enter');
+  assert.equal(overlayAnimationClass('modal-sheet-panel', true, true), undefined);
+});
+

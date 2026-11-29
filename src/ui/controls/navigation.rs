@@ -17,6 +17,7 @@ use crate::ui::tokens::{
 };
 
 static TEXT_INPUT_FOCUSED: AtomicBool = AtomicBool::new(false);
+static LAST_INPUT_WAS_KEYBOARD: AtomicBool = AtomicBool::new(false);
 
 pub fn set_text_input_focused(focused: bool) {
     TEXT_INPUT_FOCUSED.store(focused, Ordering::SeqCst);
@@ -24,6 +25,36 @@ pub fn set_text_input_focused(focused: bool) {
 
 pub fn is_text_input_focused() -> bool {
     TEXT_INPUT_FOCUSED.load(Ordering::SeqCst)
+}
+
+/// Marks the most recent interaction as keyboard-initiated so high-frequency shortcut
+/// transitions run at 0ms (never animated per emil-design-eng).
+pub fn mark_keyboard_interaction() {
+    LAST_INPUT_WAS_KEYBOARD.store(true, Ordering::SeqCst);
+}
+
+pub fn mark_pointer_interaction() {
+    LAST_INPUT_WAS_KEYBOARD.store(false, Ordering::SeqCst);
+}
+
+pub fn last_interaction_was_keyboard() -> bool {
+    LAST_INPUT_WAS_KEYBOARD.load(Ordering::SeqCst)
+}
+
+fn nav_transition_ms() -> f32 {
+    crate::ui::tokens::motion::effective_duration_ms(
+        crate::ui::tokens::motion::PRESS_MS,
+        store::reduced_motion(),
+        last_interaction_was_keyboard(),
+    )
+}
+
+fn nav_press_scale() -> f32 {
+    if store::reduced_motion() {
+        1.0
+    } else {
+        crate::ui::tokens::motion::PRESS_SCALE
+    }
 }
 
 /// Accessible navigation pill button (>= 48dp touch height).
@@ -35,7 +66,10 @@ pub fn nav_pill_button(
 ) -> impl IntoElement {
     button()
         .selected(active)
-        .on_press(on_press)
+        .on_press(move || {
+            mark_pointer_interaction();
+            on_press();
+        })
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
         .px_3()
         .flex_row()
@@ -49,8 +83,11 @@ pub fn nav_pill_button(
                 theme().background
             }
         })
+        .transition()
+        .duration(nav_transition_ms)
+        .ease_out()
         .hover(|s| s.bg(pill_glass_hover))
-        .active(|s| s.opacity(0.82))
+        .active(|s| s.scale(nav_press_scale).opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .child(icon(kind, 18.0, move || {
             if active() {
@@ -281,13 +318,16 @@ pub fn register_global_shortcuts() {
         "/",
     ] {
         on_key_with(key, not_editing, move |_| {
+            mark_keyboard_interaction();
             dispatch_global_shortcut(key, is_text_input_focused());
         });
     }
     on_key("mod+k", |_| {
+        mark_keyboard_interaction();
         dispatch_global_shortcut("mod+k", is_text_input_focused());
     });
     on_key("escape", |_| {
+        mark_keyboard_interaction();
         dispatch_global_shortcut("escape", is_text_input_focused());
     });
 }

@@ -7,8 +7,12 @@ import React, { useCallback, useEffect, useReducer, useRef, useState } from 'rea
 import { Download, Monitor, Moon, RefreshCw, Smartphone, Sun } from 'lucide-react';
 import {
   INITIAL_PREVIEW_STATE,
+  clampBackdropBlurPx,
   formatHostError,
+  overlayAnimationClass,
   previewReducer,
+  resolveAmbientPlaybackRate,
+  shouldDismissSheetSwipe,
   type NshAmbientPayload,
   type NshBorderSide,
   type NshNode,
@@ -46,9 +50,346 @@ const IS_HEADLESS_BROWSER =
   typeof navigator !== 'undefined' &&
   (navigator.webdriver === true || /HeadlessChrome/i.test(navigator.userAgent));
 
+const SHEET_OVERLAY_IDS = new Set([
+  'track-action-sheet',
+  'add-to-playlist-sheet',
+  'sleep-timer-sheet',
+  'speed-sheet',
+  'cast-picker-overlay',
+]);
+
+function findCloseButtonId(node: NshNode): number | null {
+  if (node.pressable) {
+    const label = (node.a11yLabel || collectText(node)).trim().toLowerCase();
+    if (label === 'close' || label === 'cancel' || label === 'done') {
+      return node.id;
+    }
+  }
+  for (const child of node.children) {
+    const found = findCloseButtonId(child);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+function ambientPaletteKey(a: NshAmbientPayload): string {
+  return `${a.base}|${a.accent}|${a.complementary}`;
+}
+
+function orbGradient(rgb: string, peakAlpha: number, boost: number): string {
+  const m = rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  if (!m) {
+    return `radial-gradient(closest-side, ${rgb} 0%, transparent 100%)`;
+  }
+  const [, r, g, b] = m;
+  const peak = Math.min(0.96, peakAlpha * boost);
+  const a1 = (peak * 0.94).toFixed(3);
+  const a2 = (peak * 0.62).toFixed(3);
+  const a3 = (peak * 0.24).toFixed(3);
+  const a4 = (peak * 0.06).toFixed(3);
+  return `radial-gradient(closest-side, rgba(${r},${g},${b},${a1}) 0%, rgba(${r},${g},${b},${a2}) 38%, rgba(${r},${g},${b},${a3}) 68%, rgba(${r},${g},${b},${a4}) 86%, rgba(${r},${g},${b},0) 100%)`;
+}
+
+
+interface AmbientCanvasLayerProps {
+  palette: NshAmbientPayload;
+  isNowPlaying: boolean;
+  opacity: number;
+}
+
+function AmbientCanvasLayer({ palette, isNowPlaying, opacity }: AmbientCanvasLayerProps) {
+  const baseMatch = palette.base.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  const isDarkBase = baseMatch
+    ? Number(baseMatch[1]) + Number(baseMatch[2]) + Number(baseMatch[3]) < 360
+    : true;
+  const boost = isNowPlaying ? 1.24 : 1.08;
+  const staticMode = IS_HEADLESS_BROWSER || Boolean(palette.reducedMotion);
+
+  return (
+    <div
+      className="nsh-ambient-layer"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        backgroundColor: palette.base,
+        opacity,
+        overflow: 'hidden',
+      }}
+    >
+      {/* Primary cover-art color bloom — pure source-over alpha (zero blend readback) */}
+      <div
+        className={staticMode ? undefined : 'nsh-ambient-blob-a'}
+        style={{
+          position: 'absolute',
+          insetInlineStart: '-20%',
+          top: '-24%',
+          width: '88%',
+          height: '96%',
+          borderRadius: '9999px',
+          background: orbGradient(palette.accent, isDarkBase ? 0.86 : 0.62, boost),
+        }}
+      />
+      {/* Secondary/complementary cover-art color bloom — counter-orbital drift */}
+      <div
+        className={staticMode ? undefined : 'nsh-ambient-blob-b'}
+        style={{
+          position: 'absolute',
+          insetInlineStart: '22%',
+          top: '6%',
+          width: '90%',
+          height: '98%',
+          borderRadius: '9999px',
+          background: orbGradient(palette.complementary, isDarkBase ? 0.82 : 0.58, boost),
+        }}
+      />
+      {/* Subtle diagonal accent lift for smooth ytm-rs depth */}
+      <div
+        className={staticMode ? undefined : 'nsh-ambient-blob-c'}
+        style={{
+          position: 'absolute',
+          insetInlineStart: '-6%',
+          top: '28%',
+          width: '82%',
+          height: '86%',
+          borderRadius: '9999px',
+          background: orbGradient(palette.accent, isDarkBase ? 0.52 : 0.36, boost),
+        }}
+      />
+      {/* Soft top-right ambient sheen */}
+      <div
+        className={staticMode ? undefined : 'nsh-ambient-blob-d'}
+        style={{
+          position: 'absolute',
+          insetInlineStart: '36%',
+          top: '-22%',
+          width: '76%',
+          height: '82%',
+          borderRadius: '9999px',
+          background: orbGradient(palette.complementary, isDarkBase ? 0.56 : 0.40, boost),
+        }}
+      />
+    </div>
+  );
+}
+
+let cachedDitherTileUrl: string | null | undefined;
+
+function getDitherTileDataUrl(): string | null {
+  if (cachedDitherTileUrl !== undefined) return cachedDitherTileUrl;
+  if (typeof document === 'undefined') {
+    cachedDitherTileUrl = null;
+    return null;
+  }
+  try {
+    const size = 96;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      cachedDitherTileUrl = null;
+      return null;
+    }
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    // Deterministic xorshift32 triangular-distribution monochrome dither
+    let seed = 0x9e3779b9;
+    const nextUnit = () => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return (seed >>> 0) / 4294967296;
+    };
+    for (let i = 0; i < data.length; i += 4) {
+      const tri = (nextUnit() + nextUnit()) * 0.5;
+      const v = Math.round(tri * 255);
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    cachedDitherTileUrl = canvas.toDataURL('image/png');
+  } catch {
+    cachedDitherTileUrl = null;
+  }
+  return cachedDitherTileUrl;
+}
+
+interface AmbientBackdropViewProps {
+  testId: string;
+  baseStyle: React.CSSProperties;
+  nodeBg: string | null;
+  ambient: NshAmbientPayload;
+}
+
+/**
+ * ytm-rs-style smooth moving blurred-glass ambient canvas:
+ * - Compositor-only opacity cross-fade on track/palette changes (never transitions `background`)
+ * - Smooth WAAPI `playbackRate` deceleration when paused/idle (never jumps back to keyframe 0%)
+ * - Pre-baked 96px triangular-dither PNG tile to prevent 8-bit dark-mode gradient banding at 0ms/frame
+ */
+function AmbientBackdropView({
+  testId,
+  baseStyle,
+  nodeBg,
+  ambient,
+}: AmbientBackdropViewProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const currentRateRef = useRef<number>(
+    resolveAmbientPlaybackRate(ambient.isPlaying, ambient.reducedMotion),
+  );
+  const [layers, setLayers] = useState<{
+    prev: NshAmbientPayload | null;
+    curr: NshAmbientPayload;
+    currKey: string;
+    currVisible: boolean;
+  }>(() => ({
+    prev: null,
+    curr: ambient,
+    currKey: ambientPaletteKey(ambient),
+    currVisible: true,
+  }));
+
+  const nextKey = ambientPaletteKey(ambient);
+
+  useEffect(() => {
+    setLayers((state) => {
+      if (state.currKey === nextKey) {
+        return { ...state, curr: ambient };
+      }
+      return {
+        prev: state.curr,
+        curr: ambient,
+        currKey: nextKey,
+        currVisible: false,
+      };
+    });
+  }, [nextKey, ambient]);
+
+  useEffect(() => {
+    if (layers.currVisible) return;
+    let settledTimer: number | null = null;
+    const raf = window.requestAnimationFrame(() => {
+      setLayers((s) => ({ ...s, currVisible: true }));
+      settledTimer = window.setTimeout(() => {
+        setLayers((s) => (s.currVisible ? { ...s, prev: null } : s));
+      }, 780);
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (settledTimer !== null) window.clearTimeout(settledTimer);
+    };
+  }, [layers.currKey, layers.currVisible]);
+
+  // Smooth WAAPI playbackRate ramp (1.0 playing <-> 0.28 calm paused <-> 0 reduced motion)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof el.getAnimations !== 'function') return;
+    const targetRate = resolveAmbientPlaybackRate(
+      ambient.isPlaying,
+      ambient.reducedMotion,
+    );
+    let rafId = 0;
+
+    const applyRate = (rate: number) => {
+      for (const anim of el.getAnimations({ subtree: true })) {
+        if (anim instanceof CSSAnimation) {
+          anim.playbackRate = rate;
+        }
+      }
+    };
+
+    if (ambient.reducedMotion || IS_HEADLESS_BROWSER) {
+      const effective = IS_HEADLESS_BROWSER ? 0 : targetRate;
+      currentRateRef.current = effective;
+      applyRate(effective);
+      return;
+    }
+
+    const step = () => {
+      const diff = targetRate - currentRateRef.current;
+      if (Math.abs(diff) < 0.015) {
+        currentRateRef.current = targetRate;
+        applyRate(targetRate);
+        return;
+      }
+      currentRateRef.current += diff * 0.14;
+      applyRate(currentRateRef.current);
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [ambient.isPlaying, ambient.reducedMotion, layers.currKey]);
+
+  if (ambient.dynamicEnabled === false) {
+    return (
+      <div
+        data-testid={testId}
+        data-ambient-dynamic="false"
+        aria-hidden="true"
+        style={{
+          ...baseStyle,
+          backgroundColor: nodeBg ?? baseStyle.backgroundColor,
+          overflow: 'hidden',
+        }}
+      />
+    );
+  }
+
+  const isNowPlaying = testId === 'ambient-now-playing-backdrop';
+  const ditherTileUrl = getDitherTileDataUrl();
+
+  return (
+    <div
+      ref={containerRef}
+      data-testid={testId}
+      data-ambient-dynamic="true"
+      data-ambient-accent={ambient.accent}
+      data-ambient-playing={ambient.isPlaying ? 'true' : 'false'}
+      aria-hidden="true"
+      style={{
+        ...baseStyle,
+        backgroundColor: ambient.base,
+        overflow: 'hidden',
+      }}
+    >
+      {layers.prev && (
+        <AmbientCanvasLayer
+          key={`prev-${ambientPaletteKey(layers.prev)}`}
+          palette={layers.prev}
+          isNowPlaying={isNowPlaying}
+          opacity={1}
+        />
+      )}
+      <AmbientCanvasLayer
+        key={`curr-${layers.currKey}`}
+        palette={layers.curr}
+        isNowPlaying={isNowPlaying}
+        opacity={layers.currVisible ? 1 : 0}
+      />
+      {ditherTileUrl && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundImage: `url("${ditherTileUrl}")`,
+            backgroundRepeat: 'repeat',
+            backgroundSize: '96px 96px',
+            opacity: 0.026,
+            pointerEvents: 'none',
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 interface NodeViewProps {
   node: NshNode;
   ambient?: NshAmbientPayload;
+  isPhoneViewport?: boolean;
   isRoot?: boolean;
   insideButton?: boolean;
   onPress: (id: number, x?: number, y?: number) => void;
@@ -61,6 +402,7 @@ interface NodeViewProps {
 function NshNodeView({
   node,
   ambient,
+  isPhoneViewport = false,
   isRoot = false,
   insideButton = false,
   onPress,
@@ -71,6 +413,8 @@ function NshNodeView({
 }: NodeViewProps) {
   const [draft, setDraft] = useState(node.inputValue);
   const scrollTimer = useRef<number | null>(null);
+  const dragStateRef = useRef<{ startY: number; startTime: number } | null>(null);
+  const [dragOffsetY, setDragOffsetY] = useState(0);
 
   useEffect(() => {
     setDraft(node.inputValue);
@@ -85,6 +429,7 @@ function NshNodeView({
   }, []);
 
   const useBackdropBlur = !IS_HEADLESS_BROWSER && node.backdropBlurPx > 0;
+  const clampedBlurPx = clampBackdropBlurPx(node.backdropBlurPx);
 
   const baseStyle: React.CSSProperties = {
     position: isRoot ? 'relative' : 'absolute',
@@ -101,10 +446,10 @@ function NshNodeView({
     borderInlineStart: borderCss(node.borders[3]),
     opacity: node.opacity,
     backdropFilter: useBackdropBlur
-      ? `blur(${Math.min(node.backdropBlurPx, 20)}px) saturate(1.35)`
+      ? `blur(${clampedBlurPx}px) saturate(1.32)`
       : undefined,
     WebkitBackdropFilter: useBackdropBlur
-      ? `blur(${Math.min(node.backdropBlurPx, 20)}px) saturate(1.35)`
+      ? `blur(${clampedBlurPx}px) saturate(1.32)`
       : undefined,
     overflow: node.scrollable
       ? undefined
@@ -121,149 +466,13 @@ function NshNodeView({
     (node.testId === 'ambient-shell-backdrop' ||
       node.testId === 'ambient-now-playing-backdrop')
   ) {
-    if (ambient.dynamicEnabled === false) {
-      return (
-        <div
-          data-testid={node.testId}
-          data-ambient-dynamic="false"
-          aria-hidden="true"
-          style={{
-            ...baseStyle,
-            backgroundColor: node.bg ?? baseStyle.backgroundColor,
-            overflow: 'hidden',
-          }}
-        />
-      );
-    }
-    const paused = ambient.reducedMotion;
-    const calm = !paused && !ambient.isPlaying;
-    const blobState = paused
-      ? ' nsh-ambient-paused'
-      : calm
-        ? ' nsh-ambient-calm'
-        : '';
-    const isNowPlaying = node.testId === 'ambient-now-playing-backdrop';
-    const baseMatch = ambient.base.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-    const isDarkBase = baseMatch
-      ? Number(baseMatch[1]) + Number(baseMatch[2]) + Number(baseMatch[3]) < 360
-      : true;
-    const boost = isNowPlaying ? 1.24 : 1.08;
-    const orbGradient = (rgb: string, peakAlpha: number) => {
-      const m = rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-      if (!m) {
-        return `radial-gradient(closest-side, ${rgb} 0%, transparent 100%)`;
-      }
-      const [, r, g, b] = m;
-      const peak = Math.min(0.98, peakAlpha * boost);
-      const a1 = (peak * 0.96).toFixed(3);
-      const a2 = (peak * 0.62).toFixed(3);
-      const a3 = (peak * 0.24).toFixed(3);
-      return `radial-gradient(closest-side, rgba(${r},${g},${b},${a1}) 0%, rgba(${r},${g},${b},${a2}) 42%, rgba(${r},${g},${b},${a3}) 74%, rgba(${r},${g},${b},0) 100%)`;
-    };
-    const sheenColor = (rgb: string, alpha: number) => {
-      const m = rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-      if (!m) return 'transparent';
-      return `rgba(${m[1]},${m[2]},${m[3]},${alpha.toFixed(3)})`;
-    };
     return (
-      <div
-        data-testid={node.testId}
-        data-ambient-dynamic="true"
-        data-ambient-accent={ambient.accent}
-        data-ambient-playing={ambient.isPlaying ? 'true' : 'false'}
-        aria-hidden="true"
-        style={{
-          ...baseStyle,
-          backgroundColor: ambient.base,
-          overflow: 'hidden',
-          transition: paused ? undefined : 'background-color 650ms ease',
-        }}
-      >
-        <div
-          className={`nsh-ambient-sheen${blobState}`}
-          style={{
-            position: 'absolute',
-            inset: '-45%',
-            background: `conic-gradient(from 0deg at 50% 50%, transparent 0deg, ${sheenColor(
-              ambient.accent,
-              isDarkBase ? 0.34 : 0.22,
-            )} 90deg, transparent 180deg, ${sheenColor(
-              ambient.complementary,
-              isDarkBase ? 0.30 : 0.20,
-            )} 270deg, transparent 360deg)`,
-            filter: 'blur(42px)',
-          }}
-        />
-        <div
-          className={`nsh-ambient-blob-a${blobState}`}
-          style={{
-            position: 'absolute',
-            insetInlineStart: '-24%',
-            top: '-28%',
-            width: '96%',
-            height: '104%',
-            borderRadius: '9999px',
-            background: orbGradient(ambient.accent, isDarkBase ? 0.90 : 0.68),
-          }}
-        />
-        <div
-          className={`nsh-ambient-blob-b${blobState}`}
-          style={{
-            position: 'absolute',
-            insetInlineStart: '20%',
-            top: '4%',
-            width: '98%',
-            height: '106%',
-            borderRadius: '9999px',
-            background: orbGradient(
-              ambient.complementary,
-              isDarkBase ? 0.86 : 0.62,
-            ),
-            mixBlendMode: isDarkBase ? 'screen' : 'normal',
-          }}
-        />
-        <div
-          className={`nsh-ambient-blob-c${blobState}`}
-          style={{
-            position: 'absolute',
-            insetInlineStart: '-8%',
-            top: '32%',
-            width: '88%',
-            height: '94%',
-            borderRadius: '9999px',
-            background: orbGradient(ambient.accent, isDarkBase ? 0.68 : 0.48),
-          }}
-        />
-        <div
-          className={`nsh-ambient-blob-d${blobState}`}
-          style={{
-            position: 'absolute',
-            insetInlineStart: '42%',
-            top: '-24%',
-            width: '82%',
-            height: '90%',
-            borderRadius: '9999px',
-            background: orbGradient(
-              ambient.complementary,
-              isDarkBase ? 0.64 : 0.44,
-            ),
-            mixBlendMode: isDarkBase ? 'screen' : 'normal',
-          }}
-        />
-        <div
-          className={`nsh-ambient-blob-e${blobState}`}
-          style={{
-            position: 'absolute',
-            insetInlineStart: '12%',
-            top: '18%',
-            width: '72%',
-            height: '78%',
-            borderRadius: '9999px',
-            background: orbGradient(ambient.accent, isDarkBase ? 0.46 : 0.34),
-            mixBlendMode: isDarkBase ? 'screen' : 'normal',
-          }}
-        />
-      </div>
+      <AmbientBackdropView
+        testId={node.testId}
+        baseStyle={baseStyle}
+        nodeBg={node.bg}
+        ambient={ambient}
+      />
     );
   }
 
@@ -414,6 +623,7 @@ function NshNodeView({
         key={child.id}
         node={child}
         ambient={ambient}
+        isPhoneViewport={isPhoneViewport}
         insideButton={insideButton || node.pressable}
         onPress={onPress}
         onFocus={onFocus}
@@ -482,11 +692,8 @@ function NshNodeView({
           cursor: node.disabled ? 'not-allowed' : 'pointer',
           textAlign: 'start',
           appearance: 'none',
-          transitionProperty: 'opacity',
-          transitionDuration: '120ms',
-          transitionTimingFunction: 'ease',
         }}
-        className={`nsh-pressable host-transition hover:brightness-110 active:opacity-80${
+        className={`nsh-pressable host-transition${
           node.testId?.startsWith('np-lyric-inactive-') ? ' nsh-lyric-inactive' : ''
         }`}
       >
@@ -502,6 +709,20 @@ function NshNodeView({
       : node.a11yLive === 'polite' || node.a11yLive === 'assertive'
         ? node.a11yLive
         : undefined;
+  const animClass = overlayAnimationClass(
+    node.testId,
+    isPhoneViewport,
+    Boolean(ambient?.reducedMotion),
+  );
+  const isSwipeableSheet =
+    isPhoneViewport && Boolean(node.testId && SHEET_OVERLAY_IDS.has(node.testId));
+
+  const classNames = [
+    node.pressable ? 'nsh-pressable' : null,
+    animClass ?? null,
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <div
@@ -521,7 +742,51 @@ function NshNodeView({
       }
       aria-live={livePoliteness}
       aria-atomic={isStatusRegion ? true : undefined}
-      className={node.pressable ? 'nsh-pressable' : undefined}
+      className={classNames || undefined}
+      onTouchStart={
+        isSwipeableSheet
+          ? (e) => {
+              const touch = e.touches[0];
+              if (touch) {
+                dragStateRef.current = {
+                  startY: touch.clientY,
+                  startTime: performance.now(),
+                };
+              }
+            }
+          : undefined
+      }
+      onTouchMove={
+        isSwipeableSheet
+          ? (e) => {
+              const st = dragStateRef.current;
+              const touch = e.touches[0];
+              if (!st || !touch) return;
+              const delta = Math.max(0, touch.clientY - st.startY);
+              setDragOffsetY(delta);
+            }
+          : undefined
+      }
+      onTouchEnd={
+        isSwipeableSheet
+          ? (e) => {
+              const st = dragStateRef.current;
+              dragStateRef.current = null;
+              const touch = e.changedTouches[0];
+              if (st && touch) {
+                const delta = Math.max(0, touch.clientY - st.startY);
+                const elapsed = Math.max(1, performance.now() - st.startTime);
+                if (shouldDismissSheetSwipe(delta, elapsed)) {
+                  const closeId = findCloseButtonId(node);
+                  if (closeId !== null) {
+                    onPress(closeId);
+                  }
+                }
+              }
+              setDragOffsetY(0);
+            }
+          : undefined
+      }
       onClick={
         node.pressable
           ? (e) => {
@@ -547,6 +812,11 @@ function NshNodeView({
       style={{
         ...baseStyle,
         cursor: node.pressable ? 'pointer' : undefined,
+        transform: dragOffsetY > 0 ? `translateY(${dragOffsetY}px)` : undefined,
+        transition:
+          isSwipeableSheet && dragOffsetY === 0
+            ? 'transform 220ms var(--ease-drawer)'
+            : undefined,
       }}
     >
       {renderChildren()}
@@ -861,6 +1131,7 @@ export default function App() {
               <NshNodeView
                 node={tree.root}
                 ambient={tree.ambient}
+                isPhoneViewport={isPhone}
                 isRoot
                 onPress={(id, x, y) =>
                   void sendAction(

@@ -14,7 +14,7 @@ use crate::screens::settings_updater_card::{UpdaterCardProps, settings_updater_c
 use crate::store::{self, AppearancePreset, SettingsSection, ThemeChoice};
 use crate::ui::controls::{
     confirm_destructive, destructive_button, diagnostics_badge, glass_pill_button, labeled_input,
-    secondary_button, set_text_input_focused, setting_switch,
+    secondary_button, set_text_input_focused, setting_switch, setting_switch_with_description,
 };
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::text_format::pluralize;
@@ -364,13 +364,15 @@ fn playback_section() -> impl IntoElement {
                     || store::player_snapshot().queue.autoplay_radio,
                     store::set_autoplay_radio,
                 ))
-                .child(setting_switch(
-                    "Smart shuffle (avoid repeating artists back-to-back)",
+                .child(setting_switch_with_description(
+                    "Smart shuffle",
+                    "Avoid repeating the same artist back-to-back",
                     || store::settings_snapshot().smart_shuffle,
                     store::set_smart_shuffle,
                 ))
-                .child(setting_switch(
-                    "Gapless playback (seamless album transitions)",
+                .child(setting_switch_with_description(
+                    "Gapless playback",
+                    "Seamless transitions between album tracks",
                     || store::settings_snapshot().gapless_playback,
                     store::set_gapless_playback,
                 ))

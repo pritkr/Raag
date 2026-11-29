@@ -27,9 +27,9 @@ use crate::store::{
 };
 use crate::ui::controls::{
     active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop, animated_play_pause_icon,
-    artwork_box, back_button, cast_picker_sheet, desktop_player_bar, live_equalizer_indicator,
-    mini_player_bar, setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button,
-    track_action_sheet, volume_slider,
+    artwork_box, back_button, cast_picker_sheet, confirm_destructive, desktop_player_bar,
+    last_interaction_was_keyboard, live_equalizer_indicator, mini_player_bar, setting_switch,
+    sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
 use crate::ui::tokens::{
@@ -42,7 +42,11 @@ use crate::ui::tokens::{
 };
 
 fn shell_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    motion::effective_duration_ms(
+        motion::PRESS_MS,
+        store::reduced_motion(),
+        last_interaction_was_keyboard(),
+    )
 }
 
 fn shell_press_scale() -> f32 {
@@ -54,7 +58,7 @@ fn shell_press_scale() -> f32 {
 }
 
 fn trigger_shell_layout_animation() {
-    if !store::reduced_motion() {
+    if !store::reduced_motion() && !last_interaction_was_keyboard() {
         let _ = std::panic::catch_unwind(|| {
             animate_layout(nsh_core::LayoutAnimation::EASE_IN_EASE_OUT);
         });
@@ -493,47 +497,78 @@ fn active_screen() -> impl IntoElement {
     )
 }
 
+/// Floating Sonner-style interruptible notification toast (zero layout shift).
 fn status_toast() -> impl IntoElement {
-    view().test_id("global-status-region").w_full().child(when(
-        || store::status_banner().is_some(),
-        || {
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .px_4()
-                .py_1p5()
-                .bg(move || theme().accent)
-                .border_t_1()
-                .border_color(move || theme().border)
-                .child(
-                    text(move || SharedString::from(store::status_banner().unwrap_or_default()))
-                        .test_id("global-status-toast")
+    let desktop = is_desktop_layout;
+    view()
+        .test_id("global-status-region")
+        .absolute()
+        .z_index(60)
+        .style_when(
+            || store::status_banner().is_none(),
+            |s| s.pointer_events(PointerEvents::None),
+        )
+        .style_when(desktop, |s| {
+            s.right_5().bottom(px(86.0)).max_w(px(400.0))
+        })
+        .style_when(
+            move || !desktop(),
+            |s| s.left_3().right_3().bottom(px(134.0)),
+        )
+        .child(when(
+            || store::status_banner().is_some(),
+            || {
+                view()
+                    .test_id("global-status-toast")
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2p5()
+                    .pl_4()
+                    .pr_2()
+                    .py_2()
+                    .rounded(radius_panel)
+                    .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
+                    .backdrop_material(BackdropMaterial::Regular)
+                    .bg(frosted_card_surface)
+                    .border_1()
+                    .border_color(glass_hairline)
+                    .border_t_color(glass_specular_hairline)
+                    .shadow_2xl()
+                    .child(
+                        text(move || {
+                            SharedString::from(store::status_banner().unwrap_or_default())
+                        })
                         .flex_1()
                         .number_of_lines(3)
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().accent_foreground),
-                )
-                .child(
-                    button()
-                        .test_id("dismiss-toast")
-                        .accessibility_label("Dismiss notification")
-                        .min_w(px(MOBILE_MIN_TOUCH_TARGET))
-                        .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                        .items_center()
-                        .justify_center()
-                        .rounded(radius_card)
-                        .hover(|s| s.bg(pill_glass_hover))
-                        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                        .on_press(store::dismiss_banner)
-                        .child(icon(IconKind::Close, 16.0, move || {
-                            theme().accent_foreground
-                        })),
-                )
-        },
-    ))
+                        .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        button()
+                            .test_id("dismiss-toast")
+                            .accessibility_label("Dismiss notification")
+                            .min_w(px(MOBILE_MIN_TOUCH_TARGET))
+                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .transition()
+                            .duration(shell_transition_ms)
+                            .ease_out()
+                            .hover(|s| s.bg(pill_glass_hover))
+                            .active(|s| s.scale(shell_press_scale))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
+                            .on_press(store::dismiss_banner)
+                            .child(icon(IconKind::Close, 16.0, move || {
+                                theme().muted_foreground
+                            })),
+                    )
+            },
+        ))
 }
 
 fn persistent_mini_player() -> impl IntoElement {
@@ -697,7 +732,7 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
         .margin(px(12.0))
         .popup_style(|s| {
             s.rounded(radius_panel)
-                .backdrop_blur(px(28.0))
+                .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
                 .bg(frosted_card_surface)
                 .border_1()
                 .border_color(glass_hairline)
@@ -762,12 +797,12 @@ fn desktop_sidebar() -> impl IntoElement {
         .h_full()
         .p_3()
         .gap_1()
-        .backdrop_blur(px(20.0))
+        .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
         .backdrop_material(BackdropMaterial::Thin)
         .bg(frosted_sidebar_surface)
         .border_r_1()
         .border_color(glass_hairline)
-        // Top header row: Hamburger menu toggle + crimson Music emblem + "Music" wordmark
+        // Top header row: Hamburger menu toggle + Raag emblem + "Raag" wordmark
         .child(
             view()
                 .flex_row()
@@ -808,7 +843,7 @@ fn desktop_sidebar() -> impl IntoElement {
                             .min_w(px(0.0))
                             .child(raag_brand_icon(24.0))
                             .child(
-                                text("Music")
+                                text("Raag")
                                     .min_w(px(64.0))
                                     .text_lg()
                                     .font_weight(FontWeight::BOLD)
@@ -880,7 +915,7 @@ fn search_suggestions_dropdown(header_query: Signal<String>) -> impl IntoElement
             .p_2()
             .gap_1()
             .rounded(radius_panel)
-            .backdrop_blur(px(28.0))
+            .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
             .backdrop_material(BackdropMaterial::Regular)
             .bg(move || theme().popover)
             .border_1()
@@ -1386,7 +1421,7 @@ fn desktop_side_panel() -> impl IntoElement {
             .h_full()
             .p_3()
             .gap_3()
-            .backdrop_blur(px(28.0))
+            .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
             .backdrop_material(BackdropMaterial::Regular)
             .bg(frosted_drawer_surface)
             .border_l_1()
@@ -1434,7 +1469,14 @@ fn desktop_side_panel() -> impl IntoElement {
                                 "Clear Up Next",
                                 true,
                                 move || theme().muted_foreground,
-                                store::clear_queue,
+                                || {
+                                    confirm_destructive(
+                                        "Clear upcoming tracks?",
+                                        "Remove all upcoming tracks from Up Next while keeping the current song playing.",
+                                        "Clear Up Next",
+                                        store::clear_up_next,
+                                    );
+                                },
                             ))
                             .child(svg_icon_button(
                                 IconKind::Close,
@@ -1499,7 +1541,7 @@ fn desktop_side_panel() -> impl IntoElement {
                             .test_id("side-panel-tab-lyrics")
                             .selected(is_lyrics)
                             .on_press(|| store::set_desktop_side_panel(DesktopSidePanel::Lyrics))
-                            .flex_grow(1.35)
+                            .flex_1()
                             .min_h(px(32.0))
                             .px_1()
                             .items_center()
@@ -1509,7 +1551,7 @@ fn desktop_side_panel() -> impl IntoElement {
                                 s.outline(px(2.0)).outline_color(move || theme().ring)
                             })
                             .child(
-                                text("Synced Lyrics")
+                                text("Lyrics")
                                     .number_of_lines(1)
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -1847,7 +1889,7 @@ fn mobile_top_header() -> impl IntoElement {
                         .gap_2()
                         .child(raag_brand_icon(22.0))
                         .child(
-                            text("Music")
+                            text("Raag")
                                 .number_of_lines(1)
                                 .min_w(px(56.0))
                                 .text_base()
@@ -2001,7 +2043,7 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
             .z_index(45)
             .w(px(340.0))
             .rounded(radius_panel)
-            .backdrop_blur(px(28.0))
+            .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
             .backdrop_material(BackdropMaterial::Regular)
             .bg(frosted_card_surface)
             .border_1()
@@ -2198,7 +2240,7 @@ fn desktop_volume_popover() -> impl IntoElement {
             .items_center()
             .gap_2p5()
             .rounded(radius_panel)
-            .backdrop_blur(px(28.0))
+            .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
             .backdrop_material(BackdropMaterial::Regular)
             .bg(frosted_card_surface)
             .border_1()
@@ -2292,8 +2334,7 @@ pub fn app_shell() -> impl IntoElement {
                                                 )
                                                 .into_element()
                                             }))
-                                            .child(active_screen())
-                                            .child(status_toast()),
+                                            .child(active_screen()),
                                     )
                                     .child(desktop_side_panel()),
                             )
@@ -2305,12 +2346,12 @@ pub fn app_shell() -> impl IntoElement {
                             .pt_safe_area()
                             .child(mobile_top_header())
                             .child(active_screen())
-                            .child(status_toast())
                             .child(persistent_mini_player())
                             .child(mobile_bottom_nav())
                     }),
                 ),
         )
+        .child(status_toast())
         .child(floating_miniplayer_overlay())
         .child(desktop_volume_popover())
         .child(track_action_sheet())

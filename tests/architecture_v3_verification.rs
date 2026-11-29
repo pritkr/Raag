@@ -718,7 +718,7 @@ fn settings_surfaces_po_token_diagnostics_badge_and_audio_dsp_controls() -> Resu
     })
     .expect("desktop headless starts cleanly");
 
-    app.wait_for("Music")?;
+    app.wait_for("Raag")?;
     app.press("id:nav-settings")?;
     app.press("id:settings-tab-about")?;
     app.wait_for("Stream Acquisition & PO Token")?;

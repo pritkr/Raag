@@ -394,6 +394,9 @@ fn apply_live_update(update: LiveUpdate) {
                 }
             });
         }
+        LiveUpdate::PaletteExtracted { track_id, palette } => {
+            playback_actions::apply_extracted_palette(&track_id, palette);
+        }
         LiveUpdate::CacheStatsUpdated(stats) => {
             library_signal().update(|l| l.cache_stats = stats);
         }

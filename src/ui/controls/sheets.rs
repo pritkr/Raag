@@ -27,24 +27,44 @@ fn sheet_press_scale() -> f32 {
 }
 
 /// Frosted glassmorphism panel container (`BackdropMaterial::Thick`) for modals & sheets.
+/// Adapts into a mobile bottom drawer with drag handle & safe-area inset on phone viewports.
 pub fn modal_panel_container(
     title: impl IntoReactive<SharedString>,
     subtitle: impl IntoReactive<SharedString>,
     content: impl IntoElement,
 ) -> impl IntoElement {
+    let mobile = move || !is_desktop_layout();
     view()
+        .test_id("modal-sheet-panel")
         .w_full()
         .max_w(px(440.0))
         .p_4()
+        .style_when(mobile, |s| {
+            s.max_w(px(520.0)).pt_2p5().pb_safe_area_plus(px(16.0))
+        })
         .gap_3()
         .rounded(radius_panel)
-        .backdrop_blur(px(28.0))
+        .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
         .backdrop_material(BackdropMaterial::Thick)
         .bg(frosted_card_surface)
         .border_1()
         .border_color(glass_hairline)
         .border_t_color(glass_specular_hairline)
         .shadow_2xl()
+        .child(when(mobile, || {
+            view()
+                .w_full()
+                .items_center()
+                .pb_1()
+                .accessibility_elements_hidden(true)
+                .child(
+                    view()
+                        .w(px(36.0))
+                        .h(px(4.0))
+                        .rounded_full()
+                        .bg(move || theme().muted_foreground.opacity(0.42)),
+                )
+        }))
         .child(
             view()
                 .gap_0p5()
@@ -134,6 +154,10 @@ pub fn track_action_sheet() -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .p_4()
+                .style_when(
+                    || !is_desktop_layout(),
+                    |s| s.justify_end().p_2(),
+                )
                 .child(modal_panel_container(
                     track.title.clone(),
                     track.artist_display(),
@@ -354,6 +378,10 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .p_4()
+                .style_when(
+                    || !is_desktop_layout(),
+                    |s| s.justify_end().p_2(),
+                )
                 .child(modal_panel_container(
                     "Add to Playlist",
                     track.title.clone(),

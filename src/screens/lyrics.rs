@@ -288,7 +288,7 @@ pub fn lyrics_screen() -> impl IntoElement {
                     .otherwise(|| {
                         view().flex_1().justify_center().child(status_card(
                             "No lyrics available",
-                            "Start playing a track to load synced karaoke lyrics from YTM, LRCLIB, or Better Lyrics.",
+                            "Play a song to view time-synced lyrics here.",
                             Some("Open Search"),
                             Some(Box::new(|| store::set_tab(AppTab::Search))),
                         ))

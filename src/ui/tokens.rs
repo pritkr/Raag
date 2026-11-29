@@ -24,7 +24,7 @@ pub const NARROW_VIEWPORT_MAX_WIDTH: f32 = 380.0;
 /// Optimal prose line-length cap (~60–72ch at 14–16px body size).
 pub const PROSE_MAX_WIDTH: f32 = 660.0;
 
-/// Motion tokens honoring system reduced-motion setting.
+/// Motion & glass-blur tokens honoring system reduced-motion and emil-design-eng cadence.
 pub mod motion {
     use super::*;
 
@@ -32,16 +32,29 @@ pub mod motion {
     pub const NORMAL_MS: u64 = 180;
     pub const SPRING_MS: u64 = 240;
 
-    /// Micro-interaction press & hover transition duration (ms).
-    pub const PRESS_MS: f32 = 150.0;
+    /// Micro-interaction press & hover transition duration (ms, 100–160ms sweet spot).
+    pub const PRESS_MS: f32 = 140.0;
     /// Play/Pause icon cross-fade & scale swap duration (ms).
-    pub const SWAP_MS: f32 = 240.0;
+    pub const SWAP_MS: f32 = 180.0;
+    /// Popover origin-aware enter duration (ms).
+    pub const POPOVER_ENTER_MS: f32 = 160.0;
+    /// Popover exit duration (ms, faster than enter).
+    pub const POPOVER_EXIT_MS: f32 = 120.0;
     /// Sidebar / side-panel collapse & sliding indicator duration (ms).
-    pub const LAYOUT_MS: f32 = 260.0;
+    pub const LAYOUT_MS: f32 = 240.0;
+    /// Mobile bottom-sheet drawer slide duration (ms).
+    pub const DRAWER_MS: f32 = 360.0;
+    /// Floating Sonner-style interruptible toast enter duration (ms).
+    pub const TOAST_MS: f32 = 400.0;
     /// Artwork-driven ambient shader palette cross-fade duration (ms).
-    pub const PALETTE_FADE_MS: f32 = 500.0;
-    /// Tactile button press scale (gated by `!store::reduced_motion()`).
-    pub const PRESS_SCALE: f32 = 0.96;
+    pub const PALETTE_FADE_MS: f32 = 750.0;
+    /// Tactile button press scale (exact 0.97, gated by `!store::reduced_motion()`).
+    pub const PRESS_SCALE: f32 = 0.97;
+
+    /// Strictly capped backdrop blur tokens (< 20px for crisp 60/120fps glass compositing).
+    pub const GLASS_BLUR_BAR: f32 = 18.0;
+    pub const GLASS_BLUR_OVERLAY: f32 = 18.0;
+    pub const GLASS_BLUR_SIDEBAR: f32 = 16.0;
 
     pub fn duration_ms(base_ms: u64, reduced_motion: bool) -> Duration {
         if reduced_motion {
@@ -53,6 +66,15 @@ pub mod motion {
 
     pub fn transition_ms(base_ms: f32, reduced_motion: bool) -> f32 {
         if reduced_motion { 0.0 } else { base_ms }
+    }
+
+    /// Keyboard-initiated high-frequency actions always execute at 0ms (never animated).
+    pub fn effective_duration_ms(base_ms: f32, reduced_motion: bool, from_keyboard: bool) -> f32 {
+        if reduced_motion || from_keyboard {
+            0.0
+        } else {
+            base_ms
+        }
     }
 }
 
@@ -183,6 +205,11 @@ fn ambient_shader_palette_triple_for_scheme(
     } else {
         rgb_u8_to_hsla(palette.light_accent, 1.0)
     };
+    let secondary = if is_dark {
+        rgb_u8_to_hsla(palette.dark_secondary, 1.0)
+    } else {
+        rgb_u8_to_hsla(palette.light_secondary, 1.0)
+    };
 
     let mut c1 = base;
     c1.s = (c1.s * 1.18).clamp(0.18, 0.76);
@@ -190,22 +217,22 @@ fn ambient_shader_palette_triple_for_scheme(
 
     let mut c2 = accent;
     if is_dark {
-        c2.s = (c2.s * 1.32).clamp(0.62, 0.96);
-        c2.l = c2.l.clamp(0.38, 0.52);
+        c2.s = (c2.s * 1.24).clamp(0.58, 0.92);
+        c2.l = c2.l.clamp(0.36, 0.52);
     } else {
-        c2.s = (c2.s * 1.24).clamp(0.40, 0.76);
+        c2.s = (c2.s * 1.20).clamp(0.38, 0.74);
         c2.l = c2.l.clamp(0.74, 0.86);
     }
     c2.a = 1.0;
 
-    let mut c3 = c2;
-    c3.h = (c3.h + 0.14).fract();
+    // Real cover-art secondary accent for lush dual-color ytm-rs glass depth
+    let mut c3 = secondary;
     if is_dark {
-        c3.s = (c3.s * 0.94).clamp(0.50, 0.88);
-        c3.l = (c2.l * 0.84).clamp(0.28, 0.44);
+        c3.s = (c3.s * 1.16).clamp(0.48, 0.88);
+        c3.l = c3.l.clamp(0.30, 0.46);
     } else {
-        c3.s = (c3.s * 0.88).clamp(0.32, 0.68);
-        c3.l = (c2.l * 1.02).clamp(0.76, 0.88);
+        c3.s = (c3.s * 1.12).clamp(0.32, 0.68);
+        c3.l = c3.l.clamp(0.76, 0.88);
     }
     c3.a = 1.0;
 

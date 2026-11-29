@@ -213,3 +213,54 @@ export function previewReducer(
       };
   }
 }
+
+/** Strictly cap glass backdrop blur below 20px for crisp 60/120fps compositing. */
+export const MAX_BACKDROP_BLUR_PX = 18;
+
+/** Flick-to-dismiss velocity threshold in px/ms (emil-design-eng drawer rule). */
+export const SHEET_DISMISS_VELOCITY_PX_MS = 0.11;
+
+export function clampBackdropBlurPx(blurPx: number): number {
+  if (!Number.isFinite(blurPx) || blurPx <= 0) return 0;
+  return Math.min(blurPx, MAX_BACKDROP_BLUR_PX);
+}
+
+export function resolveAmbientPlaybackRate(
+  isPlaying: boolean,
+  reducedMotion: boolean,
+): number {
+  if (reducedMotion) return 0;
+  return isPlaying ? 1.0 : 0.28;
+}
+
+export function shouldDismissSheetSwipe(deltaY: number, elapsedMs: number): boolean {
+  if (deltaY <= 0) return false;
+  const velocity = deltaY / Math.max(1, elapsedMs);
+  return deltaY > 96 || velocity > SHEET_DISMISS_VELOCITY_PX_MS;
+}
+
+export function overlayAnimationClass(
+  testId: string | null | undefined,
+  isPhoneViewport: boolean,
+  reducedMotion: boolean,
+): string | undefined {
+  if (reducedMotion || !testId) return undefined;
+  switch (testId) {
+    case 'shortcuts-popover':
+      return 'nsh-popover-enter nsh-popover-from-top-right';
+    case 'volume-popover':
+    case 'floating-miniplayer':
+      return 'nsh-popover-enter nsh-popover-from-bottom-right';
+    case 'search-suggestions-dropdown':
+      return 'nsh-popover-enter nsh-popover-from-top';
+    case 'global-status-toast':
+      return 'nsh-toast-enter';
+    case 'modal-sheet-panel':
+      return isPhoneViewport
+        ? 'nsh-drawer-mobile'
+        : 'nsh-popover-enter nsh-popover-from-center';
+    default:
+      return undefined;
+  }
+}
+

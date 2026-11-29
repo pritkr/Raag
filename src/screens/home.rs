@@ -587,7 +587,9 @@ fn listen_again_shelf(
                                 card_w,
                                 is_active,
                                 move || store::play_track(t_open.clone()),
-                                Some(Box::new(move || store::play_next(t_more.clone()))),
+                                Some(Box::new(move || {
+                                    store::open_track_sheet(t_more.clone(), None)
+                                })),
                             )
                         })),
                 )

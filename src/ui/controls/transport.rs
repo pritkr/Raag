@@ -126,7 +126,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
     view()
         .test_id("desktop-player-bar")
         .w_full()
-        .backdrop_blur(px(28.0))
+        .backdrop_blur(px(motion::GLASS_BLUR_BAR))
         .backdrop_material(BackdropMaterial::Chrome)
         .bg(frosted_bar_surface)
         .border_t_1()
@@ -845,7 +845,7 @@ pub fn mini_player_bar(
 ) -> impl IntoElement {
     let monogram_rc = std::rc::Rc::new(monogram);
     view()
-        .backdrop_blur(px(20.0))
+        .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
         .backdrop_material(BackdropMaterial::Chrome)
         .bg(frosted_bar_surface)
         .border_t_1()

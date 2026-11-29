@@ -63,6 +63,7 @@ pub struct PlaybackSlice {
     pub shuffle_deck: ShuffleDeck,
     pub codec_badge: Option<CodecBadgeInfo>,
     pub sleep_timer: SleepTimerState,
+    pub palette_revision: u64,
 }
 
 impl Default for PlaybackSlice {
@@ -128,6 +129,7 @@ impl PlaybackSlice {
             shuffle_deck: ShuffleDeck::default(),
             codec_badge: None,
             sleep_timer: SleepTimerState::Off,
+            palette_revision: 0,
         }
     }
 
@@ -249,7 +251,7 @@ impl PlaybackSlice {
                 self.player.queue.current_index,
             );
         }
-        format!("Appended \"{title}\" to end of queue")
+        format!("Added \"{title}\" to queue")
     }
 
     pub fn toggle_play_pause(&mut self) {

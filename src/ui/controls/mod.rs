@@ -32,14 +32,14 @@ pub use context_menu::{TrackMenuContext, track_context_menu};
 pub use media_rows::{compact_mix_row, skeleton_row, track_row_view};
 pub use navigation::{
     desktop_responsive_shell_helpers, dispatch_global_shortcut, is_text_input_focused,
-    mobile_bottom_nav_bar, nav_pill_button, register_global_shortcuts, section_header_row,
-    set_text_input_focused,
+    last_interaction_was_keyboard, mark_keyboard_interaction, mark_pointer_interaction, mobile_bottom_nav_bar,
+    nav_pill_button, register_global_shortcuts, section_header_row, set_text_input_focused,
 };
 pub use primitives::{
     active_state_dot, artwork_box, back_button, confirm_destructive, destructive_button,
     glass_pill_button, hero_pill_button, icon_button, labeled_input, labeled_input_with_submit,
     mood_chip, mood_chip_with_icon, primary_button, secondary_button, setting_switch,
-    svg_icon_button,
+    setting_switch_with_description, svg_icon_button,
 };
 pub use sheets::{
     action_sheet_row, add_to_playlist_sheet, modal_panel_container, track_action_sheet,

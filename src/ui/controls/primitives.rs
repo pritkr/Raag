@@ -586,3 +586,49 @@ pub fn setting_switch(
                 .thumb_class("size-5 rounded-full bg-background checked:translate-x-5"),
         )
 }
+
+/// Styled toggle switch with a crisp title and a muted secondary description underneath.
+pub fn setting_switch_with_description(
+    label: &'static str,
+    description: &'static str,
+    checked: impl Fn() -> bool + 'static,
+    on_change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    view()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+        .px_4()
+        .py_2p5()
+        .rounded(radius_card)
+        .bg(crate::ui::tokens::frosted_settings_card)
+        .border_1()
+        .border_color(glass_hairline)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .gap_0p5()
+                .child(
+                    text(label)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    text(description)
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(
+            switch()
+                .checked(checked)
+                .on_change(move |v: &bool| on_change(*v))
+                .accessibility_label(label)
+                .track_class("w-11 h-6 rounded-full bg-muted p-0.5 checked:bg-primary")
+                .thumb_class("size-5 rounded-full bg-background checked:translate-x-5"),
+        )
+}

@@ -291,6 +291,10 @@ pub enum LiveUpdate {
         video_id: TrackId,
         lyrics: Option<LyricsDocument>,
     },
+    PaletteExtracted {
+        track_id: TrackId,
+        palette: resonance_core::palette::AmbientPalette,
+    },
     CacheStatsUpdated(CacheStats),
     AuthUpdated {
         signed_in: bool,

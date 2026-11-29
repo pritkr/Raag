@@ -98,6 +98,50 @@ impl ArtworkCache {
         Ok(())
     }
 
+    /// Resolves artwork bytes from L1/L2 cache (or fetches via HTTPS with a tight timeout)
+    /// and extracts a calibrated dual-accent [`crate::palette::AmbientPalette`] off-UI-thread.
+    pub async fn extract_palette_for_url(
+        &self,
+        track_id: &str,
+        url: &str,
+    ) -> Option<crate::palette::AmbientPalette> {
+        if crate::palette::has_extracted_palette(track_id) {
+            return Some(crate::palette::palette_for_track(track_id, track_id));
+        }
+
+        if url.starts_with("data:image/svg+xml") {
+            return crate::palette::extract_and_cache_from_svg_data_uri(track_id, url);
+        }
+
+        const SAMPLE_SIZE: u32 = 160;
+        if let Some(cached) = self.get(url, SAMPLE_SIZE) {
+            return crate::palette::extract_and_cache_from_image_bytes(track_id, &cached);
+        }
+
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return None;
+        }
+
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(4))
+            .build()
+            .ok()?;
+        let resp = client.get(url).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        if resp.content_length().is_some_and(|n| n > 3 * 1024 * 1024) {
+            return None;
+        }
+        let bytes = resp.bytes().await.ok()?;
+        if bytes.is_empty() || bytes.len() > 3 * 1024 * 1024 {
+            return None;
+        }
+        let raw = bytes.to_vec();
+        let _ = self.put(url, SAMPLE_SIZE, raw.clone());
+        crate::palette::extract_and_cache_from_image_bytes(track_id, &raw)
+    }
+
     fn evict_disk_if_needed(&self) {
         let Ok(entries) = fs::read_dir(&self.dir) else {
             return;

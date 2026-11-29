@@ -61,13 +61,11 @@ fn mobile_dark_fixture_journey_covers_now_playing_lyrics_queue_search_and_librar
     // Tap persistent Mini-Player to open Now Playing (Priority Surface #1)
     app.press("id:mini-player-open")?;
     app.wait_for("Now Playing")?;
-    app.wait_for("Playing")?;
+    app.wait_for("Standard Stream")?;
 
-    // Pause -> verify state updates to Paused -> Resume
+    // Pause -> Resume transport toggle
     app.press("label:Play or Pause")?;
-    app.wait_for("Paused")?;
     app.press("label:Play or Pause")?;
-    app.wait_for("Playing")?;
 
     // Seek +15s updates tabular-nums position (26s + 15s = 41s)
     app.press("+15s")?;
@@ -135,7 +133,7 @@ fn mobile_dark_fixture_journey_covers_now_playing_lyrics_queue_search_and_librar
 #[test]
 fn desktop_wide_layout_and_mobile_light_theme_render_cleanly() -> Result<(), String> {
     let mut desktop = start_desktop();
-    desktop.wait_for("Music")?;
+    desktop.wait_for("Raag")?;
     desktop.wait_for("Listen again")?;
     desktop.press("id:nav-now-playing")?;
     desktop.wait_for("Now Playing")?;

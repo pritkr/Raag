@@ -212,6 +212,7 @@ impl AppEngine {
             &tx,
             explicit_sign_out_pending.clone(),
             integrations.clone(),
+            artwork.clone(),
         );
 
         let initial_snap = rt.block_on(controller.snapshot());
@@ -389,6 +390,7 @@ fn spawn_event_bus_forwarder(
     tx: &Sender<LiveUpdate>,
     explicit_sign_out_pending: Arc<AtomicU64>,
     integrations: Arc<IntegrationsService>,
+    artwork: Arc<ArtworkCache>,
 ) {
     let mut bus_rx = bus.subscribe();
     let ui_tx = tx.clone();
@@ -421,6 +423,25 @@ fn spawn_event_bus_forwarder(
                             last_track = snap.current_track.clone();
                             last_max_pos_ms = snap.position_ms;
                             last_scrobbled_id = None;
+                            if let Some(ref cur) = snap.current_track
+                                && let Some(ref art_url) = cur.artwork_url
+                                && !resonance_core::palette::has_extracted_palette(&cur.id)
+                            {
+                                let art_cache = artwork.clone();
+                                let track_id = cur.id.clone();
+                                let url = art_url.clone();
+                                let pal_tx = ui_tx.clone();
+                                tokio::spawn(async move {
+                                    if let Some(palette) =
+                                        art_cache.extract_palette_for_url(&track_id, &url).await
+                                    {
+                                        let _ = pal_tx.send(LiveUpdate::PaletteExtracted {
+                                            track_id,
+                                            palette,
+                                        });
+                                    }
+                                });
+                            }
                         } else if let Some(ref cur) = snap.current_track {
                             last_max_pos_ms = last_max_pos_ms.max(snap.position_ms);
                             if last_scrobbled_id.as_deref() != Some(cur.id.as_str())

@@ -4,7 +4,9 @@ use nsh_core::prelude::SharedString;
 use resonance_contract::{
     AudioTelemetry, LyricsDocument, PlayerSnapshot, RepeatMode, Track,
 };
-use resonance_core::palette::{AmbientPalette, palette_for_track};
+use resonance_core::palette::{
+    AmbientPalette, cache_extracted_palette, palette_for_track_with_artwork,
+};
 
 use crate::live_engine::{self, EngineCommand};
 
@@ -15,11 +17,24 @@ use super::{
 };
 
 /// Returns the cached artwork-driven ambient palette for the currently playing track.
+/// Subscribes to `palette_revision` so the ambient shader reactively cross-fades as soon
+/// as off-UI-thread cover-art extraction completes.
 pub fn active_ambient_palette() -> AmbientPalette {
-    playback_signal().with(|p| match p.player.current_track.as_ref() {
-        Some(t) => palette_for_track(&t.id, &t.title),
-        None => AmbientPalette::default(),
+    playback_signal().with(|p| {
+        let _rev = p.palette_revision;
+        match p.player.current_track.as_ref() {
+            Some(t) => palette_for_track_with_artwork(&t.id, &t.title, t.artwork_url.as_deref()),
+            None => AmbientPalette::default(),
+        }
     })
+}
+
+/// Applies a background-extracted artwork palette and triggers reactive ambient cross-fade.
+pub fn apply_extracted_palette(track_id: &str, palette: AmbientPalette) {
+    cache_extracted_palette(track_id, palette);
+    playback_signal().update(|p| {
+        p.palette_revision = p.palette_revision.wrapping_add(1);
+    });
 }
 
 pub fn player_snapshot() -> PlayerSnapshot {
