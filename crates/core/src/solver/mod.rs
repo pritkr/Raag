@@ -383,8 +383,8 @@ fn parse_cipher_url_parts(
     }
     let base_url =
         url_raw.ok_or_else(|| CoreError::Solver("signatureCipher missing url param".to_owned()))?;
-    let parsed = url::Url::parse(&base_url)
-        .map_err(|e| CoreError::Solver(format!("invalid url: {e}")))?;
+    let parsed =
+        url::Url::parse(&base_url).map_err(|e| CoreError::Solver(format!("invalid url: {e}")))?;
     let n_orig = parsed
         .query_pairs()
         .find(|(k, _)| k == "n")
@@ -392,11 +392,7 @@ fn parse_cipher_url_parts(
     Ok((parsed, n_orig, s_val, sp_key))
 }
 
-fn apply_solved_url_params(
-    mut parsed: url::Url,
-    solved: SolvedChallenge,
-    sp_key: &str,
-) -> String {
+fn apply_solved_url_params(mut parsed: url::Url, solved: SolvedChallenge, sp_key: &str) -> String {
     let mut pairs: Vec<(String, String)> = parsed
         .query_pairs()
         .map(|(k, v)| (k.into_owned(), v.into_owned()))

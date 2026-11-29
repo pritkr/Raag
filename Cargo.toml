@@ -13,6 +13,37 @@ version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 
+[workspace.lints.rust]
+dead_code = "deny"
+unused_imports = "deny"
+unused_variables = "deny"
+unused_mut = "deny"
+unused_assignments = "deny"
+unused_macros = "deny"
+unused_must_use = "deny"
+unreachable_code = "deny"
+unreachable_patterns = "deny"
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+# Silent failures
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+await_holding_lock = "deny"
+mem_forget = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# Panic-prone paths (tests exempted via clippy.toml)
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+panicking_unwrap = "deny"
+unnecessary_unwrap = "deny"
+fallible_impl_from = "deny"
+exit = "deny"
+
 [workspace.dependencies]
 resonance-contract = { path = "crates/contract" }
 resonance-core = { path = "crates/core" }
@@ -132,3 +163,6 @@ lto = "thin"
 codegen-units = 1
 opt-level = 3
 strip = "symbols"
+
+[lints]
+workspace = true

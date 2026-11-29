@@ -602,35 +602,30 @@ fn listen_again_shelf(
             scroll()
                 .horizontal()
                 .w_full()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_start()
-                        .gap_4()
-                        .py_1()
-                        .children(slice.into_iter().map(move |track| {
-                            let is_active = active_id.as_deref() == Some(track.id.as_str());
-                            let t_open = track.clone();
-                            let t_more = track.clone();
-                            let mono = track.fallback_monogram();
-                            let art = track.artwork_url.clone();
-                            let title = track.title.clone();
-                            let sub = track.artist_display();
+                .child(view().flex_row().items_start().gap_4().py_1().children(
+                    slice.into_iter().map(move |track| {
+                        let is_active = active_id.as_deref() == Some(track.id.as_str());
+                        let t_open = track.clone();
+                        let t_more = track.clone();
+                        let mono = track.fallback_monogram();
+                        let art = track.artwork_url.clone();
+                        let title = track.title.clone();
+                        let sub = track.artist_display();
 
-                            media_square_card(
-                                art,
-                                mono,
-                                title,
-                                sub,
-                                card_w,
-                                is_active,
-                                move || store::play_track(t_open.clone()),
-                                Some(Box::new(move || {
-                                    store::open_track_sheet(t_more.clone(), None)
-                                })),
-                            )
-                        })),
-                )
+                        media_square_card(
+                            art,
+                            mono,
+                            title,
+                            sub,
+                            card_w,
+                            is_active,
+                            move || store::play_track(t_open.clone()),
+                            Some(Box::new(move || {
+                                store::open_track_sheet(t_more.clone(), None)
+                            })),
+                        )
+                    }),
+                ))
                 .into_element()
         }))
 }
@@ -779,47 +774,42 @@ fn collection_section_view(
             scroll()
                 .horizontal()
                 .w_full()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_start()
-                        .gap_4()
-                        .py_1()
-                        .children(slice.into_iter().map(move |col| {
-                            let mono = col
-                                .title
-                                .chars()
-                                .find(|c| c.is_alphanumeric())
-                                .map(|c| c.to_uppercase().to_string())
-                                .unwrap_or_else(|| "♫".into());
-                            let id_btn = col.browse_id.clone();
-                            let title_btn = col.title.clone();
-                            let sub_btn = col.subtitle.clone();
-                            let art_btn = col.artwork_url.clone();
+                .child(view().flex_row().items_start().gap_4().py_1().children(
+                    slice.into_iter().map(move |col| {
+                        let mono = col
+                            .title
+                            .chars()
+                            .find(|c| c.is_alphanumeric())
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_else(|| "♫".into());
+                        let id_btn = col.browse_id.clone();
+                        let title_btn = col.title.clone();
+                        let sub_btn = col.subtitle.clone();
+                        let art_btn = col.artwork_url.clone();
 
-                            media_square_card(
-                                col.artwork_url,
-                                mono,
-                                col.title,
-                                col.subtitle,
-                                card_w,
-                                false,
-                                move || {
-                                    if id_btn.starts_with("MPRE") {
-                                        store::open_album_entity(id_btn.clone());
-                                    } else {
-                                        store::open_collection(
-                                            id_btn.clone(),
-                                            title_btn.clone(),
-                                            sub_btn.clone(),
-                                            art_btn.clone(),
-                                        );
-                                    }
-                                },
-                                None,
-                            )
-                        })),
-                )
+                        media_square_card(
+                            col.artwork_url,
+                            mono,
+                            col.title,
+                            col.subtitle,
+                            card_w,
+                            false,
+                            move || {
+                                if id_btn.starts_with("MPRE") {
+                                    store::open_album_entity(id_btn.clone());
+                                } else {
+                                    store::open_collection(
+                                        id_btn.clone(),
+                                        title_btn.clone(),
+                                        sub_btn.clone(),
+                                        art_btn.clone(),
+                                    );
+                                }
+                            },
+                            None,
+                        )
+                    }),
+                ))
                 .into_element()
         } else {
             view()
@@ -851,9 +841,7 @@ fn collection_section_view(
                         .border_color(glass_hairline)
                         .hover(|s| s.bg(pill_glass_hover))
                         .active(|s| s.opacity(0.8))
-                        .focus_visible(|s| {
-                            s.outline(px(2.0)).outline_color(move || theme().ring)
-                        })
+                        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                         .on_press(move || {
                             if id_btn.starts_with("MPRE") {
                                 store::open_album_entity(id_btn.clone());
@@ -898,163 +886,159 @@ fn home_feed_view() -> impl IntoElement {
     let loading_memo = computed(store::is_home_loading);
     let error_memo = computed(store::home_error);
 
-    scroll()
-        .flex_1()
-        .min_h(px(0.0))
-        .pb_safe_area()
-        .child(
-            view()
-                .p_3()
-                .gap_4()
-                .style_when(is_desktop_layout, |s| s.px_8().py_5().gap_7())
-                // Wrapping mood/activity filter pills row matching 01_home_01.png
-                .child(dynamic(|| {
-                    let live_chips = store::home_mood_chips();
-                    let active = store::selected_mood();
-                    let chips: Vec<(String, Option<String>)> = if !live_chips.is_empty() {
-                        live_chips
-                            .into_iter()
-                            .map(|c| (c.title, Some(c.params)))
-                            .collect()
-                    } else {
-                        HOME_MOODS
-                            .into_iter()
-                            .map(|m| (m.to_owned(), None))
-                            .collect()
-                    };
+    scroll().flex_1().min_h(px(0.0)).pb_safe_area().child(
+        view()
+            .p_3()
+            .gap_4()
+            .style_when(is_desktop_layout, |s| s.px_8().py_5().gap_7())
+            // Wrapping mood/activity filter pills row matching 01_home_01.png
+            .child(dynamic(|| {
+                let live_chips = store::home_mood_chips();
+                let active = store::selected_mood();
+                let chips: Vec<(String, Option<String>)> = if !live_chips.is_empty() {
+                    live_chips
+                        .into_iter()
+                        .map(|c| (c.title, Some(c.params)))
+                        .collect()
+                } else {
+                    HOME_MOODS
+                        .into_iter()
+                        .map(|m| (m.to_owned(), None))
+                        .collect()
+                };
 
-                    let mut row = view()
-                        .w_full()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_2()
-                        .py_1();
-                    if active.is_some() {
-                        row = row.child(mood_chip_with_icon(
-                            Some(IconKind::Close),
-                            "Clear",
-                            || false,
-                            store::clear_home_mood,
-                        ));
-                    }
-                    row.children(chips.into_iter().map(|(label, params)| {
-                        let is_selected = active.as_deref() == Some(label.as_str());
-                        let label_click = label.clone();
-                        mood_chip(
-                            SharedString::from(label),
-                            move || is_selected,
-                            move || {
-                                store::select_home_mood(&label_click, params.as_deref());
-                            },
-                        )
-                    }))
-                    .into_element()
+                let mut row = view()
+                    .w_full()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .py_1();
+                if active.is_some() {
+                    row = row.child(mood_chip_with_icon(
+                        Some(IconKind::Close),
+                        "Clear",
+                        || false,
+                        store::clear_home_mood,
+                    ));
+                }
+                row.children(chips.into_iter().map(|(label, params)| {
+                    let is_selected = active.as_deref() == Some(label.as_str());
+                    let label_click = label.clone();
+                    mood_chip(
+                        SharedString::from(label),
+                        move || is_selected,
+                        move || {
+                            store::select_home_mood(&label_click, params.as_deref());
+                        },
+                    )
                 }))
-                // Loading skeletons
-                .child(when(store::is_home_loading, || {
-                    view()
-                        .gap_2()
-                        .child(skeleton_row())
-                        .child(skeleton_row())
-                        .child(skeleton_row())
-                        .child(skeleton_row())
-                }))
-                // Error card
-                .child(when(
-                    || store::home_error().is_some(),
-                    || {
-                        status_card(
-                            "Unable to reach YouTube Music",
-                            move || {
-                                SharedString::from(format_recoverable_error(
-                                    "Could not load YouTube Music home feed",
-                                    &store::home_error().unwrap_or_default(),
-                                    "Check your internet connection and select Retry.",
-                                ))
-                            },
-                            Some("Retry"),
-                            Some(Box::new(store::refresh_home)),
-                        )
-                    },
-                ))
-                // Reactive Home sections
-                .child(dynamic(move || {
-                    let sections = sections_memo.get();
-                    let desktop = desktop_memo.get();
-                    let loading = loading_memo.get();
-                    let has_error = error_memo.get().is_some();
+                .into_element()
+            }))
+            // Loading skeletons
+            .child(when(store::is_home_loading, || {
+                view()
+                    .gap_2()
+                    .child(skeleton_row())
+                    .child(skeleton_row())
+                    .child(skeleton_row())
+                    .child(skeleton_row())
+            }))
+            // Error card
+            .child(when(
+                || store::home_error().is_some(),
+                || {
+                    status_card(
+                        "Unable to reach YouTube Music",
+                        move || {
+                            SharedString::from(format_recoverable_error(
+                                "Could not load YouTube Music home feed",
+                                &store::home_error().unwrap_or_default(),
+                                "Check your internet connection and select Retry.",
+                            ))
+                        },
+                        Some("Retry"),
+                        Some(Box::new(store::refresh_home)),
+                    )
+                },
+            ))
+            // Reactive Home sections
+            .child(dynamic(move || {
+                let sections = sections_memo.get();
+                let desktop = desktop_memo.get();
+                let loading = loading_memo.get();
+                let has_error = error_memo.get().is_some();
 
-                    if sections.is_empty() && !loading && !has_error {
-                        return status_card(
-                            "Home feed is empty",
-                            "Search YouTube Music or reconnect to load recommendations.",
-                            Some("Open Search"),
-                            Some(Box::new(|| store::set_tab(AppTab::Search))),
-                        )
-                        .into_element();
-                    }
+                if sections.is_empty() && !loading && !has_error {
+                    return status_card(
+                        "Home feed is empty",
+                        "Search YouTube Music or reconnect to load recommendations.",
+                        Some("Open Search"),
+                        Some(Box::new(|| store::set_tab(AppTab::Search))),
+                    )
+                    .into_element();
+                }
 
-                    let mut children = Vec::new();
+                let mut children = Vec::new();
 
-                    for section in sections {
-                        let mut tracks = Vec::new();
-                        let mut collections = Vec::new();
+                for section in sections {
+                    let mut tracks = Vec::new();
+                    let mut collections = Vec::new();
 
-                        for item in &section.items {
-                            match item {
-                                HomeItem::Track(t) => tracks.push(t.clone()),
-                                HomeItem::Collection {
-                                    browse_id,
-                                    title,
-                                    subtitle,
-                                    artwork_url,
-                                } => collections.push(CollectionCardItem {
-                                    browse_id: browse_id.clone(),
-                                    title: title.clone(),
-                                    subtitle: subtitle.clone(),
-                                    artwork_url: artwork_url.clone(),
-                                }),
-                            }
+                    for item in &section.items {
+                        match item {
+                            HomeItem::Track(t) => tracks.push(t.clone()),
+                            HomeItem::Collection {
+                                browse_id,
+                                title,
+                                subtitle,
+                                artwork_url,
+                            } => collections.push(CollectionCardItem {
+                                browse_id: browse_id.clone(),
+                                title: title.clone(),
+                                subtitle: subtitle.clone(),
+                                artwork_url: artwork_url.clone(),
+                            }),
                         }
+                    }
 
-                        let lower = section.title.to_lowercase();
-                        if !tracks.is_empty()
-                            && (lower.contains("listen again")
-                                || lower.contains("recent")
-                                || tracks.len() >= collections.len())
-                        {
-                            if lower.contains("listen again") || lower.contains("recent") {
-                                children.push(
-                                    listen_again_shelf(
-                                        section.id,
-                                        section.title,
-                                        tracks,
-                                        current_id_memo,
-                                        desktop,
-                                    )
-                                    .into_element(),
-                                );
-                            } else {
-                                children.push(
-                                    track_section_view(section, tracks, current_id_memo, desktop)
-                                        .into_element(),
-                                );
-                            }
-                        } else if !collections.is_empty() {
+                    let lower = section.title.to_lowercase();
+                    if !tracks.is_empty()
+                        && (lower.contains("listen again")
+                            || lower.contains("recent")
+                            || tracks.len() >= collections.len())
+                    {
+                        if lower.contains("listen again") || lower.contains("recent") {
                             children.push(
-                                collection_section_view(
+                                listen_again_shelf(
                                     section.id,
                                     section.title,
-                                    collections,
+                                    tracks,
+                                    current_id_memo,
                                     desktop,
                                 )
                                 .into_element(),
                             );
+                        } else {
+                            children.push(
+                                track_section_view(section, tracks, current_id_memo, desktop)
+                                    .into_element(),
+                            );
                         }
+                    } else if !collections.is_empty() {
+                        children.push(
+                            collection_section_view(
+                                section.id,
+                                section.title,
+                                collections,
+                                desktop,
+                            )
+                            .into_element(),
+                        );
                     }
+                }
 
-                    view().gap_7().children(children).into_element()
-                })),
-        )
+                view().gap_7().children(children).into_element()
+            })),
+    )
 }

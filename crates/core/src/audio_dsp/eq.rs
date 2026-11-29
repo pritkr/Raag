@@ -8,7 +8,7 @@ pub const EQ_BAND_FREQS_HZ: [f32; 10] = [
     31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 
-const DEFAULT_Q: f32 = 1.414_213_5; // 1-octave peaking Q
+const DEFAULT_Q: f32 = std::f32::consts::SQRT_2; // 1-octave peaking Q
 const MIN_BAND_DB: f32 = -12.0;
 const MAX_BAND_DB: f32 = 12.0;
 

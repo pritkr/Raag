@@ -1,5 +1,12 @@
 //! Deterministic offline verification for W3B — Signed Native NSH Auto-Updater.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;

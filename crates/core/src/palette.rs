@@ -252,10 +252,7 @@ pub fn extract_and_cache_from_rgb(track_id: &str, rgb_pixels: &[u8]) -> AmbientP
         .collect();
     ranked.sort_by(|a, b| b.1.cmp(&a.1));
 
-    let primary = ranked
-        .first()
-        .map(|(rgb, _)| *rgb)
-        .unwrap_or([180, 48, 68]);
+    let primary = ranked.first().map(|(rgb, _)| *rgb).unwrap_or([180, 48, 68]);
 
     let (p_h, p_s, _) = rgb_to_hsl(primary);
     let secondary = ranked
@@ -413,7 +410,15 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
             len += 1;
             if len == 4 {
                 out.push((buf[0] << 2) | (buf[1] >> 4));
-                if input.as_bytes().iter().rev().take(2).filter(|&&c| c == b'=').count() < 2 {
+                if input
+                    .as_bytes()
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .filter(|&&c| c == b'=')
+                    .count()
+                    < 2
+                {
                     out.push((buf[1] << 4) | (buf[2] >> 2));
                 }
                 len = 0;
@@ -463,12 +468,13 @@ pub fn calibrate_ambient_palette_pair(primary: [u8; 3], secondary: [u8; 3]) -> A
         ]
     };
 
-    let tune_dark_glow = |rgb: [u8; 3], min_sat: f32, target_l_min: f32, target_l_max: f32| -> [u8; 3] {
-        let (h, s, l) = rgb_to_hsl(rgb);
-        let sat = if s < 0.08 { s } else { s.clamp(min_sat, 0.86) };
-        let lum = l.clamp(target_l_min, target_l_max);
-        hsl_to_rgb(h, sat, lum)
-    };
+    let tune_dark_glow =
+        |rgb: [u8; 3], min_sat: f32, target_l_min: f32, target_l_max: f32| -> [u8; 3] {
+            let (h, s, l) = rgb_to_hsl(rgb);
+            let sat = if s < 0.08 { s } else { s.clamp(min_sat, 0.86) };
+            let lum = l.clamp(target_l_min, target_l_max);
+            hsl_to_rgb(h, sat, lum)
+        };
 
     let primary_glow = tune_dark_glow(primary, 0.48, 0.36, 0.56);
     let secondary_glow = tune_dark_glow(secondary, 0.44, 0.32, 0.54);
@@ -564,9 +570,13 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> [u8; 3] {
     let p = 2.0 * l - q;
     let hk = h.rem_euclid(360.0) / 360.0;
     [
-        (hue2rgb(p, q, hk + 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (hue2rgb(p, q, hk + 1.0 / 3.0) * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8,
         (hue2rgb(p, q, hk) * 255.0).round().clamp(0.0, 255.0) as u8,
-        (hue2rgb(p, q, hk - 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8,
+        (hue2rgb(p, q, hk - 1.0 / 3.0) * 255.0)
+            .round()
+            .clamp(0.0, 255.0) as u8,
     ]
 }
 
@@ -575,8 +585,10 @@ fn decode_bmp_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let data_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]) as usize;
-    let width = i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]).unsigned_abs() as usize;
-    let height = i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs() as usize;
+    let width =
+        i32::from_le_bytes([bytes[18], bytes[19], bytes[20], bytes[21]]).unsigned_abs() as usize;
+    let height =
+        i32::from_le_bytes([bytes[22], bytes[23], bytes[24], bytes[25]]).unsigned_abs() as usize;
     let bpp = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
     let compression = u32::from_le_bytes([bytes[30], bytes[31], bytes[32], bytes[33]]);
     if compression != 0
@@ -621,7 +633,8 @@ fn decode_bmp_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
 fn decode_png_plte_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut pos = 8usize;
     while pos + 12 <= bytes.len() {
-        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]]) as usize;
+        let len = u32::from_be_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
+            as usize;
         let kind = &bytes[pos + 4..pos + 8];
         let data_start = pos + 8;
         let data_end = data_start.checked_add(len)?;
@@ -762,11 +775,7 @@ fn receive_extend(bits: u16, count: u8) -> i32 {
     }
     let vt = 1i32 << (count - 1);
     let v = bits as i32;
-    if v < vt {
-        v + (-1i32 << count) + 1
-    } else {
-        v
-    }
+    if v < vt { v + (-1i32 << count) + 1 } else { v }
 }
 
 fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -989,18 +998,16 @@ fn decode_jpeg_dc_rgb(bytes: &[u8]) -> Option<Vec<u8>> {
         let cb = comp_dc_avg[1] as f32 / 8.0;
         let cr = comp_dc_avg[2] as f32 / 8.0;
         let r = (y + 1.402 * cr).round().clamp(0.0, 255.0) as u8;
-        let g = (y - 0.344136 * cb - 0.714136 * cr).round().clamp(0.0, 255.0) as u8;
+        let g = (y - 0.344136 * cb - 0.714136 * cr)
+            .round()
+            .clamp(0.0, 255.0) as u8;
         let b = (y + 1.772 * cb).round().clamp(0.0, 255.0) as u8;
         rgb.push(r);
         rgb.push(g);
         rgb.push(b);
     }
 
-    if rgb.len() >= 3 {
-        Some(rgb)
-    } else {
-        None
-    }
+    if rgb.len() >= 3 { Some(rgb) } else { None }
 }
 
 #[cfg(test)]
@@ -1048,7 +1055,9 @@ mod tests {
         assert!(pal.is_some());
 
         // Malformed JPEG with bogus header/entropy must cleanly return None without panic.
-        let bad_jpeg = [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x10, 0x00, 0x10, 0x03];
+        let bad_jpeg = [
+            0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x08, 0x08, 0x00, 0x10, 0x00, 0x10, 0x03,
+        ];
         assert!(extract_and_cache_from_image_bytes("unit-bad-jpeg", &bad_jpeg).is_none());
     }
 }

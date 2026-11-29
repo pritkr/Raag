@@ -42,7 +42,11 @@ impl TransientCacheRepo {
         .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))
     }
 
-    pub fn get_metadata(&self, key: &str, now_unix_secs: u64) -> CoreResult<Option<(String, bool)>> {
+    pub fn get_metadata(
+        &self,
+        key: &str,
+        now_unix_secs: u64,
+    ) -> CoreResult<Option<(String, bool)>> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let row: Option<(String, i64, i64)> = conn
             .query_row(
@@ -144,10 +148,12 @@ impl TransientCacheRepo {
             .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
 
         if let Some((byte_len, total_len, hash)) = row {
-            let _ = conn.execute(
+            if let Err(err) = conn.execute(
                 "UPDATE audio_chunks SET last_accessed = ?1 WHERE video_id = ?2 AND itag = ?3 AND chunk_index = ?4",
                 params![now_unix_secs as i64, video_id, itag, chunk_index as i64],
-            );
+            ) {
+                log::debug!("chunk last_accessed update failed: {err}");
+            }
             return Ok(Some((byte_len as u64, total_len as u64, hash)));
         }
         Ok(None)

@@ -706,56 +706,59 @@ pub fn explore_screen() -> impl IntoElement {
     let desktop_memo = computed(is_desktop_layout);
     let current_id_memo = computed(|| store::player_snapshot().current_track.map(|t| t.id));
 
-    view().flex_1().min_h(px(0.0)).child(
-        scroll()
-            .flex_1()
-            .min_h(px(0.0))
-            .pb_safe_area()
-            .child(dynamic(move || {
-                let desktop = desktop_memo.get();
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            scroll()
+                .flex_1()
+                .min_h(px(0.0))
+                .pb_safe_area()
+                .child(dynamic(move || {
+                    let desktop = desktop_memo.get();
 
-                view()
-                    .p_4()
-                    .when(desktop, |v| v.px_8().py_6())
-                    .gap_7()
-                    // Bold Explore Header (matches 02_explore_01.png)
-                    .child(
-                        text("Explore")
-                            .when(desktop, |t| t.text_3xl())
-                            .when(!desktop, |t| t.text_2xl())
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(move || theme().foreground),
-                    )
-                    // Loading skeletons
-                    .child(when(store::explore_loading, || {
-                        view()
-                            .gap_2()
-                            .child(skeleton_row())
-                            .child(skeleton_row())
-                            .child(skeleton_row())
-                    }))
-                    // Error card
-                    .child(when(
-                        || store::explore_error().is_some(),
-                        || {
-                            status_card(
-                                "Unable to load Explore",
-                                move || {
-                                    SharedString::from(format_recoverable_error(
-                                        "Could not load Explore feed",
-                                        &store::explore_error().unwrap_or_default(),
-                                        "Check your internet connection and select Retry.",
-                                    ))
-                                },
-                                Some("Retry"),
-                                Some(Box::new(store::refresh_explore)),
-                            )
-                        },
-                    ))
-                    .child(new_releases_section(current_id_memo, desktop))
-                    .child(charts_section(current_id_memo, desktop))
-                    .child(moods_and_genres_section(desktop))
-                    .into_element()
-            })),
-    )
+                    view()
+                        .p_4()
+                        .when(desktop, |v| v.px_8().py_6())
+                        .gap_7()
+                        // Bold Explore Header (matches 02_explore_01.png)
+                        .child(
+                            text("Explore")
+                                .when(desktop, |t| t.text_3xl())
+                                .when(!desktop, |t| t.text_2xl())
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        // Loading skeletons
+                        .child(when(store::explore_loading, || {
+                            view()
+                                .gap_2()
+                                .child(skeleton_row())
+                                .child(skeleton_row())
+                                .child(skeleton_row())
+                        }))
+                        // Error card
+                        .child(when(
+                            || store::explore_error().is_some(),
+                            || {
+                                status_card(
+                                    "Unable to load Explore",
+                                    move || {
+                                        SharedString::from(format_recoverable_error(
+                                            "Could not load Explore feed",
+                                            &store::explore_error().unwrap_or_default(),
+                                            "Check your internet connection and select Retry.",
+                                        ))
+                                    },
+                                    Some("Retry"),
+                                    Some(Box::new(store::refresh_explore)),
+                                )
+                            },
+                        ))
+                        .child(new_releases_section(current_id_memo, desktop))
+                        .child(charts_section(current_id_memo, desktop))
+                        .child(moods_and_genres_section(desktop))
+                        .into_element()
+                })),
+        )
 }

@@ -3,6 +3,7 @@
 //! - Clean pill action bar below banner (`Play`, `Shuffle`, `Radio`, `Subscribe`)
 //! - `Top songs` (`Show all` pill + compact rows)
 //! - Horizontal carousels for `Albums`, `Singles & EPs`, and `Fans might also like` (circular artist cards)
+//!
 //! Zero raw color literals — 100% semantic `theme.json` & `src/ui/tokens` tokens.
 
 use std::sync::Arc;
@@ -105,12 +106,7 @@ fn shelf_section(
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
                                 .on_press(move || cb(id.clone()))
-                                .child(artwork_box(
-                                    item.artwork_url,
-                                    mono,
-                                    144.0,
-                                    72.0,
-                                ))
+                                .child(artwork_box(item.artwork_url, mono, 144.0, 72.0))
                                 .child(
                                     view()
                                         .w_full()
@@ -271,11 +267,9 @@ pub fn artist_screen_with_detail(
                         view()
                             .min_h(px(MOBILE_MIN_TOUCH_TARGET))
                             .justify_center()
-                            .child(hero_pill_button(
-                                "Play",
-                                Some(IconKind::Play),
-                                move || cb_play_top(top_for_play.clone()),
-                            )),
+                            .child(hero_pill_button("Play", Some(IconKind::Play), move || {
+                                cb_play_top(top_for_play.clone())
+                            })),
                     )
                     .child(
                         view()
@@ -386,10 +380,12 @@ pub fn artist_screen_with_detail(
                                 "184M plays",
                                 "92M plays",
                             ];
-                            view()
-                                .gap_1()
-                                .children(songs_for_dyn.iter().take(limit).enumerate().map(
-                                    |(idx, track)| {
+                            view().gap_1().children(
+                                songs_for_dyn
+                                    .iter()
+                                    .take(limit)
+                                    .enumerate()
+                                    .map(|(idx, track)| {
                                         let track = track.clone();
                                         let plays_label = store::track_plays(&track.id)
                                             .unwrap_or_else(|| {
@@ -405,16 +401,14 @@ pub fn artist_screen_with_detail(
                                             .flex_row()
                                             .items_center()
                                             .gap_2()
-                                            .child(
-                                                view().flex_1().min_w(px(0.0)).child(
-                                                    track_row_view(
-                                                        track,
-                                                        false,
-                                                        move || c1(t1.clone()),
-                                                        move || c2(t2.clone()),
-                                                    ),
+                                            .child(view().flex_1().min_w(px(0.0)).child(
+                                                track_row_view(
+                                                    track,
+                                                    false,
+                                                    move || c1(t1.clone()),
+                                                    move || c2(t2.clone()),
                                                 ),
-                                            )
+                                            ))
                                             .child(when(is_desktop_layout, move || {
                                                 let lbl = plays_label.clone();
                                                 view().w(px(92.0)).items_end().pr_2().child(
@@ -427,8 +421,8 @@ pub fn artist_screen_with_detail(
                                                         }),
                                                 )
                                             }))
-                                    },
-                                ))
+                                    }),
+                            )
                         })),
                 )
             })
@@ -439,7 +433,12 @@ pub fn artist_screen_with_detail(
                 v.child(shelf_section("Singles & EPs", singles, cb_singles, false))
             })
             .when(!related.is_empty(), |v| {
-                v.child(shelf_section("Fans might also like", related, cb_related, true))
+                v.child(shelf_section(
+                    "Fans might also like",
+                    related,
+                    cb_related,
+                    true,
+                ))
             }),
     )
 }

@@ -6,6 +6,13 @@
 //! - Truthful `AudioDspCapability` gating (`ExternalUrlStreamOnly`)
 //! - `--features desktop-native` headless initialization & `0o600` keyring fallback
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;

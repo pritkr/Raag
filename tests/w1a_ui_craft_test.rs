@@ -1,5 +1,12 @@
 //! Deterministic offline test suite for W1A — UI Craft, Layout Fixes, Product Honesty & Ergonomics.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::fs;
 use std::path::Path;
 
@@ -188,10 +195,11 @@ fn sleep_timer_fades_volume_pauses_and_restores_saved_volume() {
     assert_eq!(timer.tick(15_000), SleepTimerTickAction::None);
 
     // At 1.5s remaining: 50% of saved volume (0.4).
-    match timer.tick(18_500) {
-        SleepTimerTickAction::FadeVolume(v) => assert!((v - 0.4).abs() < 0.01),
-        other => panic!("expected FadeVolume, got {other:?}"),
-    }
+    let tick = timer.tick(18_500);
+    assert!(
+        matches!(tick, SleepTimerTickAction::FadeVolume(v) if (v - 0.4).abs() < 0.01),
+        "expected FadeVolume(~0.4), got {tick:?}"
+    );
 
     // At expiry (20_000): pauses and restores saved volume 0.8.
     assert_eq!(

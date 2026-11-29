@@ -126,8 +126,14 @@ impl RoomState {
     }
 
     fn broadcast_snapshot(&self) {
-        let _ = self.rev_tx.send(self.playback.revision);
-        let _ = self.tx.send(self.snapshot_msg());
+        if let Err(err) = self.rev_tx.send(self.playback.revision) {
+            log::debug!("room revision watch send had no receivers: {err}");
+        }
+        if self.tx.receiver_count() > 0
+            && let Err(err) = self.tx.send(self.snapshot_msg())
+        {
+            log::debug!("room broadcast had no active receivers: {err}");
+        }
     }
 
     fn is_authorized_host(&self, peer_id: &str, provided_secret: Option<&str>) -> bool {
@@ -203,16 +209,20 @@ impl RoomRelayHandle {
     }
 
     pub fn shutdown(mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown_tx.take()
+            && tx.send(()).is_err()
+        {
+            log::debug!("room relay shutdown channel already closed");
         }
     }
 }
 
 impl Drop for RoomRelayHandle {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown_tx.take()
+            && tx.send(()).is_err()
+        {
+            log::debug!("room relay shutdown channel already closed on drop");
         }
     }
 }
@@ -290,10 +300,13 @@ pub async fn spawn_relay(
                     let st = Arc::clone(&srv_state);
                     tokio::spawn(async move {
                         let svc = service_fn(move |req| handle_http(req, Arc::clone(&st)));
-                        let _ = hyper::server::conn::http1::Builder::new()
+                        if let Err(err) = hyper::server::conn::http1::Builder::new()
                             .serve_connection(io, svc)
                             .with_upgrades()
-                            .await;
+                            .await
+                        {
+                            log::debug!("room relay connection closed: {err}");
+                        }
                     });
                 }
             }
@@ -313,7 +326,7 @@ fn json_resp<T: serde::Serialize>(status: StatusCode, val: &T) -> Response<Full<
         .status(status)
         .header("content-type", "application/json")
         .body(Full::new(Bytes::from(body)))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"{}"))))
 }
 
 fn text_resp(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
@@ -321,7 +334,7 @@ fn text_resp(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
         .status(status)
         .header("content-type", "text/plain")
         .body(Full::new(Bytes::from(msg.to_owned())))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::new())))
 }
 
 fn parse_query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
@@ -466,14 +479,18 @@ async fn handle_http(
                 room.rev_tx.subscribe()
             };
 
-            let _ = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
+            if tokio::time::timeout(Duration::from_millis(timeout_ms), async {
                 while *rev_rx.borrow() <= since_rev {
                     if rev_rx.changed().await.is_err() {
                         break;
                     }
                 }
             })
-            .await;
+            .await
+            .is_err()
+            {
+                log::trace!("long-poll timed out; returning current room snapshot");
+            }
 
             let room = room_arc.read().await;
             return Ok(json_resp(StatusCode::OK, &room.snapshot_msg()));
@@ -670,7 +687,7 @@ async fn handle_http(
                 .header(UPGRADE, "websocket")
                 .header(SEC_WEBSOCKET_ACCEPT, accept)
                 .body(Full::new(Bytes::new()))
-                .unwrap());
+                .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()))));
         }
     }
 
@@ -788,8 +805,11 @@ async fn run_ws_peer(
         (room.tx.subscribe(), room.snapshot_msg())
     };
 
-    if let Ok(txt) = serde_json::to_string(&initial) {
-        let _ = sink.send(Message::Text(txt.into())).await;
+    if let Ok(txt) = serde_json::to_string(&initial)
+        && let Err(err) = sink.send(Message::Text(txt.into())).await
+    {
+        log::debug!("room ws failed to send initial snapshot: {err}");
+        return;
     }
 
     loop {
@@ -802,8 +822,11 @@ async fn run_ws_peer(
                                 code: "frame_too_large".to_owned(),
                                 message: "frame exceeds 16KB limit".to_owned(),
                             };
-                            if let Ok(s) = serde_json::to_string(&err) {
-                                let _ = sink.send(Message::Text(s.into())).await;
+                            if let Ok(s) = serde_json::to_string(&err)
+                                && let Err(send_err) = sink.send(Message::Text(s.into())).await
+                            {
+                                log::debug!("room ws error frame send failed: {send_err}");
+                                break;
                             }
                             continue;
                         }
@@ -814,8 +837,11 @@ async fn run_ws_peer(
                             };
                             match reply {
                                 Ok(Some(direct)) => {
-                                    if let Ok(s) = serde_json::to_string(&direct) {
-                                        let _ = sink.send(Message::Text(s.into())).await;
+                                    if let Ok(s) = serde_json::to_string(&direct)
+                                        && let Err(send_err) = sink.send(Message::Text(s.into())).await
+                                    {
+                                        log::debug!("room ws direct reply send failed: {send_err}");
+                                        break;
                                     }
                                 }
                                 Err((_status, err_msg)) => {
@@ -823,8 +849,11 @@ async fn run_ws_peer(
                                         code: "room_error".to_owned(),
                                         message: err_msg.to_owned(),
                                     };
-                                    if let Ok(s) = serde_json::to_string(&err) {
-                                        let _ = sink.send(Message::Text(s.into())).await;
+                                    if let Ok(s) = serde_json::to_string(&err)
+                                        && let Err(send_err) = sink.send(Message::Text(s.into())).await
+                                    {
+                                        log::debug!("room ws room_error send failed: {send_err}");
+                                        break;
                                     }
                                 }
                                 Ok(None) => {}

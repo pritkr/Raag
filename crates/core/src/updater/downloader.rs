@@ -58,7 +58,9 @@ pub async fn download_and_verify_artifact(
 
     // Fast path: reuse already verified staged artifact if SHA-256 matches.
     if tokio::fs::try_exists(&verified_path).await.unwrap_or(false)
-        && verify_file_sha256(&verified_path, expected_sha).await.is_ok()
+        && verify_file_sha256(&verified_path, expected_sha)
+            .await
+            .is_ok()
     {
         let meta_len = tokio::fs::metadata(&verified_path)
             .await
@@ -101,14 +103,18 @@ pub async fn download_and_verify_artifact(
             .is_some_and(|flag| flag.load(Ordering::SeqCst))
         {
             drop(file);
-            let _ = tokio::fs::remove_file(&part_path).await;
+            if let Err(err) = tokio::fs::remove_file(&part_path).await {
+                log::debug!("failed to clean up cancelled update part file: {err}");
+            }
             return Err("update download cancelled".to_owned());
         }
         let chunk = chunk_res.map_err(|e| format!("download stream error: {e}"))?;
         downloaded = downloaded.saturating_add(chunk.len() as u64);
         if downloaded > MAX_ARTIFACT_BYTES {
             drop(file);
-            let _ = tokio::fs::remove_file(&part_path).await;
+            if let Err(err) = tokio::fs::remove_file(&part_path).await {
+                log::debug!("failed to clean up oversized update part file: {err}");
+            }
             return Err("update download exceeded 512 MB safety limit".to_owned());
         }
         hasher.update(&chunk);
@@ -128,7 +134,9 @@ pub async fn download_and_verify_artifact(
 
     let actual_sha = hex::encode(hasher.finalize());
     if !actual_sha.eq_ignore_ascii_case(expected_sha) {
-        let _ = tokio::fs::remove_file(&part_path).await;
+        if let Err(err) = tokio::fs::remove_file(&part_path).await {
+            log::debug!("failed to clean up unverified update part file: {err}");
+        }
         return Err(format!(
             "SHA-256 verification failed (expected {expected_sha}, got {actual_sha})"
         ));

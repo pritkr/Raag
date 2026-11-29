@@ -726,7 +726,12 @@ fn render_albums_view(query: &str, sort_asc: bool) -> AnyElement {
 
     for alb in store::library_albums() {
         if seen.insert(alb.title.clone()) {
-            albums.push((Some(alb.browse_id), alb.title, alb.subtitle, alb.artwork_url));
+            albums.push((
+                Some(alb.browse_id),
+                alb.title,
+                alb.subtitle,
+                alb.artwork_url,
+            ));
         }
     }
 
@@ -786,44 +791,48 @@ fn render_albums_view(query: &str, sort_asc: bool) -> AnyElement {
             .flex_wrap()
             .items_start()
             .gap_5()
-            .children(albums.into_iter().map(move |(browse_id, title, subtitle, art)| {
-                let mono = title
-                    .chars()
-                    .find(|c| c.is_alphanumeric())
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_else(|| "♪".into());
-                let title_p = title.clone();
-                let sub_p = subtitle.clone();
-                let art_p = art.clone();
-                media_square_card(
-                    art,
-                    mono,
-                    title,
-                    subtitle,
-                    card_w,
-                    false,
-                    move || {
-                        if let Some(id) = browse_id.clone() {
-                            if id.starts_with("MPRE") {
-                                store::open_album_entity(id);
-                            } else if id.starts_with("UC") {
-                                store::open_artist_entity(id);
-                            } else {
-                                store::open_collection(
-                                    id,
-                                    title_p.clone(),
-                                    sub_p.clone(),
-                                    art_p.clone(),
-                                );
-                            }
-                        } else {
-                            store::run_search(&title_p);
-                            store::set_tab(AppTab::Search);
-                        }
-                    },
-                    None,
-                )
-            }))
+            .children(
+                albums
+                    .into_iter()
+                    .map(move |(browse_id, title, subtitle, art)| {
+                        let mono = title
+                            .chars()
+                            .find(|c| c.is_alphanumeric())
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_else(|| "♪".into());
+                        let title_p = title.clone();
+                        let sub_p = subtitle.clone();
+                        let art_p = art.clone();
+                        media_square_card(
+                            art,
+                            mono,
+                            title,
+                            subtitle,
+                            card_w,
+                            false,
+                            move || {
+                                if let Some(id) = browse_id.clone() {
+                                    if id.starts_with("MPRE") {
+                                        store::open_album_entity(id);
+                                    } else if id.starts_with("UC") {
+                                        store::open_artist_entity(id);
+                                    } else {
+                                        store::open_collection(
+                                            id,
+                                            title_p.clone(),
+                                            sub_p.clone(),
+                                            art_p.clone(),
+                                        );
+                                    }
+                                } else {
+                                    store::run_search(&title_p);
+                                    store::set_tab(AppTab::Search);
+                                }
+                            },
+                            None,
+                        )
+                    }),
+            )
             .into_element()
     } else {
         view()
@@ -957,112 +966,126 @@ fn render_artists_view(query: &str, sort_asc: bool) -> AnyElement {
             .flex_wrap()
             .items_start()
             .gap_6()
-            .children(artists.into_iter().map(|(name, track_count, artist_id, art)| {
-                let mono = name
-                    .chars()
-                    .find(|c| c.is_alphanumeric())
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_else(|| "♪".into());
-                let name_search = name.clone();
-                let sub = format!("{} in library", pluralize(track_count, "track", "tracks"));
-                button()
-                    .accessibility_label(name.clone())
-                    .w(px(164.0))
-                    .items_center()
-                    .gap_2p5()
-                    .rounded(radius_card)
-                    .hover(|s| s.opacity(0.9))
-                    .active(|s| s.opacity(0.78))
-                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                    .on_press(move || {
-                        if let Some(cid) = artist_id.clone() {
-                            store::open_artist_entity(cid);
-                        } else {
-                            store::open_artist_entity(format!("UC_{name_search}"));
-                        }
-                    })
-                    .child(artwork_box(art, mono, 152.0, 76.0))
-                    .child(
-                        view()
-                            .w_full()
+            .children(
+                artists
+                    .into_iter()
+                    .map(|(name, track_count, artist_id, art)| {
+                        let mono = name
+                            .chars()
+                            .find(|c| c.is_alphanumeric())
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_else(|| "♪".into());
+                        let name_search = name.clone();
+                        let sub =
+                            format!("{} in library", pluralize(track_count, "track", "tracks"));
+                        button()
+                            .accessibility_label(name.clone())
+                            .w(px(164.0))
                             .items_center()
-                            .gap_0p5()
+                            .gap_2p5()
+                            .rounded(radius_card)
+                            .hover(|s| s.opacity(0.9))
+                            .active(|s| s.opacity(0.78))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
+                            .on_press(move || {
+                                if let Some(cid) = artist_id.clone() {
+                                    store::open_artist_entity(cid);
+                                } else {
+                                    store::open_artist_entity(format!("UC_{name_search}"));
+                                }
+                            })
+                            .child(artwork_box(art, mono, 152.0, 76.0))
                             .child(
-                                text(name)
-                                    .number_of_lines(1)
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
+                                view()
+                                    .w_full()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .child(
+                                        text(name)
+                                            .number_of_lines(1)
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(sub)
+                                            .number_of_lines(1)
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    ),
                             )
-                            .child(
-                                text(sub)
-                                    .number_of_lines(1)
-                                    .text_xs()
-                                    .text_color(move || theme().muted_foreground),
-                            ),
-                    )
-            }))
+                    }),
+            )
             .into_element()
     } else {
         view()
             .gap_2()
-            .children(artists.into_iter().map(|(name, track_count, artist_id, art)| {
-                let mono = name
-                    .chars()
-                    .find(|c| c.is_alphanumeric())
-                    .map(|c| c.to_uppercase().to_string())
-                    .unwrap_or_else(|| "♪".into());
-                let name_for_search = name.clone();
-                let sub = format!("{} in library", pluralize(track_count, "track", "tracks"));
+            .children(
+                artists
+                    .into_iter()
+                    .map(|(name, track_count, artist_id, art)| {
+                        let mono = name
+                            .chars()
+                            .find(|c| c.is_alphanumeric())
+                            .map(|c| c.to_uppercase().to_string())
+                            .unwrap_or_else(|| "♪".into());
+                        let name_for_search = name.clone();
+                        let sub =
+                            format!("{} in library", pluralize(track_count, "track", "tracks"));
 
-                button()
-                    .accessibility_label(name.clone())
-                    .w_full()
-                    .min_h(px(62.0))
-                    .flex_row()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .rounded(radius_card)
-                    .bg(frosted_settings_card)
-                    .border_1()
-                    .border_color(glass_hairline)
-                    .hover(|s| s.bg(pill_glass_hover))
-                    .active(|s| s.opacity(0.8))
-                    .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                    .on_press(move || {
-                        if let Some(cid) = artist_id.clone() {
-                            store::open_artist_entity(cid);
-                        } else {
-                            store::run_search(&name_for_search);
-                            store::set_tab(AppTab::Search);
-                        }
-                    })
-                    .child(artwork_box(art, mono, 46.0, 23.0))
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .gap_0p5()
+                        button()
+                            .accessibility_label(name.clone())
+                            .w_full()
+                            .min_h(px(62.0))
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .px_3()
+                            .py_2()
+                            .rounded(radius_card)
+                            .bg(frosted_settings_card)
+                            .border_1()
+                            .border_color(glass_hairline)
+                            .hover(|s| s.bg(pill_glass_hover))
+                            .active(|s| s.opacity(0.8))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
+                            .on_press(move || {
+                                if let Some(cid) = artist_id.clone() {
+                                    store::open_artist_entity(cid);
+                                } else {
+                                    store::run_search(&name_for_search);
+                                    store::set_tab(AppTab::Search);
+                                }
+                            })
+                            .child(artwork_box(art, mono, 46.0, 23.0))
                             .child(
-                                text(name)
-                                    .number_of_lines(1)
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(move || theme().foreground),
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap_0p5()
+                                    .child(
+                                        text(name)
+                                            .number_of_lines(1)
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(sub)
+                                            .number_of_lines(1)
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    ),
                             )
-                            .child(
-                                text(sub)
-                                    .number_of_lines(1)
-                                    .text_xs()
-                                    .text_color(move || theme().muted_foreground),
-                            ),
-                    )
-                    .child(icon(IconKind::ChevronRight, 16.0, move || {
-                        theme().muted_foreground
-                    }))
-            }))
+                            .child(icon(IconKind::ChevronRight, 16.0, move || {
+                                theme().muted_foreground
+                            }))
+                    }),
+            )
             .into_element()
     }
 }
@@ -1093,11 +1116,9 @@ fn action_toolbar(
                 .items_center()
                 .gap_2()
                 .child(when(is_playlists, move || {
-                    glass_pill_button(
-                        "New playlist",
-                        None,
-                        move || show_create_form.set(!show_create_form.get_untracked()),
-                    )
+                    glass_pill_button("New playlist", None, move || {
+                        show_create_form.set(!show_create_form.get_untracked())
+                    })
                 }))
                 .child(when(is_track_tab, || {
                     view()
@@ -1107,9 +1128,13 @@ fn action_toolbar(
                         .child(hero_pill_button("Play", Some(IconKind::Play), || {
                             play_filtered_tracks(false);
                         }))
-                        .child(glass_pill_button("Shuffle", Some(IconKind::Shuffle), || {
-                            play_filtered_tracks(true);
-                        }))
+                        .child(glass_pill_button(
+                            "Shuffle",
+                            Some(IconKind::Shuffle),
+                            || {
+                                play_filtered_tracks(true);
+                            },
+                        ))
                 })),
         )
         .child(

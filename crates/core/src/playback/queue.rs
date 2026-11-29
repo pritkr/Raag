@@ -557,7 +557,11 @@ mod tests {
             mk("d1", "Song D1", "Artist D"),
         ];
 
-        let out = QueueManager::diversify_radio_tracks(Some(&seed), &[seed.clone()], candidates);
+        let out = QueueManager::diversify_radio_tracks(
+            Some(&seed),
+            std::slice::from_ref(&seed),
+            candidates,
+        );
         assert_eq!(out.len(), 6);
         assert_ne!(out[0].artists[0].name, "Artist A");
         for pair in out.windows(2) {

@@ -12,6 +12,10 @@ import {
   overlayAnimationClass,
   previewReducer,
   resolveAmbientPlaybackRate,
+  resolveInputHints,
+  resolveScrollPolicy,
+  resolveStageGlow,
+  resolveThemeColor,
   shouldDismissSheetSwipe,
   type NshAmbientPayload,
   type NshBorderSide,
@@ -478,9 +482,15 @@ function NshNodeView({
 
   if (node.isInput) {
     const inputFontRem = Math.max(1, (node.inputFontSize || 16) / 16);
+    const hints = resolveInputHints(node);
     return (
       <input
-        type="text"
+        type={hints.type}
+        inputMode={hints.inputMode}
+        enterKeyHint={hints.enterKeyHint}
+        autoCapitalize={hints.autoCapitalize}
+        autoCorrect={hints.autoCorrect}
+        spellCheck={hints.spellCheck}
         className="nsh-input"
         value={draft}
         placeholder={node.inputPlaceholder}
@@ -634,10 +644,11 @@ function NshNodeView({
     ));
 
   if (node.scrollable) {
+    const scrollPolicy = resolveScrollPolicy(node.scrollHorizontal);
     return (
       <div
         data-testid={node.testId ?? undefined}
-        className="nsh-scroll"
+        className={scrollPolicy.className}
         onScroll={(e) => {
           const el = e.currentTarget;
           const sx = el.scrollLeft;
@@ -653,7 +664,10 @@ function NshNodeView({
           ...baseStyle,
           overflowX: node.scrollHorizontal ? 'auto' : 'hidden',
           overflowY: node.scrollHorizontal ? 'hidden' : 'auto',
+          touchAction: scrollPolicy.touchAction,
           overscrollBehavior: 'contain',
+          overscrollBehaviorX: scrollPolicy.overscrollBehaviorX,
+          overscrollBehaviorY: scrollPolicy.overscrollBehaviorY,
           WebkitOverflowScrolling: 'touch',
         }}
       >
@@ -943,11 +957,28 @@ export default function App() {
     ? (tree.apkSizeBytes / (1024 * 1024)).toFixed(2)
     : null;
   const nextThemeLabel = scheme === 'dark' ? 'Light theme' : 'Dark theme';
+  const stageGlow = resolveStageGlow(scheme, tree?.ambient);
+
+  // Keep mobile browser status bar & color-scheme synced with live theme and cover-art ambient base
+  useEffect(() => {
+    const targetColor = resolveThemeColor(scheme, tree?.ambient);
+    document.documentElement.style.colorScheme = scheme;
+    let liveMeta = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"][data-raag-live="true"]',
+    );
+    if (!liveMeta) {
+      liveMeta = document.createElement('meta');
+      liveMeta.name = 'theme-color';
+      liveMeta.dataset.raagLive = 'true';
+      document.head.appendChild(liveMeta);
+    }
+    liveMeta.content = targetColor;
+  }, [scheme, tree?.ambient?.base, tree?.ambient?.dynamicEnabled]);
 
   return (
-    <div className="min-h-screen w-full bg-[var(--host-bg)] text-[var(--host-fg)] flex flex-col">
+    <div className="host-shell min-h-screen w-full bg-[var(--host-bg)] text-[var(--host-fg)] flex flex-col">
       {/* Slim Pure-Rust NSH Host Control Bar */}
-      <header className="w-full border-b border-[var(--host-border)] bg-[var(--host-surface)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <header className="host-header w-full border-b border-[var(--host-border)] bg-[var(--host-surface)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <svg
             viewBox="0 0 48 48"
@@ -1067,7 +1098,10 @@ export default function App() {
       </header>
 
       {/* Live NSH Native View Surface */}
-      <main className="flex-1 flex items-center justify-center p-2 md:p-3 overflow-auto">
+      <main
+        className="host-main flex-1 flex items-center justify-center p-2 md:p-3 overflow-auto"
+        style={stageGlow ? { backgroundImage: stageGlow } : undefined}
+      >
         {error ? (
           <div
             role="status"

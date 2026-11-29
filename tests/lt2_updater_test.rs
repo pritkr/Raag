@@ -1,15 +1,19 @@
 //! Offline verification suite for Wave 2 LT-2 (Native NSH Auto-Updater).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 #[path = "../src/store/updater_slice.rs"]
 #[allow(dead_code)]
 mod updater_slice;
 
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-use nsh_core::prelude::signal;
-use resonance::screens::settings_updater_card::{UpdaterCardProps, settings_updater_card};
 use resonance::updater::{
     LinuxInstallKind, NativeUpdaterBackend, UpdaterService, detect_linux_install_kind,
     is_allowed_release_url, is_newer_semver, validate_declared_channel,

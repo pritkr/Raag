@@ -182,9 +182,11 @@ impl LoopbackProxy {
                                 let st = st.clone();
                                 async move { handle_request(req, st).await }
                             });
-                            let _ = hyper::server::conn::http1::Builder::new()
+                            if let Err(err) = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(io, svc)
-                                .await;
+                                .await {
+                                log::debug!("non-fatal error: {err}");
+                            }
                         });
                     }
                 }
@@ -330,7 +332,7 @@ impl LoopbackProxy {
 impl Drop for LoopbackProxy {
     fn drop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+            drop(tx.send(()));
         }
     }
 }
@@ -415,7 +417,9 @@ async fn handle_artwork_request(
             .header(CONTENT_LENGTH, bytes.len())
             .header("Cache-Control", "public, max-age=86400")
             .body(Full::new(Bytes::from(bytes)))
-            .unwrap();
+            .unwrap_or_else(|_| {
+                simple_response(StatusCode::INTERNAL_SERVER_ERROR, "invalid artwork headers")
+            });
     }
 
     let mut last_status = StatusCode::BAD_GATEWAY;
@@ -442,7 +446,9 @@ async fn handle_artwork_request(
                     let vec = bytes.to_vec();
                     let mime = detect_image_mime(&vec);
                     if let Some(cache) = &state.artwork {
-                        let _ = cache.put(&normalized, 0, vec.clone());
+                        if let Err(err) = cache.put(&normalized, 0, vec.clone()) {
+                            log::debug!("non-fatal error: {err}");
+                        }
                     }
                     return Response::builder()
                         .status(StatusCode::OK)
@@ -450,7 +456,12 @@ async fn handle_artwork_request(
                         .header(CONTENT_LENGTH, vec.len())
                         .header("Cache-Control", "public, max-age=86400")
                         .body(Full::new(Bytes::from(vec)))
-                        .unwrap();
+                        .unwrap_or_else(|_| {
+                            simple_response(
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                "invalid artwork headers",
+                            )
+                        });
                 }
             }
             Ok(r) => {
@@ -467,7 +478,9 @@ async fn handle_artwork_request(
                             let vec = bytes.to_vec();
                             let mime = detect_image_mime(&vec);
                             if let Some(cache) = &state.artwork {
-                                let _ = cache.put(&normalized, 0, vec.clone());
+                                if let Err(err) = cache.put(&normalized, 0, vec.clone()) {
+                                    log::debug!("non-fatal error: {err}");
+                                }
                             }
                             return Response::builder()
                                 .status(StatusCode::OK)
@@ -475,7 +488,12 @@ async fn handle_artwork_request(
                                 .header(CONTENT_LENGTH, vec.len())
                                 .header("Cache-Control", "public, max-age=86400")
                                 .body(Full::new(Bytes::from(vec)))
-                                .unwrap();
+                                .unwrap_or_else(|_| {
+                                    simple_response(
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        "invalid artwork headers",
+                                    )
+                                });
                         }
                     }
                     break;
@@ -496,7 +514,9 @@ async fn handle_request(
 ) -> Result<Response<ProxyBody>, hyper::Error> {
     let path = req.uri().path();
     if path == "/artwork" {
-        return Ok(handle_artwork_request(req, state).await.map(ProxyBody::Full));
+        return Ok(handle_artwork_request(req, state)
+            .await
+            .map(ProxyBody::Full));
     }
     if path.starts_with("/local/") || path.starts_with("/local-art/") {
         let local_store = state
@@ -554,9 +574,14 @@ async fn handle_request(
         .map(str::to_owned);
 
     // Priority 0: Local-Disk Bypass for completed offline downloads (zero network I/O).
-    if let Some(resp) =
-        try_serve_offline_file(&state, video_id, range_header.as_deref(), request_gen, is_head)
-            .await
+    if let Some(resp) = try_serve_offline_file(
+        &state,
+        video_id,
+        range_header.as_deref(),
+        request_gen,
+        is_head,
+    )
+    .await
     {
         return Ok(resp);
     }
@@ -650,7 +675,12 @@ async fn handle_request(
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)
                     .header(CONTENT_RANGE, format!("bytes */{total_len}"))
                     .body(ProxyBody::Full(Full::new(Bytes::new())))
-                    .unwrap());
+                    .unwrap_or_else(|_| {
+                        simple_proxy_response(
+                            StatusCode::RANGE_NOT_SATISFIABLE,
+                            "range not satisfiable",
+                        )
+                    }));
             }
         },
         None => (0, total_len.saturating_sub(1), false),
@@ -676,15 +706,15 @@ async fn handle_request(
         }
         return Ok(builder
             .body(ProxyBody::Full(Full::new(Bytes::new())))
-            .unwrap());
+            .unwrap_or_else(|_| {
+                simple_proxy_response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "invalid proxy head headers",
+                )
+            }));
     }
 
-    let windows = coalesce_byte_range(
-        req_start,
-        req_end,
-        total_len,
-        MAX_COALESCED_WINDOW_CHUNKS,
-    );
+    let windows = coalesce_byte_range(req_start, req_end, total_len, MAX_COALESCED_WINDOW_CHUNKS);
     let Some(first_window) = windows.first().copied() else {
         return Ok(simple_proxy_response(
             StatusCode::BAD_GATEWAY,
@@ -758,7 +788,7 @@ async fn handle_request(
 
     let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(STREAM_CHANNEL_CAPACITY);
     if !first_slice.is_empty() {
-        let _ = tx.try_send(Ok(first_slice));
+        drop(tx.try_send(Ok(first_slice)));
     }
 
     // Build remaining chunk windows (skipping `first_chunk_idx` which was already sent).
@@ -777,12 +807,15 @@ async fn handle_request(
             if let Some(g) = request_gen
                 && g < stream_state.active_generation.load(Ordering::SeqCst)
             {
-                let _ = tx
+                if let Err(err) = tx
                     .send(Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
                         "cancelled: superseded track generation",
                     )))
-                    .await;
+                    .await
+                {
+                    log::debug!("non-fatal error: {err}");
+                }
                 break;
             }
             match fetch_window_with_403_recovery(
@@ -800,12 +833,15 @@ async fn handle_request(
                         if let Some(g) = request_gen
                             && g < stream_state.active_generation.load(Ordering::SeqCst)
                         {
-                            let _ = tx
+                            if let Err(err) = tx
                                 .send(Err(std::io::Error::new(
                                     std::io::ErrorKind::Interrupted,
                                     "cancelled: superseded track generation",
                                 )))
-                                .await;
+                                .await
+                            {
+                                log::debug!("non-fatal error: {err}");
+                            }
                             break 'window_loop;
                         }
                         let slice = slice_chunk_bytes(&bytes, chunk_idx, req_start, req_end);
@@ -815,9 +851,14 @@ async fn handle_request(
                     }
                 }
                 Err(e) => {
-                    let _ = tx
-                        .send(Err(std::io::Error::other(format!("chunk fetch failed: {e}"))))
-                        .await;
+                    if let Err(err) = tx
+                        .send(Err(std::io::Error::other(format!(
+                            "chunk fetch failed: {e}"
+                        ))))
+                        .await
+                    {
+                        log::debug!("non-fatal error: {err}");
+                    }
                     break;
                 }
             }
@@ -873,7 +914,11 @@ async fn fetch_window_with_403_recovery(
     let mut cached: Vec<Option<Vec<u8>>> = Vec::with_capacity(count);
     let mut cached_count = 0usize;
     for chunk_idx in first_chunk..=last_chunk {
-        match state.chunks.read_chunk_async(video_id, itag, chunk_idx).await {
+        match state
+            .chunks
+            .read_chunk_async(video_id, itag, chunk_idx)
+            .await
+        {
             Ok(Some((bytes, _))) => {
                 cached_count += 1;
                 cached.push(Some(bytes));
@@ -1005,10 +1050,13 @@ async fn fetch_window_with_403_recovery(
             if cursor + expected_len <= body.len() && expected_len > 0 {
                 let slice = body[cursor..cursor + expected_len].to_vec();
                 cursor += expected_len;
-                let _ = state
+                if let Err(err) = state
                     .chunks
                     .write_chunk_async(video_id, itag, chunk_idx, slice.clone(), final_total)
-                    .await;
+                    .await
+                {
+                    log::debug!("non-fatal error: {err}");
+                }
                 out.push((chunk_idx, slice));
             } else {
                 // Upstream capped range response shorter than window; fetch remaining chunks individually.
@@ -1037,8 +1085,10 @@ async fn fetch_chunk_with_403_recovery(
     chunk_index: u64,
 ) -> CoreResult<(Vec<u8>, u64)> {
     // Tier 1 Cache Hit: instant offline replay (< 50ms) with SHA-256 verification.
-    if let Ok(Some((bytes, total_len))) =
-        state.chunks.read_chunk_async(video_id, itag, chunk_index).await
+    if let Ok(Some((bytes, total_len))) = state
+        .chunks
+        .read_chunk_async(video_id, itag, chunk_index)
+        .await
     {
         return Ok((bytes, total_len));
     }
@@ -1146,10 +1196,12 @@ async fn fetch_chunk_with_403_recovery(
                 };
 
                 // Atomically persist chunk with SHA-256 integrity hash & LRU eviction off Tokio workers.
-                let _ = state
+                if let Err(err) = state
                     .chunks
                     .write_chunk_async(video_id, itag, chunk_index, bytes.clone(), final_total)
-                    .await;
+                    .await {
+                    log::debug!("non-fatal error: {err}");
+                }
 
                 return Ok((bytes, final_total));
             }
@@ -1174,23 +1226,27 @@ async fn try_serve_offline_file(
 
     let Ok(path) = resolve_confined_path(&offline.downloads_root(), rel_path) else {
         log::warn!("offline file path rejected for {video_id}");
-        let _ = offline.mark_download_failed(
+        if let Err(err) = offline.mark_download_failed(
             video_id,
             DownloadStatus::Failed,
             Some("offline file missing or truncated"),
             unix_secs(),
-        );
+        ) {
+            log::debug!("non-fatal error: {err}");
+        }
         return None;
     };
 
     let Ok(mut file) = tokio::fs::File::open(&path).await else {
         log::warn!("offline file missing on disk for {video_id}; self-healing to fallback");
-        let _ = offline.mark_download_failed(
+        if let Err(err) = offline.mark_download_failed(
             video_id,
             DownloadStatus::Failed,
             Some("offline file missing or truncated"),
             unix_secs(),
-        );
+        ) {
+            log::debug!("non-fatal error: {err}");
+        }
         return None;
     };
 
@@ -1200,12 +1256,14 @@ async fn try_serve_offline_file(
             "offline file truncated for {video_id} (disk={file_len}, expected={}); self-healing",
             rec.total_bytes
         );
-        let _ = offline.mark_download_failed(
+        if let Err(err) = offline.mark_download_failed(
             video_id,
             DownloadStatus::Failed,
             Some("offline file missing or truncated"),
             unix_secs(),
-        );
+        ) {
+            log::debug!("non-fatal error: {err}");
+        }
         return None;
     }
 
@@ -1218,7 +1276,12 @@ async fn try_serve_offline_file(
                         .status(StatusCode::RANGE_NOT_SATISFIABLE)
                         .header(CONTENT_RANGE, format!("bytes */{file_len}"))
                         .body(ProxyBody::Full(Full::new(Bytes::new())))
-                        .unwrap(),
+                        .unwrap_or_else(|_| {
+                            simple_proxy_response(
+                                StatusCode::RANGE_NOT_SATISFIABLE,
+                                "range not satisfiable",
+                            )
+                        }),
                 );
             }
         },
@@ -1247,7 +1310,12 @@ async fn try_serve_offline_file(
         return Some(
             builder
                 .body(ProxyBody::Full(Full::new(Bytes::new())))
-                .unwrap(),
+                .unwrap_or_else(|_| {
+                    simple_proxy_response(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "invalid offline head headers",
+                    )
+                }),
         );
     }
 
@@ -1315,7 +1383,7 @@ async fn try_serve_offline_file(
     }
 
     let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(STREAM_CHANNEL_CAPACITY);
-    let _ = tx.try_send(Ok(Bytes::from(first_buf)));
+    drop(tx.try_send(Ok(Bytes::from(first_buf))));
     let mut remaining = total_to_read.saturating_sub(n as u64);
     let stream_state = state.clone();
     tokio::spawn(async move {
@@ -1324,12 +1392,15 @@ async fn try_serve_offline_file(
             if let Some(g) = request_gen
                 && g < stream_state.active_generation.load(Ordering::SeqCst)
             {
-                let _ = tx
+                if let Err(err) = tx
                     .send(Err(std::io::Error::new(
                         std::io::ErrorKind::Interrupted,
                         "cancelled: superseded track generation",
                     )))
-                    .await;
+                    .await
+                {
+                    log::debug!("non-fatal error: {err}");
+                }
                 break;
             }
             let to_read = (remaining as usize).min(buf.len());
@@ -1346,7 +1417,7 @@ async fn try_serve_offline_file(
                     }
                 }
                 Err(e) => {
-                    let _ = tx.send(Err(e)).await;
+                    drop(tx.send(Err(e)).await);
                     break;
                 }
             }
@@ -1373,7 +1444,7 @@ fn simple_response(status: StatusCode, msg: &str) -> Response<Full<Bytes>> {
         .status(status)
         .header(CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(Full::new(Bytes::from(msg.to_owned())))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from(msg.to_owned()))))
 }
 
 fn simple_proxy_response(status: StatusCode, msg: &str) -> Response<ProxyBody> {

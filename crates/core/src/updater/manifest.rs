@@ -208,8 +208,8 @@ pub fn verify_and_parse_manifest(
     if manifest_bytes.is_empty() || manifest_bytes.len() > MAX_MANIFEST_BYTES {
         return Err("update manifest size out of bounds".to_owned());
     }
-    let sig_arr: [u8; 64] = if sig_bytes.len() == 64 {
-        sig_bytes.try_into().unwrap()
+    let sig_arr: [u8; 64] = if let Ok(arr) = sig_bytes.try_into() {
+        arr
     } else {
         // Also accept 128-char hex-encoded signature files (matching `sign_config` `.sig` format).
         let trimmed = std::str::from_utf8(sig_bytes)

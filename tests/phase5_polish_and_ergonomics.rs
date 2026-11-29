@@ -9,6 +9,13 @@
 //! 6. Desktop keyboard shortcuts (`Space`, `ArrowRight`, `ArrowLeft`, `n`, `p`, `l`, `m`, `s`, `r`)
 //! 7. Zero raw color literals in `src/ui/controls.rs` as well as `src/screens/`
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::fs;
 use std::path::Path;
 

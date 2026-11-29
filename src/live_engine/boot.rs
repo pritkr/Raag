@@ -54,7 +54,9 @@ impl CastPlaybackDelegate for PlaybackCastDelegate {
     }
 
     async fn resume_local_at(&self, position_ms: u64) -> CoreResult<()> {
-        let _ = self.0.seek_ms(position_ms).await;
+        if let Err(err) = self.0.seek_ms(position_ms).await {
+            log::debug!("non-fatal error: {err}");
+        }
         self.0.resume().await
     }
 }
@@ -93,13 +95,16 @@ impl AppEngine {
             .build()
             .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
 
-        let paths =
-            resolve_app_paths().map_err(|e| format!("failed to resolve app paths: {e}"))?;
+        let paths = resolve_app_paths().map_err(|e| format!("failed to resolve app paths: {e}"))?;
         let dir = paths.data_dir.clone();
         #[cfg(target_os = "android")]
-        let _ = crate::platform::android::ensure_downloads_dir(&dir);
+        if let Err(err) = crate::platform::android::ensure_downloads_dir(&dir) {
+            log::debug!("non-fatal error: {err}");
+        }
         #[cfg(not(target_os = "android"))]
-        let _ = crate::platform::desktop::ensure_downloads_dir(&dir);
+        if let Err(err) = crate::platform::desktop::ensure_downloads_dir(&dir) {
+            log::debug!("non-fatal error: {err}");
+        }
 
         let cache = Arc::new(
             SqliteCacheStore::open(&dir).map_err(|e| format!("SQLite cache open failed: {e}"))?,
@@ -140,7 +145,10 @@ impl AppEngine {
         });
         inner_client.set_po_token_provider(Some(po_pipeline));
 
-        let provider = Arc::new(HybridMusicProvider::new(inner_client.clone(), cache.clone()));
+        let provider = Arc::new(HybridMusicProvider::new(
+            inner_client.clone(),
+            cache.clone(),
+        ));
 
         let proxy = rt.block_on(async {
             LoopbackProxy::start_with_caches(
@@ -193,7 +201,9 @@ impl AppEngine {
             .map_err(|e| format!("DownloadManager init failed: {e}"))?,
         );
         let vault = Arc::new(OfflineVault::new(cache.clone(), download_manager));
-        let _ = rt.block_on(vault.startup_recovery());
+        if let Err(err) = rt.block_on(vault.startup_recovery()) {
+            log::debug!("non-fatal error: {err}");
+        }
 
         let mut controller_builder = PlaybackController::new(
             provider.clone(),
@@ -307,19 +317,27 @@ impl AppEngine {
         #[cfg(not(target_os = "android"))]
         let dsp_capability = AudioDspCapability::ExternalUrlStreamOnly;
 
-        let _ = tx.send(LiveUpdate::Ready {
-            proxy_base_url: proxy_base.clone(),
-            snapshot: initial_snap.clone(),
-            cache_stats: stats,
-            signed_in,
-            dsp_capability,
-        });
-        let _ = tx.send(LiveUpdate::SettingsLoaded(persisted_settings.clone()));
-        let _ = tx.send(LiveUpdate::AuthStatus(auth_status));
-        let _ = tx.send(LiveUpdate::RemoteConfigUpdated(st1.remote_config.status()));
-        let _ = tx.send(LiveUpdate::PoTokenDiagnostics(
-            provider.po_token_diagnostics(),
-        ));
+        let _ignored = tx
+            .send(LiveUpdate::Ready {
+                proxy_base_url: proxy_base.clone(),
+                snapshot: initial_snap.clone(),
+                cache_stats: stats,
+                signed_in,
+                dsp_capability,
+            })
+            .is_ok();
+        let _ignored = tx
+            .send(LiveUpdate::SettingsLoaded(persisted_settings.clone()))
+            .is_ok();
+        let _ignored = tx.send(LiveUpdate::AuthStatus(auth_status)).is_ok();
+        let _ignored = tx
+            .send(LiveUpdate::RemoteConfigUpdated(st1.remote_config.status()))
+            .is_ok();
+        let _ignored = tx
+            .send(LiveUpdate::PoTokenDiagnostics(
+                provider.po_token_diagnostics(),
+            ))
+            .is_ok();
         crate::platform::android::update_android_auto_tab(
             "tab_downloads",
             initial_downloads
@@ -332,14 +350,20 @@ impl AppEngine {
             "tab_queue",
             initial_snap.queue.items.clone(),
         );
-        let _ = tx.send(LiveUpdate::DownloadsLoaded(initial_downloads));
+        let _ignored = tx
+            .send(LiveUpdate::DownloadsLoaded(initial_downloads))
+            .is_ok();
         let initial_pinned = vault.list_pinned_collections().unwrap_or_default();
-        let _ = tx.send(LiveUpdate::PinnedCollectionsLoaded(initial_pinned));
+        let _ignored = tx
+            .send(LiveUpdate::PinnedCollectionsLoaded(initial_pinned))
+            .is_ok();
 
         if let Some(ref local_store) = local_media {
             let roots = local_store.list_roots().unwrap_or_default();
             let tracks = local_store.list_tracks().unwrap_or_default();
-            let _ = tx.send(LiveUpdate::LocalMediaLoaded { roots, tracks });
+            let _ignored = tx
+                .send(LiveUpdate::LocalMediaLoaded { roots, tracks })
+                .is_ok();
         }
 
         // Synchronous local library hydration (< 10ms) before touching the network.
@@ -348,21 +372,18 @@ impl AppEngine {
                 "tab_library",
                 cached_lib.liked_songs.clone(),
             );
-            let _ = tx.send(LiveUpdate::LibraryLoaded(cached_lib));
+            let _ignored = tx.send(LiveUpdate::LibraryLoaded(cached_lib)).is_ok();
         }
 
         if !persisted_settings.offline_mode {
-            spawn_online_bootstrap(
-                &rt,
-                &st1.remote_config,
-                &provider,
-                &tx,
-                current_session,
-            );
+            spawn_online_bootstrap(&rt, &st1.remote_config, &provider, &tx, current_session);
             // Delayed background update check (5s after boot) so startup stays instant.
             let updater_for_boot = updater.clone();
             let tx_for_upd = tx.clone();
-            let channel = if persisted_settings.update_channel.eq_ignore_ascii_case("beta") {
+            let channel = if persisted_settings
+                .update_channel
+                .eq_ignore_ascii_case("beta")
+            {
                 UpdateChannel::Beta
             } else {
                 UpdateChannel::Stable
@@ -370,7 +391,9 @@ impl AppEngine {
             rt.spawn(async move {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 let phase = updater_for_boot.check_for_updates(channel, None).await;
-                let _ = tx_for_upd.send(LiveUpdate::UpdaterPhaseUpdated(phase));
+                let _ignored = tx_for_upd
+                    .send(LiveUpdate::UpdaterPhaseUpdated(phase))
+                    .is_ok();
             });
         }
 
@@ -432,7 +455,10 @@ fn spawn_audio_pumps(
         rt.spawn(async move {
             while let Some(ev) = tel_rx.recv().await {
                 if let Err(e) = ctrl.handle_audio_telemetry(ev).await {
-                    log::warn!("audio telemetry handler error: {}", redact_secrets(&e.to_string()));
+                    log::warn!(
+                        "audio telemetry handler error: {}",
+                        redact_secrets(&e.to_string())
+                    );
                 }
             }
         });
@@ -476,11 +502,13 @@ fn spawn_sleep_timer_pump(
                 let expired = matches!(before, SleepTimerState::Countdown { .. })
                     && matches!(after, SleepTimerState::Off);
                 last_state = after;
-                let _ = ui_tx.send(LiveUpdate::SleepTimerUpdated(after));
+                let _ignored = ui_tx.send(LiveUpdate::SleepTimerUpdated(after)).is_ok();
                 if expired {
-                    let _ = ui_tx.send(LiveUpdate::StatusBanner(
-                        "Sleep timer paused playback".into(),
-                    ));
+                    let _ignored = ui_tx
+                        .send(LiveUpdate::StatusBanner(
+                            "Sleep timer paused playback".into(),
+                        ))
+                        .is_ok();
                 }
             }
         }
@@ -492,7 +520,7 @@ fn spawn_android_back_pump(rt: &Runtime, tx: &Sender<LiveUpdate>) {
     let ui_tx = tx.clone();
     rt.spawn(async move {
         while back_rx.recv().await.is_some() {
-            let _ = ui_tx.send(LiveUpdate::AndroidBackPressed);
+            let _ignored = ui_tx.send(LiveUpdate::AndroidBackPressed).is_ok();
         }
     });
 }
@@ -558,10 +586,9 @@ fn spawn_event_bus_forwarder(
                                                 &track_id, &title,
                                             )
                                         });
-                                    let _ = pal_tx.send(LiveUpdate::PaletteExtracted {
-                                        track_id,
-                                        palette,
-                                    });
+                                    let _ignored = pal_tx
+                                        .send(LiveUpdate::PaletteExtracted { track_id, palette })
+                                        .is_ok();
                                 });
                             }
                         } else if let Some(ref cur) = snap.current_track {
@@ -588,21 +615,26 @@ fn spawn_event_bus_forwarder(
                                 let track_clone = cur.clone();
                                 let pos_ms = snap.position_ms;
                                 tokio::spawn(async move {
-                                    svc.notify_now_playing(&track_clone, pos_ms, is_playing).await;
+                                    svc.notify_now_playing(&track_clone, pos_ms, is_playing)
+                                        .await;
                                 });
                             }
                         }
 
-                        let _ = ui_tx.send(LiveUpdate::PlaybackUpdated(snap));
+                        let _ignored = ui_tx.send(LiveUpdate::PlaybackUpdated(snap)).is_ok();
                     }
                     AppEvent::LyricsLoaded { video_id, lyrics } => {
-                        let _ = ui_tx.send(LiveUpdate::LyricsLoaded { video_id, lyrics });
+                        let _ignored = ui_tx
+                            .send(LiveUpdate::LyricsLoaded { video_id, lyrics })
+                            .is_ok();
                     }
                     AppEvent::MutationCompleted(receipt) => {
-                        let _ = ui_tx.send(LiveUpdate::MutationCompleted(receipt));
+                        let _ignored = ui_tx.send(LiveUpdate::MutationCompleted(receipt)).is_ok();
                     }
                     AppEvent::MutationFailed { command, reason } => {
-                        let _ = ui_tx.send(LiveUpdate::MutationFailed { command, reason });
+                        let _ignored = ui_tx
+                            .send(LiveUpdate::MutationFailed { command, reason })
+                            .is_ok();
                     }
                     AppEvent::AuthStateChanged {
                         signed_in: false, ..
@@ -612,29 +644,33 @@ fn spawn_event_bus_forwarder(
                             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                             .is_err();
                         if was_unexpected {
-                            let _ = ui_tx.send(LiveUpdate::AuthUpdated {
-                                signed_in: false,
-                                banner: "Session expired — please sign in again".into(),
-                            });
+                            let _ignored = ui_tx
+                                .send(LiveUpdate::AuthUpdated {
+                                    signed_in: false,
+                                    banner: "Session expired — please sign in again".into(),
+                                })
+                                .is_ok();
                         }
                     }
                     AppEvent::DownloadUpdated(rec) => {
-                        let _ = ui_tx.send(LiveUpdate::DownloadUpdated(rec));
+                        let _ignored = ui_tx.send(LiveUpdate::DownloadUpdated(rec)).is_ok();
                     }
                     AppEvent::DownloadRemoved { video_id } => {
-                        let _ = ui_tx.send(LiveUpdate::DownloadRemoved(video_id));
+                        let _ignored = ui_tx.send(LiveUpdate::DownloadRemoved(video_id)).is_ok();
                     }
                     AppEvent::Toast { message, is_error } if is_error => {
-                        let _ = ui_tx.send(LiveUpdate::StatusBanner(message));
+                        let _ignored = ui_tx.send(LiveUpdate::StatusBanner(message)).is_ok();
                     }
                     _ => {}
                 },
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    log::warn!("event bus lagged by {skipped} events; resyncing authoritative state");
+                    log::warn!(
+                        "event bus lagged by {skipped} events; resyncing authoritative state"
+                    );
                     let fresh_snap = ctrl.snapshot().await;
-                    let _ = ui_tx.send(LiveUpdate::PlaybackUpdated(fresh_snap));
+                    let _ignored = ui_tx.send(LiveUpdate::PlaybackUpdated(fresh_snap)).is_ok();
                     let status = platform_auth_status(prov.current_session().as_ref());
-                    let _ = ui_tx.send(LiveUpdate::AuthStatus(status));
+                    let _ignored = ui_tx.send(LiveUpdate::AuthStatus(status)).is_ok();
                     continue;
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -658,9 +694,13 @@ fn spawn_online_bootstrap(
         if let Ok(Some(matrix)) = rc_for_sync.sync_client_matrix(false).await {
             provider_for_rc.update_client_matrix(matrix);
         }
-        let _ = rc_for_sync.sync_solver_manifest(false).await;
+        if let Err(err) = rc_for_sync.sync_solver_manifest(false).await {
+            log::debug!("non-fatal error: {err}");
+        }
         provider_for_rc.warm_player_solver().await;
-        let _ = tx_for_rc.send(LiveUpdate::RemoteConfigUpdated(rc_for_sync.status()));
+        let _ignored = tx_for_rc
+            .send(LiveUpdate::RemoteConfigUpdated(rc_for_sync.status()))
+            .is_ok();
     });
 
     // Async network refresh + session sync when signed in.
@@ -668,14 +708,18 @@ fn spawn_online_bootstrap(
         let provider_for_lib = provider.clone();
         let tx_for_lib = tx.clone();
         rt.spawn(async move {
-            let _ = provider_for_lib.sync_session(Some(&session_for_sync)).await;
+            if let Err(err) = provider_for_lib.sync_session(Some(&session_for_sync)).await {
+                log::debug!("non-fatal error: {err}");
+            }
             if let Ok(Some(profile)) = provider_for_lib.probe_account_profile().await {
-                let _ = tx_for_lib.send(LiveUpdate::AccountProfileUpdated(Some(profile)));
+                let _ignored = tx_for_lib
+                    .send(LiveUpdate::AccountProfileUpdated(Some(profile)))
+                    .is_ok();
                 let status = platform_auth_status(provider_for_lib.current_session().as_ref());
-                let _ = tx_for_lib.send(LiveUpdate::AuthStatus(status));
+                let _ignored = tx_for_lib.send(LiveUpdate::AuthStatus(status)).is_ok();
             }
             let snap = provider_for_lib.refresh_and_cache_library_snapshot().await;
-            let _ = tx_for_lib.send(LiveUpdate::LibraryLoaded(snap));
+            let _ignored = tx_for_lib.send(LiveUpdate::LibraryLoaded(snap)).is_ok();
         });
     }
 }

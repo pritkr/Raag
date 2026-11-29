@@ -1,14 +1,19 @@
 //! Offline verification suite for Wave 2 H3.2 (Local-File Import & Confined Loopback Route).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use resonance::store::local_media_slice;
 use resonance_core::proxy::local_route;
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
-use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::{Request, StatusCode};
@@ -17,9 +22,7 @@ use lofty::config::WriteOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::{Accessor, ItemKey, Tag, TagExt, TagType};
-use nsh_core::prelude::signal;
-use resonance_contract::{LocalFolderRoot, LocalScanProgress, LocalTrackRecord};
+use lofty::tag::{Accessor, ItemKey, Tag, TagType};
 use resonance_core::cache::artwork::ArtworkCache;
 use resonance_core::local_media::{LocalMediaStore, scan_all_roots};
 use tempfile::TempDir;
@@ -260,9 +263,12 @@ async fn loopback_proxy_local_route_serves_http_206_range_and_blocks_traversal()
                         Ok::<_, hyper::Error>(resp)
                     }
                 });
-                let _ = hyper::server::conn::http1::Builder::new()
+                if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(io, svc)
-                    .await;
+                    .await
+                {
+                    eprintln!("local route mock connection ended: {err}");
+                }
             });
         }
     });

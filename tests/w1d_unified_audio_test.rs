@@ -6,6 +6,13 @@
 //! - `SystemMediaControlsBridge` metadata/playback projection & `MediaCommand` dispatch
 //! - `parse_generation_from_url` & `SetPlaybackSpeed` on `NshAudioBackend`
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,9 +22,9 @@ use resonance::platform::desktop::SystemMediaControlsBridge;
 use resonance::platform::nsh_audio::{NshAudioBackend, NshAudioControl, parse_generation_from_url};
 use resonance::store::settings_slice::{AudioDspCapability, SettingsSlice};
 use resonance_contract::{
-    AudioBackend, AudioCodec, CacheStore, CoreResult, EventBus, HomeSection, LyricsDocument,
-    LyricsProvider, MediaCommand, MusicProvider, NowPlayingMetadata, PlayerState, Playlist,
-    SearchResults, SleepTimerState, SponsorBlockProvider, SponsorSegment, StreamInfo, Track,
+    AudioCodec, CacheStore, CoreResult, EventBus, HomeSection, LyricsDocument, LyricsProvider,
+    MediaCommand, MusicProvider, NowPlayingMetadata, PlayerState, Playlist, SearchResults,
+    SleepTimerState, SponsorBlockProvider, SponsorSegment, StreamInfo, Track,
 };
 use resonance_core::cache::{ChunkCache, SqliteCacheStore};
 use resonance_core::fixture::fixture_tracks;

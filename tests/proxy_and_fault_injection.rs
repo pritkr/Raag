@@ -8,6 +8,13 @@
 //! - Persistent Queue + Resume Position surviving `PlaybackController` restarts
 //! - SponsorBlock (`music_offtopic`) auto-skip + `BecomingNoisy` / `AudioFocus` media commands
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -124,9 +131,12 @@ impl MockUpstream {
                                     }
                                 }
                             });
-                            let _ = hyper::server::conn::http1::Builder::new()
+                            if let Err(err) = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(io, svc)
-                                .await;
+                                .await
+                            {
+                                eprintln!("mock upstream connection ended: {err}");
+                            }
                         });
                     }
                 }
@@ -143,8 +153,10 @@ impl MockUpstream {
     }
 
     fn kill(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown.take()
+            && tx.send(()).is_err()
+        {
+            // Mock server already stopped.
         }
     }
 }
@@ -537,9 +549,12 @@ async fn innertube_http_fault_injection_401_revocation_429_rate_limit_and_cookie
                                 }
                             }
                         });
-                        let _ = hyper::server::conn::http1::Builder::new()
+                        if let Err(err) = hyper::server::conn::http1::Builder::new()
                             .serve_connection(io, svc)
-                            .await;
+                            .await
+                        {
+                            eprintln!("mock innertube connection ended: {err}");
+                        }
                     });
                 }
             }
@@ -590,7 +605,9 @@ async fn innertube_http_fault_injection_401_revocation_429_rate_limit_and_cookie
     assert!(auth.load_session().unwrap().is_none());
     assert!(client.current_session().is_none());
 
-    let _ = tx.send(());
+    if tx.send(()).is_err() {
+        // Mock server already stopped.
+    }
 }
 
 #[tokio::test]

@@ -22,7 +22,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
 
@@ -37,6 +37,9 @@ jobs:
 
       - name: Cargo check workspace
         run: cargo check --workspace --all-targets
+
+      - name: Cargo clippy workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Cargo test workspace
         run: cargo test --workspace

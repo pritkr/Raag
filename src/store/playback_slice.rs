@@ -167,7 +167,9 @@ impl PlaybackSlice {
         self.player.queue.current_index = Some(pos);
         if !live && self.player.queue.shuffle {
             let len = self.player.queue.items.len();
-            if inserted_at_front || !QueueManager::shuffle_deck_sync_cursor(&mut self.shuffle_deck, pos) {
+            if inserted_at_front
+                || !QueueManager::shuffle_deck_sync_cursor(&mut self.shuffle_deck, pos)
+            {
                 QueueManager::shuffle_deck_rebuild(&mut self.shuffle_deck, len, Some(pos));
             }
         }
@@ -290,7 +292,8 @@ impl PlaybackSlice {
         if len == 0 {
             return None;
         }
-        let next_idx = if !live && self.player.queue.shuffle && !self.shuffle_deck.order.is_empty() {
+        let next_idx = if !live && self.player.queue.shuffle && !self.shuffle_deck.order.is_empty()
+        {
             QueueManager::shuffle_deck_next(
                 &mut self.shuffle_deck,
                 len,

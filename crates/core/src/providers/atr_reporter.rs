@@ -244,7 +244,9 @@ impl AtrReporter {
                             tracker.set_enabled(desired_enabled);
                         }
                         for report in tracker.process_event(&event) {
-                            let _ = worker.enqueue(MutationCommand::ReportAtr(report));
+                            if let Err(err) = worker.enqueue(MutationCommand::ReportAtr(report)) {
+                                log::debug!("atr report enqueue skipped: {err}");
+                            }
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,

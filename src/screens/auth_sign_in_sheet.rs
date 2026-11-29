@@ -11,9 +11,7 @@ use std::sync::Arc;
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
-use crate::ui::controls::{
-    labeled_input, modal_panel_container, primary_button, secondary_button,
-};
+use crate::ui::controls::{labeled_input, modal_panel_container, primary_button, secondary_button};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, glass_hairline, overlay_scrim, pill_glass_hover, pill_glass_surface,
@@ -304,7 +302,14 @@ pub fn auth_sign_in_sheet(
                                                     .child(primary_button("Open Sign-In Page", {
                                                         let url = url.clone();
                                                         move || {
-                                                            let _ = open_url(&url);
+                                                            let target = url.clone();
+                                                            spawn(async move {
+                                                                if !open_url(&target).await {
+                                                                    log::debug!(
+                                                                        "platform declined to open TV OAuth verification URL"
+                                                                    );
+                                                                }
+                                                            });
                                                         }
                                                     }))
                                                     .child(secondary_button(

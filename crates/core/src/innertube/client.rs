@@ -181,7 +181,9 @@ impl InnerTubeClient {
     /// Evicts cached `StreamInfo` for `video_id` and invalidates the cached GVS PO token so
     /// a subsequent `resolve_stream` after HTTP 403 always fetches a fresh signed URL.
     pub fn invalidate_stream_cache(&self, video_id: &str) {
-        let _ = self.cache.evict_metadata(&format!("stream:{video_id}"));
+        if let Err(err) = self.cache.evict_metadata(&format!("stream:{video_id}")) {
+            log::debug!("stream cache evict failed for {video_id}: {err}");
+        }
         self.invalidate_po_token();
     }
 
@@ -229,7 +231,9 @@ impl InnerTubeClient {
     pub(crate) fn rotate_session_if_epoch(&self, expected_epoch: u64, updated: AuthSession) {
         let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
         if self.session_epoch.load(Ordering::SeqCst) == expected_epoch && guard.is_some() {
-            let _ = self.auth_store.save_session(&updated);
+            if let Err(err) = self.auth_store.save_session(&updated) {
+                log::warn!("failed to persist rotated session: {err}");
+            }
             *guard = Some(updated);
         }
     }
@@ -320,7 +324,9 @@ impl InnerTubeClient {
         let mut guard = self.visitor_data.write().unwrap_or_else(|e| e.into_inner());
         if guard.as_deref() != Some(vd) {
             *guard = Some(vd.to_owned());
-            let _ = self.cache.set_visitor_data(vd);
+            if let Err(err) = self.cache.set_visitor_data(vd) {
+                log::debug!("failed to persist visitor_data: {err}");
+            }
         }
     }
 
@@ -398,7 +404,9 @@ impl InnerTubeClient {
         if status.as_u16() == 401 {
             // Graceful 401 cookie-rotation / revocation recovery: clear stale session and report AuthError::Revoked.
             if active_session.is_some() && client.allows_browser_cookies() {
-                let _ = self.sign_out_if_epoch(req_epoch);
+                if let Err(err) = self.sign_out_if_epoch(req_epoch) {
+                    log::debug!("sign_out_if_epoch failed on 401: {err}");
+                }
                 return Err(CoreError::Auth(AuthError::Revoked));
             }
         }
@@ -452,7 +460,9 @@ impl InnerTubeClient {
     }
 
     pub(crate) fn evict_swr_cache(&self, key: &str) {
-        let _ = self.cache.evict_metadata(key);
+        if let Err(err) = self.cache.evict_metadata(key) {
+            log::debug!("evict_swr_cache failed for {key}: {err}");
+        }
     }
 
     async fn resolve_with_client(
@@ -586,7 +596,9 @@ impl InnerTubeClient {
                     log::warn!(
                         "corrupt metadata cache entry {key} ({e}); self-healing by evicting"
                     );
-                    let _ = self.cache.evict_metadata(key);
+                    if let Err(err) = self.cache.evict_metadata(key) {
+                        log::debug!("corrupt metadata evict failed for {key}: {err}");
+                    }
                     None
                 }
             },
@@ -595,10 +607,12 @@ impl InnerTubeClient {
     }
 
     fn write_cache_entry<T: serde::Serialize>(&self, key: &str, value: &T, ttl_secs: u64) {
-        if let Ok(json_str) = serde_json::to_string(value) {
-            let _ = self
+        if let Ok(json_str) = serde_json::to_string(value)
+            && let Err(err) = self
                 .cache
-                .put_metadata(key, &json_str, ttl_secs, unix_secs());
+                .put_metadata(key, &json_str, ttl_secs, unix_secs())
+        {
+            log::debug!("write_cache_entry failed for {key}: {err}");
         }
     }
 
@@ -694,7 +708,11 @@ impl InnerTubeClient {
     /// Fetches structured YouTube Music Explore (`FEmusic_explore` + `FEmusic_moods_and_genres` fallback).
     pub async fn explore_page(&self) -> CoreResult<ExplorePage> {
         let resp = self
-            .post_innertube(&WEB_REMIX, "browse", json!({ "browseId": "FEmusic_explore" }))
+            .post_innertube(
+                &WEB_REMIX,
+                "browse",
+                json!({ "browseId": "FEmusic_explore" }),
+            )
             .await?;
         let mut page = parse_explore_response(&resp)?;
         if page.moods_and_genres.is_empty()

@@ -342,16 +342,82 @@ pub fn select_home_mood(mood: &str, params: Option<&str>) {
         let m_low = mood.to_lowercase();
         let keywords: &[&str] = match m_low.as_str() {
             "podcasts" => &["podcast", "episode", "talk", "stories", "session"],
-            "relax" => &["relax", "chill", "acoustic", "lo-fi", "monsoon", "unplugged"],
-            "workout" => &["workout", "adrenaline", "pulse", "energy", "booster", "concrete"],
-            "energize" => &["energize", "energy", "neon", "synthwave", "party", "pop", "pasoori"],
-            "romance" => &["romance", "love", "heartbreak", "tum hi ho", "kesariya", "raataan", "apna", "maheroo", "mush"],
-            "commute" => &["commute", "indie", "boulevard", "horizon", "supermix", "discover"],
-            "feel good" => &["feel good", "chaleya", "pasoori", "kesariya", "pritam", "sun", "pop"],
-            "party" => &["party", "desi", "chaleya", "neon", "tokyo", "booster", "pop"],
-            "sad" => &["sad", "heartbreak", "tum hi ho", "late night", "jubin", "nocturne"],
-            "focus" => &["focus", "lo-fi", "study", "ambient", "monsoon", "acoustic", "kun faya"],
-            "sleep" => &["sleep", "midnight", "monsoon", "nocturne", "lofi", "late night", "chill"],
+            "relax" => &[
+                "relax",
+                "chill",
+                "acoustic",
+                "lo-fi",
+                "monsoon",
+                "unplugged",
+            ],
+            "workout" => &[
+                "workout",
+                "adrenaline",
+                "pulse",
+                "energy",
+                "booster",
+                "concrete",
+            ],
+            "energize" => &[
+                "energize",
+                "energy",
+                "neon",
+                "synthwave",
+                "party",
+                "pop",
+                "pasoori",
+            ],
+            "romance" => &[
+                "romance",
+                "love",
+                "heartbreak",
+                "tum hi ho",
+                "kesariya",
+                "raataan",
+                "apna",
+                "maheroo",
+                "mush",
+            ],
+            "commute" => &[
+                "commute",
+                "indie",
+                "boulevard",
+                "horizon",
+                "supermix",
+                "discover",
+            ],
+            "feel good" => &[
+                "feel good",
+                "chaleya",
+                "pasoori",
+                "kesariya",
+                "pritam",
+                "sun",
+                "pop",
+            ],
+            "party" => &[
+                "party", "desi", "chaleya", "neon", "tokyo", "booster", "pop",
+            ],
+            "sad" => &[
+                "sad",
+                "heartbreak",
+                "tum hi ho",
+                "late night",
+                "jubin",
+                "nocturne",
+            ],
+            "focus" => &[
+                "focus", "lo-fi", "study", "ambient", "monsoon", "acoustic", "kun faya",
+            ],
+            "sleep" => &[
+                "sleep",
+                "midnight",
+                "monsoon",
+                "nocturne",
+                "lofi",
+                "late night",
+                "chill",
+            ],
             _ => &[],
         };
 
@@ -402,7 +468,9 @@ pub fn select_home_mood(mood: &str, params: Option<&str>) {
 
         // Ensure every mood pill produces a lush, distinct curated feed (never empty or identical)
         if matched_tracks.len() < 4 {
-            let seed = m_low.bytes().fold(0usize, |acc, b| acc.wrapping_add(b as usize));
+            let seed = m_low
+                .bytes()
+                .fold(0usize, |acc, b| acc.wrapping_add(b as usize));
             let pool: Vec<Track> = all_base
                 .iter()
                 .flat_map(|s| s.items.iter())
@@ -577,11 +645,7 @@ pub fn set_search_filter(filter: SearchFilter) {
             c.search_loading = true;
             c.search_error = None;
             c.search_generation = c.search_generation.wrapping_add(1);
-            live_dispatch = Some((
-                c.search_generation,
-                c.search_query.clone(),
-                filter.params(),
-            ));
+            live_dispatch = Some((c.search_generation, c.search_query.clone(), filter.params()));
         }
     });
     if let Some((generation, query, params)) = live_dispatch {
@@ -955,27 +1019,21 @@ pub fn open_album_entity(browse_id: String) {
             let title = first
                 .and_then(|t| t.album.as_ref().map(|a| a.title.clone()))
                 .unwrap_or_else(|| "Album".to_owned());
-            let artists = first
-                .map(|t| t.artists.clone())
-                .unwrap_or_else(|| {
-                    vec![ArtistRef {
-                        id: None,
-                        name: "Various Artists".to_owned(),
-                    }]
-                });
+            let artists = first.map(|t| t.artists.clone()).unwrap_or_else(|| {
+                vec![ArtistRef {
+                    id: None,
+                    name: "Various Artists".to_owned(),
+                }]
+            });
             let artist_sub = artists
                 .first()
                 .map(|a| a.name.as_str())
                 .unwrap_or("Various Artists");
-            let artwork_url = first
-                .and_then(|t| t.artwork_url.clone())
-                .or_else(|| {
-                    Some(resonance_core::artwork_gen::cover_art_uri(
-                        &browse_id,
-                        &title,
-                        artist_sub,
-                    ))
-                });
+            let artwork_url = first.and_then(|t| t.artwork_url.clone()).or_else(|| {
+                Some(resonance_core::artwork_gen::cover_art_uri(
+                    &browse_id, &title, artist_sub,
+                ))
+            });
             c.active_album = Some(AlbumDetail {
                 browse_id: browse_id.clone(),
                 audio_playlist_id: None,
@@ -1070,9 +1128,8 @@ pub fn history_entries() -> Vec<HistoryEntry> {
 pub fn all_library_songs() -> Vec<Track> {
     let queue_items = playback_signal().with(|p| p.player.queue.items.clone());
     let home = catalog_signal().with(|c| c.home_sections.clone());
-    library_signal().with(|l| {
-        super::library_slice::collect_unique_songs(&queue_items, &l.liked_tracks, &home)
-    })
+    library_signal()
+        .with(|l| super::library_slice::collect_unique_songs(&queue_items, &l.liked_tracks, &home))
 }
 
 pub fn filtered_library_tracks(filter: LibraryFilter, query: &str, sort_asc: bool) -> Vec<Track> {

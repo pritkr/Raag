@@ -161,10 +161,10 @@ impl ChunkCoalescer {
         if let Some(tx) = tx {
             match &res {
                 Ok((bytes, total)) => {
-                    let _ = tx.send(Ok((Arc::new(bytes.clone()), *total)));
+                    let _receivers = tx.send(Ok((Arc::new(bytes.clone()), *total))).unwrap_or(0);
                 }
                 Err(e) => {
-                    let _ = tx.send(Err(e.to_string()));
+                    let _receivers = tx.send(Err(e.to_string())).unwrap_or(0);
                 }
             }
         }

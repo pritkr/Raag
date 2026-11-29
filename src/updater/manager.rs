@@ -59,7 +59,9 @@ pub fn stage_verified_artifact(
         .map_err(|e| format!("failed to write staged part file: {e}"))?;
 
     if let Err(err) = verify_sha256_bytes(bytes, expected_sha256) {
-        let _ = std::fs::remove_file(&part_path);
+        if let Err(err) = std::fs::remove_file(&part_path) {
+            log::debug!("non-fatal error: {err}");
+        }
         return Err(err);
     }
 

@@ -6,6 +6,13 @@
 //! 5. Measurable Performance Budgets (<1.5s warm, <3.0s cold, <100 MB RSS) + 50% Next-Track Pre-Resolution
 //! 6. Decoder-driven `TargetPlatform × AccountTier` audio format matrix (Android Opus, Desktop AAC-first, iOS AAC-only)
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;

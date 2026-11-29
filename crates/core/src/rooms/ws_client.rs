@@ -76,6 +76,8 @@ impl WsRoomConnection {
     }
 
     pub async fn close(&mut self) {
-        let _ = self.stream.close(None).await;
+        if let Err(err) = self.stream.close(None).await {
+            log::debug!("room websocket close failed: {err}");
+        }
     }
 }

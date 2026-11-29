@@ -85,8 +85,12 @@ impl PlayerScriptFetcher {
 
     /// Invalidates cached `raw_<hash>.js` and `pre_<hash>.js` (e.g. on HTTP 403).
     pub fn invalidate(&self, player_hash: &str) {
-        let _ = fs::remove_file(self.raw_script_path(player_hash));
-        let _ = fs::remove_file(self.preprocessed_script_path(player_hash));
+        if let Err(err) = fs::remove_file(self.raw_script_path(player_hash)) {
+            log::debug!("player_fetch invalidate raw failed: {err}");
+        }
+        if let Err(err) = fs::remove_file(self.preprocessed_script_path(player_hash)) {
+            log::debug!("player_fetch invalidate preprocessed failed: {err}");
+        }
     }
 
     /// Extracts `(player_hash, player_url_path)` matching `/s/player/([0-9a-fA-F]{8,16})/[^"']*base\.js`.
@@ -256,8 +260,12 @@ pub fn evict_old_bundles_in_dir(js_solver_dir: &Path, keep_latest: usize) {
     let mut sorted: Vec<(String, SystemTime)> = by_hash.into_iter().collect();
     sorted.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     for (hash, _) in sorted.into_iter().skip(keep_latest) {
-        let _ = fs::remove_file(js_solver_dir.join(format!("raw_{hash}.js")));
-        let _ = fs::remove_file(js_solver_dir.join(format!("pre_{hash}.js")));
+        if let Err(err) = fs::remove_file(js_solver_dir.join(format!("raw_{hash}.js"))) {
+            log::debug!("player_fetch prune raw failed: {err}");
+        }
+        if let Err(err) = fs::remove_file(js_solver_dir.join(format!("pre_{hash}.js"))) {
+            log::debug!("player_fetch prune preprocessed failed: {err}");
+        }
     }
 }
 

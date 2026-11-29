@@ -381,10 +381,14 @@ fn top_result_card(top_track: Track) -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap_2()
-                        .child(glass_pill_button("Radio", Some(IconKind::Radio), move || {
-                            store::set_autoplay_radio(true);
-                            store::play_track(t_radio.clone());
-                        }))
+                        .child(glass_pill_button(
+                            "Radio",
+                            Some(IconKind::Radio),
+                            move || {
+                                store::set_autoplay_radio(true);
+                                store::play_track(t_radio.clone());
+                            },
+                        ))
                         .child(
                             button()
                                 .accessibility_label("Play top result")

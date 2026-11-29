@@ -21,7 +21,9 @@ use super::LiveUpdate;
 pub(super) fn surface_error(tx: &Sender<LiveUpdate>, context: &str, err: impl Display) {
     let redacted = redact_secrets(&err.to_string());
     log::warn!("{context}: {redacted}");
-    let _ = tx.send(LiveUpdate::StatusBanner(format!("{context}: {redacted}")));
+    let _ignored = tx
+        .send(LiveUpdate::StatusBanner(format!("{context}: {redacted}")))
+        .is_ok();
 }
 
 pub(super) async fn expand_autoplay_for_current(
@@ -44,10 +46,12 @@ pub(super) async fn fetch_and_send_related(
 ) {
     match provider.autoplay_next(&video_id).await {
         Ok(related) => {
-            let _ = tx.send(LiveUpdate::RelatedTracksLoaded {
-                video_id,
-                tracks: related,
-            });
+            let _ignored = tx
+                .send(LiveUpdate::RelatedTracksLoaded {
+                    video_id,
+                    tracks: related,
+                })
+                .is_ok();
         }
         Err(e) => {
             log::debug!("related tracks fetch skipped for {video_id}: {e}");

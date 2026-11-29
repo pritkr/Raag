@@ -25,7 +25,7 @@ impl ArtworkCache {
     pub fn new(data_dir: &Path, mem_entries: usize, max_disk_bytes: u64) -> CoreResult<Self> {
         let dir = data_dir.join("artwork");
         fs::create_dir_all(&dir).map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
-        let cap = NonZeroUsize::new(mem_entries.max(16)).unwrap();
+        let cap = NonZeroUsize::new(mem_entries.max(16)).unwrap_or(NonZeroUsize::MIN);
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(4))
             .build()
@@ -48,17 +48,28 @@ impl ArtworkCache {
 
     pub fn get(&self, url: &str, size: u32) -> Option<Vec<u8>> {
         let key = Self::cache_key(url, size);
-        if let Some(bytes) = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        if let Some(bytes) = self
+            .mem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        {
             return Some(bytes);
         }
         let path = self.dir.join(format!("{key}.img"));
         if let Ok(bytes) = fs::read(&path) {
             if !bytes.is_empty() {
-                self.mem.lock().unwrap_or_else(|e| e.into_inner()).put(key, bytes.clone());
+                self.mem
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .put(key, bytes.clone());
                 return Some(bytes);
             }
             // Corrupt empty file -> self-heal.
-            let _ = fs::remove_file(&path);
+            if let Err(err) = fs::remove_file(&path) {
+                log::debug!("artwork cache failed to remove empty file: {err}");
+            }
         }
         None
     }
@@ -85,15 +96,22 @@ impl ArtworkCache {
             Ok(())
         })();
         if let Err(e) = write_res {
-            let _ = fs::remove_file(&tmp);
+            if let Err(err) = fs::remove_file(&tmp) {
+                log::debug!("artwork cache cleanup failed: {err}");
+            }
             return Err(e);
         }
         if let Err(e) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
+            if let Err(err) = fs::remove_file(&tmp) {
+                log::debug!("artwork cache cleanup failed: {err}");
+            }
             return Err(CoreError::Cache(CacheError::Io(e.to_string())));
         }
 
-        self.mem.lock().unwrap_or_else(|e| e.into_inner()).put(key, bytes);
+        self.mem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put(key, bytes);
         self.evict_disk_if_needed();
         Ok(())
     }
@@ -111,7 +129,9 @@ impl ArtworkCache {
     pub fn clear(&self) -> CoreResult<()> {
         self.mem.lock().unwrap_or_else(|e| e.into_inner()).clear();
         if self.dir.exists() {
-            let _ = fs::remove_dir_all(&self.dir);
+            if let Err(err) = fs::remove_dir_all(&self.dir) {
+                log::debug!("artwork cache clear failed to remove dir: {err}");
+            }
             fs::create_dir_all(&self.dir)
                 .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
         }
@@ -146,8 +166,9 @@ impl ArtworkCache {
         let url_owned = url.to_owned();
         let tid_owned = track_id.to_owned();
         if let Some(palette) = tokio::task::spawn_blocking(move || {
-            this.get(&url_owned, SAMPLE_SIZE)
-                .and_then(|cached| crate::palette::extract_and_cache_from_image_bytes(&tid_owned, &cached))
+            this.get(&url_owned, SAMPLE_SIZE).and_then(|cached| {
+                crate::palette::extract_and_cache_from_image_bytes(&tid_owned, &cached)
+            })
         })
         .await
         .ok()
@@ -176,7 +197,9 @@ impl ArtworkCache {
         let url_owned = url.to_owned();
         let tid_owned = track_id.to_owned();
         tokio::task::spawn_blocking(move || {
-            let _ = this.put(&url_owned, SAMPLE_SIZE, raw.clone());
+            if let Err(err) = this.put(&url_owned, SAMPLE_SIZE, raw.clone()) {
+                log::debug!("artwork cache put failed during palette fetch: {err}");
+            }
             crate::palette::extract_and_cache_from_image_bytes(&tid_owned, &raw)
         })
         .await

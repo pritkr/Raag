@@ -14,19 +14,15 @@ use crate::screens::settings_updater_card::{UpdaterCardProps, settings_updater_c
 use crate::store::{self, AppearancePreset, SettingsSection, ThemeChoice};
 use crate::ui::controls::{
     confirm_destructive, destructive_button, diagnostics_badge, glass_pill_button, labeled_input,
-    secondary_button, set_text_input_focused, setting_switch, setting_switch_with_description,
+    secondary_button, set_text_input_focused, setting_switch,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::text_format::pluralize;
+use crate::ui::text_format::{format_mb, pluralize};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_on_cover, color_player_accent,
-    color_status_ok, cover_gradient_pair, frosted_settings_card, glass_hairline, is_desktop_layout,
+    MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_on_cover, color_player_accent, color_status_ok,
+    cover_gradient_pair, frosted_settings_card, glass_hairline, is_desktop_layout,
     pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
 };
-
-fn format_mb(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-}
 
 fn backend_badge_label(kind: CredentialBackendKind) -> &'static str {
     match kind {
@@ -46,7 +42,11 @@ fn glass_card() -> View {
         .border_color(glass_hairline)
 }
 
-fn setting_info_row(title: &'static str, description: &'static str, value: &'static str) -> impl IntoElement {
+fn setting_info_row(
+    title: &'static str,
+    description: &'static str,
+    value: &'static str,
+) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
@@ -364,30 +364,14 @@ fn playback_section() -> impl IntoElement {
                     || store::player_snapshot().queue.autoplay_radio,
                     store::set_autoplay_radio,
                 ))
-                .child(setting_switch_with_description(
-                    "Smart shuffle",
-                    "Avoid repeating the same artist back-to-back",
-                    || store::settings_snapshot().smart_shuffle,
-                    store::set_smart_shuffle,
-                ))
-                .child(setting_switch_with_description(
-                    "Gapless playback",
-                    "Seamless transitions between album tracks",
-                    || store::settings_snapshot().gapless_playback,
-                    store::set_gapless_playback,
-                ))
-                .child(setting_switch(
-                    "Crossfade songs",
-                    crossfade_enabled,
-                    |on| {
-                        if on {
-                            let cur = store::dsp_config().crossfade_ms;
-                            store::set_crossfade_ms(if cur == 0 { 4_000 } else { cur });
-                        } else {
-                            store::set_crossfade_ms(0);
-                        }
-                    },
-                ))
+                .child(setting_switch("Crossfade songs", crossfade_enabled, |on| {
+                    if on {
+                        let cur = store::dsp_config().crossfade_ms;
+                        store::set_crossfade_ms(if cur == 0 { 4_000 } else { cur });
+                    } else {
+                        store::set_crossfade_ms(0);
+                    }
+                }))
                 .child(
                     view()
                         .test_id("settings-crossfade-length")
@@ -468,11 +452,6 @@ fn playback_section() -> impl IntoElement {
                         ),
                 )
                 .child(setting_switch(
-                    "Crossfade when skipping tracks",
-                    || store::settings_snapshot().crossfade_on_skip,
-                    store::set_crossfade_on_skip,
-                ))
-                .child(setting_switch(
                     "Skip silence at the end of tracks",
                     || store::dsp_config().silence_skip_enabled,
                     store::set_silence_skip,
@@ -497,45 +476,45 @@ fn playback_section() -> impl IntoElement {
                                 .text_color(move || theme().foreground),
                         )
                         .child(
-                            view()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .children(
-                                    [(0.75_f32, "0.75x"), (1.0, "1x"), (1.25, "1.25x"), (1.5, "1.5x")]
-                                        .into_iter()
-                                        .map(|(spd, lbl)| {
-                                            let is_sel = move || {
-                                                (store::playback_speed_config().speed - spd).abs()
-                                                    < 0.03
-                                            };
-                                            button()
-                                                .accessibility_label(lbl)
-                                                .selected(is_sel)
-                                                .min_h(px(34.0))
-                                                .px_3()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded(radius_pill)
-                                                .bg(move || {
-                                                    if is_sel() {
-                                                        sidebar_active_surface()
-                                                    } else {
-                                                        pill_glass_surface()
-                                                    }
-                                                })
-                                                .border_1()
-                                                .border_color(glass_hairline)
-                                                .on_press(move || store::set_playback_speed(spd))
-                                                .child(
-                                                    text(lbl)
-                                                        .text_xs()
-                                                        .tabular_nums()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(move || theme().foreground),
-                                                )
-                                        }),
-                                ),
+                            view().flex_row().flex_wrap().gap_1p5().children(
+                                [
+                                    (0.75_f32, "0.75x"),
+                                    (1.0, "1x"),
+                                    (1.25, "1.25x"),
+                                    (1.5, "1.5x"),
+                                ]
+                                .into_iter()
+                                .map(|(spd, lbl)| {
+                                    let is_sel = move || {
+                                        (store::playback_speed_config().speed - spd).abs() < 0.03
+                                    };
+                                    button()
+                                        .accessibility_label(lbl)
+                                        .selected(is_sel)
+                                        .min_h(px(34.0))
+                                        .px_3()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(radius_pill)
+                                        .bg(move || {
+                                            if is_sel() {
+                                                sidebar_active_surface()
+                                            } else {
+                                                pill_glass_surface()
+                                            }
+                                        })
+                                        .border_1()
+                                        .border_color(glass_hairline)
+                                        .on_press(move || store::set_playback_speed(spd))
+                                        .child(
+                                            text(lbl)
+                                                .text_xs()
+                                                .tabular_nums()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || theme().foreground),
+                                        )
+                                }),
+                            ),
                         ),
                 )
                 .child(setting_switch(
@@ -587,45 +566,41 @@ fn lyrics_section() -> impl IntoElement {
                                 .text_sm()
                                 .text_color(move || theme().foreground),
                         )
-                        .child(
-                            view()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .children(["English", "Hindi", "Spanish", "Japanese"].into_iter().map(
-                                    move |lang| {
-                                        let is_sel = move || {
-                                            store::settings_snapshot().lyrics_target_lang == lang
-                                        };
-                                        button()
-                                            .accessibility_label(lang)
-                                            .selected(is_sel)
-                                            .min_h(px(34.0))
-                                            .px_3()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(radius_pill)
-                                            .bg(move || {
-                                                if is_sel() {
-                                                    sidebar_active_surface()
-                                                } else {
-                                                    pill_glass_surface()
-                                                }
-                                            })
-                                            .border_1()
-                                            .border_color(glass_hairline)
-                                            .on_press(move || {
-                                                store::set_lyrics_target_lang(lang.to_owned())
-                                            })
-                                            .child(
-                                                text(lang)
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().foreground),
-                                            )
-                                    },
-                                )),
-                        ),
+                        .child(view().flex_row().flex_wrap().gap_1p5().children(
+                            ["English", "Hindi", "Spanish", "Japanese"].into_iter().map(
+                                move |lang| {
+                                    let is_sel = move || {
+                                        store::settings_snapshot().lyrics_target_lang == lang
+                                    };
+                                    button()
+                                        .accessibility_label(lang)
+                                        .selected(is_sel)
+                                        .min_h(px(34.0))
+                                        .px_3()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(radius_pill)
+                                        .bg(move || {
+                                            if is_sel() {
+                                                sidebar_active_surface()
+                                            } else {
+                                                pill_glass_surface()
+                                            }
+                                        })
+                                        .border_1()
+                                        .border_color(glass_hairline)
+                                        .on_press(move || {
+                                            store::set_lyrics_target_lang(lang.to_owned())
+                                        })
+                                        .child(
+                                            text(lang)
+                                                .text_xs()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(move || theme().foreground),
+                                        )
+                                },
+                            ),
+                        )),
                 ),
         )
         .child(
@@ -654,14 +629,12 @@ fn lyrics_section() -> impl IntoElement {
                                 .text_color(move || theme().foreground),
                         )
                         .child(
-                            view()
-                                .flex_row()
-                                .gap_1p5()
-                                .children(["Karaoke", "Compact", "Classic"].into_iter().map(
-                                    move |st| {
-                                        let is_sel = move || {
-                                            store::settings_snapshot().lyrics_style == st
-                                        };
+                            view().flex_row().gap_1p5().children(
+                                ["Karaoke", "Compact", "Classic"]
+                                    .into_iter()
+                                    .map(move |st| {
+                                        let is_sel =
+                                            move || store::settings_snapshot().lyrics_style == st;
                                         button()
                                             .accessibility_label(st)
                                             .selected(is_sel)
@@ -688,8 +661,8 @@ fn lyrics_section() -> impl IntoElement {
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .text_color(move || theme().foreground),
                                             )
-                                    },
-                                )),
+                                    }),
+                            ),
                         ),
                 )
                 .child(
@@ -741,44 +714,36 @@ fn lyrics_section() -> impl IntoElement {
                                 .text_sm()
                                 .text_color(move || theme().foreground),
                         )
-                        .child(
-                            view()
-                                .flex_row()
-                                .gap_1p5()
-                                .children(["Regular", "Semibold", "Bold"].into_iter().map(
-                                    move |w| {
-                                        let is_sel = move || {
-                                            store::settings_snapshot().lyrics_line_weight == w
-                                        };
-                                        button()
-                                            .accessibility_label(w)
-                                            .selected(is_sel)
-                                            .min_h(px(34.0))
-                                            .px_3()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(radius_pill)
-                                            .bg(move || {
-                                                if is_sel() {
-                                                    sidebar_active_surface()
-                                                } else {
-                                                    pill_glass_surface()
-                                                }
-                                            })
-                                            .border_1()
-                                            .border_color(glass_hairline)
-                                            .on_press(move || {
-                                                store::set_lyrics_line_weight(w.to_owned())
-                                            })
-                                            .child(
-                                                text(w)
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(move || theme().foreground),
-                                            )
-                                    },
-                                )),
-                        ),
+                        .child(view().flex_row().gap_1p5().children(
+                            ["Regular", "Semibold", "Bold"].into_iter().map(move |w| {
+                                let is_sel =
+                                    move || store::settings_snapshot().lyrics_line_weight == w;
+                                button()
+                                    .accessibility_label(w)
+                                    .selected(is_sel)
+                                    .min_h(px(34.0))
+                                    .px_3()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius_pill)
+                                    .bg(move || {
+                                        if is_sel() {
+                                            sidebar_active_surface()
+                                        } else {
+                                            pill_glass_surface()
+                                        }
+                                    })
+                                    .border_1()
+                                    .border_color(glass_hairline)
+                                    .on_press(move || store::set_lyrics_line_weight(w.to_owned()))
+                                    .child(
+                                        text(w)
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                            }),
+                        )),
                 ),
         )
 }
@@ -1340,52 +1305,43 @@ fn general_section() -> impl IntoElement {
                                 .text_color(move || theme().foreground),
                         )
                         .child(
-                            view()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .children(
-                                    ["Home", "Explore", "Library", "Listen together"]
-                                        .into_iter()
-                                        .map(|scr| {
-                                            let is_sel = move || {
-                                                store::settings_snapshot().startup_screen == scr
-                                            };
-                                            button()
-                                                .accessibility_label(scr)
-                                                .selected(is_sel)
-                                                .min_h(px(34.0))
-                                                .px_3()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded(radius_pill)
-                                                .bg(move || {
-                                                    if is_sel() {
-                                                        sidebar_active_surface()
-                                                    } else {
-                                                        pill_glass_surface()
-                                                    }
-                                                })
-                                                .border_1()
-                                                .border_color(glass_hairline)
-                                                .on_press(move || {
-                                                    store::set_startup_screen(scr.to_owned())
-                                                })
-                                                .child(
-                                                    text(scr)
-                                                        .text_xs()
-                                                        .font_weight(FontWeight::MEDIUM)
-                                                        .text_color(move || theme().foreground),
-                                                )
-                                        }),
-                                ),
+                            view().flex_row().flex_wrap().gap_1p5().children(
+                                ["Home", "Explore", "Library", "Listen together"]
+                                    .into_iter()
+                                    .map(|scr| {
+                                        let is_sel = move || {
+                                            store::settings_snapshot().startup_screen == scr
+                                        };
+                                        button()
+                                            .accessibility_label(scr)
+                                            .selected(is_sel)
+                                            .min_h(px(34.0))
+                                            .px_3()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(radius_pill)
+                                            .bg(move || {
+                                                if is_sel() {
+                                                    sidebar_active_surface()
+                                                } else {
+                                                    pill_glass_surface()
+                                                }
+                                            })
+                                            .border_1()
+                                            .border_color(glass_hairline)
+                                            .on_press(move || {
+                                                store::set_startup_screen(scr.to_owned())
+                                            })
+                                            .child(
+                                                text(scr)
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(move || theme().foreground),
+                                            )
+                                    }),
+                            ),
                         ),
-                )
-                .child(setting_switch(
-                    "Close to system tray (keep playing in background)",
-                    || store::settings_snapshot().close_to_tray,
-                    store::set_close_to_tray,
-                )),
+                ),
         )
         .child(cache_card())
 }
@@ -1462,9 +1418,7 @@ fn stream_diagnostics_card() -> impl IntoElement {
                     move || {
                         let diag = store::po_token_diagnostics();
                         match diag.status {
-                            PoTokenHealthStatus::Healthy => {
-                                SharedString::from("PO Token: Healthy")
-                            }
+                            PoTokenHealthStatus::Healthy => SharedString::from("PO Token: Healthy"),
                             PoTokenHealthStatus::DegradedColdStart => {
                                 SharedString::from("Degraded Fallback")
                             }
@@ -1720,7 +1674,11 @@ pub fn settings_sections() -> impl IntoElement {
 
         let search_box = view()
             .w_full()
-            .min_h(px(if desktop { 38.0 } else { MOBILE_MIN_TOUCH_TARGET }))
+            .min_h(px(if desktop {
+                38.0
+            } else {
+                MOBILE_MIN_TOUCH_TARGET
+            }))
             .flex_row()
             .items_center()
             .gap_2()
@@ -1769,14 +1727,12 @@ pub fn settings_sections() -> impl IntoElement {
                         )
                         .child(search_box)
                         .child(
-                            view()
-                                .gap_1()
-                                .children(
-                                    SettingsSection::all()
-                                        .iter()
-                                        .copied()
-                                        .map(settings_nav_item),
-                                ),
+                            view().gap_1().children(
+                                SettingsSection::all()
+                                    .iter()
+                                    .copied()
+                                    .map(settings_nav_item),
+                            ),
                         ),
                 )
                 // Right column: Selected category heading + translucent glass cards
@@ -1812,43 +1768,39 @@ pub fn settings_sections() -> impl IntoElement {
                         .text_color(move || theme().foreground),
                 )
                 .child(search_box)
-                .child(
-                    view()
-                        .flex_row()
-                        .flex_wrap()
-                        .gap_2()
-                        .children(SettingsSection::all().iter().copied().map(|sec| {
-                            let is_sel = move || store::settings_section() == sec;
-                            button()
-                                .test_id(sec.test_id())
-                                .accessibility_label(sec.label())
-                                .selected(is_sel)
-                                .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                                .px_3p5()
-                                .items_center()
-                                .justify_center()
-                                .rounded(radius_pill)
-                                .bg(move || {
-                                    if is_sel() {
-                                        sidebar_active_surface()
-                                    } else {
-                                        pill_glass_surface()
-                                    }
-                                })
-                                .border_1()
-                                .border_color(glass_hairline)
-                                .on_press(move || {
-                                    store::set_settings_search_query(String::new());
-                                    store::set_settings_section(sec);
-                                })
-                                .child(
-                                    text(sec.label())
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(move || theme().foreground),
-                                )
-                        })),
-                )
+                .child(view().flex_row().flex_wrap().gap_2().children(
+                    SettingsSection::all().iter().copied().map(|sec| {
+                        let is_sel = move || store::settings_section() == sec;
+                        button()
+                            .test_id(sec.test_id())
+                            .accessibility_label(sec.label())
+                            .selected(is_sel)
+                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                            .px_3p5()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius_pill)
+                            .bg(move || {
+                                if is_sel() {
+                                    sidebar_active_surface()
+                                } else {
+                                    pill_glass_surface()
+                                }
+                            })
+                            .border_1()
+                            .border_color(glass_hairline)
+                            .on_press(move || {
+                                store::set_settings_search_query(String::new());
+                                store::set_settings_section(sec);
+                            })
+                            .child(
+                                text(sec.label())
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().foreground),
+                            )
+                    }),
+                ))
                 .when(search_q.trim().is_empty(), move |col| {
                     col.child(
                         text(active_sec.label())

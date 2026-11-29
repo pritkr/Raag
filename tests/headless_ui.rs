@@ -6,6 +6,13 @@
 //!   Home -> Search -> Play -> Mini-Player -> Now Playing -> Pause/Resume/Seek/Next
 //!   -> Synced Lyrics tap-to-seek -> Queue reorder/remove -> Library/Settings SponsorBlock & Clear Cache.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use nsh_engine::{ColorScheme, EngineConfig, Environment, Points, Root, Size};
 use nsh_testing::Headless;
 

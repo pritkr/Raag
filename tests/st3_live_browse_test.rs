@@ -5,6 +5,13 @@
 //! - Search deduplication & categorized search
 //! - AtrTracker watchtime milestone reporting (signed-in only)
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 

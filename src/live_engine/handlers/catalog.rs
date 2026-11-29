@@ -16,18 +16,22 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     match provider.home_with_mood(None).await {
                         Ok((sections, chips)) => {
-                            let _ = tx.send(LiveUpdate::HomeMoodLoaded {
-                                mood: None,
-                                chips,
-                                result: Ok(sections),
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::HomeMoodLoaded {
+                                    mood: None,
+                                    chips,
+                                    result: Ok(sections),
+                                })
+                                .is_ok();
                         }
                         Err(e) => {
-                            let _ = tx.send(LiveUpdate::HomeMoodLoaded {
-                                mood: None,
-                                chips: Vec::new(),
-                                result: Err(e.to_string()),
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::HomeMoodLoaded {
+                                    mood: None,
+                                    chips: Vec::new(),
+                                    result: Err(e.to_string()),
+                                })
+                                .is_ok();
                         }
                     }
                 });
@@ -36,18 +40,22 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     match provider.home_with_mood(params.as_deref()).await {
                         Ok((sections, chips)) => {
-                            let _ = tx.send(LiveUpdate::HomeMoodLoaded {
-                                mood,
-                                chips,
-                                result: Ok(sections),
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::HomeMoodLoaded {
+                                    mood,
+                                    chips,
+                                    result: Ok(sections),
+                                })
+                                .is_ok();
                         }
                         Err(e) => {
-                            let _ = tx.send(LiveUpdate::HomeMoodLoaded {
-                                mood,
-                                chips: Vec::new(),
-                                result: Err(e.to_string()),
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::HomeMoodLoaded {
+                                    mood,
+                                    chips: Vec::new(),
+                                    result: Err(e.to_string()),
+                                })
+                                .is_ok();
                         }
                     }
                 });
@@ -57,7 +65,7 @@ impl AppEngine {
                     let res = CatalogExtProvider::explore(provider.as_ref())
                         .await
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(LiveUpdate::ExplorePageLoaded(res));
+                    let _ignored = tx.send(LiveUpdate::ExplorePageLoaded(res)).is_ok();
                 });
             }
             EngineCommand::LoadMoodPlaylists {
@@ -70,11 +78,13 @@ impl AppEngine {
                         .mood_playlists(&params)
                         .await
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(LiveUpdate::MoodPlaylistsLoaded {
-                        generation,
-                        mood,
-                        result: res,
-                    });
+                    let _ignored = tx
+                        .send(LiveUpdate::MoodPlaylistsLoaded {
+                            generation,
+                            mood,
+                            result: res,
+                        })
+                        .is_ok();
                 });
             }
             EngineCommand::LoadAlbumEntity {
@@ -85,10 +95,12 @@ impl AppEngine {
                     let res = CatalogExtProvider::fetch_album(provider.as_ref(), &browse_id)
                         .await
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(LiveUpdate::AlbumEntityLoaded {
-                        generation,
-                        result: res,
-                    });
+                    let _ignored = tx
+                        .send(LiveUpdate::AlbumEntityLoaded {
+                            generation,
+                            result: res,
+                        })
+                        .is_ok();
                 });
             }
             EngineCommand::LoadArtistEntity {
@@ -99,10 +111,12 @@ impl AppEngine {
                     let res = CatalogExtProvider::fetch_artist(provider.as_ref(), &channel_id)
                         .await
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(LiveUpdate::ArtistEntityLoaded {
-                        generation,
-                        result: res,
-                    });
+                    let _ignored = tx
+                        .send(LiveUpdate::ArtistEntityLoaded {
+                            generation,
+                            result: res,
+                        })
+                        .is_ok();
                 });
             }
             EngineCommand::LoadRelatedTracks { video_id } => {
@@ -118,20 +132,24 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     match provider.search_with_params_and_plays(&query, params).await {
                         Ok((res, plays)) => {
-                            let _ = tx.send(LiveUpdate::SearchLoaded {
-                                generation,
-                                query,
-                                result: Ok(res),
-                                plays,
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::SearchLoaded {
+                                    generation,
+                                    query,
+                                    result: Ok(res),
+                                    plays,
+                                })
+                                .is_ok();
                         }
                         Err(e) => {
-                            let _ = tx.send(LiveUpdate::SearchLoaded {
-                                generation,
-                                query,
-                                result: Err(e.to_string()),
-                                plays: HashMap::new(),
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::SearchLoaded {
+                                    generation,
+                                    query,
+                                    result: Err(e.to_string()),
+                                    plays: HashMap::new(),
+                                })
+                                .is_ok();
                         }
                     }
                 });
@@ -143,10 +161,12 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     match provider.search_suggestions(&prefix).await {
                         Ok(suggestions) => {
-                            let _ = tx.send(LiveUpdate::SearchSuggestionsLoaded {
-                                prefix,
-                                suggestions,
-                            });
+                            let _ignored = tx
+                                .send(LiveUpdate::SearchSuggestionsLoaded {
+                                    prefix,
+                                    suggestions,
+                                })
+                                .is_ok();
                         }
                         Err(e) => {
                             log::debug!("search suggestions skipped for '{prefix}': {e}");
@@ -165,11 +185,13 @@ impl AppEngine {
                         .search_categorized(&query, category, Some(&continuation))
                         .await
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(LiveUpdate::SearchContinuationLoaded {
-                        generation,
-                        query,
-                        result: res,
-                    });
+                    let _ignored = tx
+                        .send(LiveUpdate::SearchContinuationLoaded {
+                            generation,
+                            query,
+                            result: res,
+                        })
+                        .is_ok();
                 });
             }
             EngineCommand::BrowseCollection {
@@ -181,10 +203,12 @@ impl AppEngine {
                         .browse_collection(&browse_id)
                         .await
                         .map_err(|e| e.to_string());
-                    let _ = tx.send(LiveUpdate::CollectionLoaded {
-                        generation,
-                        result: res,
-                    });
+                    let _ignored = tx
+                        .send(LiveUpdate::CollectionLoaded {
+                            generation,
+                            result: res,
+                        })
+                        .is_ok();
                 });
             }
             _ => unreachable!("non-catalog command routed to dispatch_catalog"),

@@ -59,14 +59,24 @@ impl ChunkCache {
     ) -> CoreResult<Option<(Vec<u8>, u64)>> {
         let now = unix_secs();
         let Some((expected_len, total_len, expected_sha)) =
-            self.db.transient().get_chunk_meta(video_id, itag, chunk_index, now)?
+            self.db
+                .transient()
+                .get_chunk_meta(video_id, itag, chunk_index, now)?
         else {
             return Ok(None);
         };
 
         let path = self.chunk_path(video_id, itag, chunk_index);
         let Ok(bytes) = fs::read(&path) else {
-            let _ = self.db.transient().delete_chunk_meta(video_id, itag, chunk_index);
+            if let Err(err) = self
+                .db
+                .transient()
+                .delete_chunk_meta(video_id, itag, chunk_index)
+            {
+                log::warn!(
+                    "failed to prune missing chunk metadata ({video_id}:{itag}:{chunk_index}): {err}"
+                );
+            }
             return Ok(None);
         };
 
@@ -75,8 +85,16 @@ impl ChunkCache {
             log::warn!(
                 "corrupt chunk detected ({video_id} itag={itag} idx={chunk_index}); self-healing"
             );
-            let _ = fs::remove_file(&path);
-            let _ = self.db.transient().delete_chunk_meta(video_id, itag, chunk_index);
+            if let Err(err) = fs::remove_file(&path) {
+                log::warn!("failed to remove corrupt chunk file: {err}");
+            }
+            if let Err(err) = self
+                .db
+                .transient()
+                .delete_chunk_meta(video_id, itag, chunk_index)
+            {
+                log::warn!("failed to delete corrupt chunk metadata: {err}");
+            }
             return Ok(None);
         }
 
@@ -115,11 +133,15 @@ impl ChunkCache {
             Ok(())
         })();
         if let Err(e) = write_res {
-            let _ = fs::remove_file(&tmp);
+            if let Err(err) = fs::remove_file(&tmp) {
+                log::debug!("chunk cache cleanup failed: {err}");
+            }
             return Err(e);
         }
         if let Err(e) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
+            if let Err(err) = fs::remove_file(&tmp) {
+                log::debug!("chunk cache cleanup failed: {err}");
+            }
             return Err(CoreError::Cache(CacheError::Io(e.to_string())));
         }
 
@@ -176,15 +198,23 @@ impl ChunkCache {
         let count = victims.len();
         for (vid, itag, idx) in victims {
             let path = self.chunk_path(&vid, itag, idx);
-            let _ = fs::remove_file(&path);
-            let _ = self.db.transient().delete_chunk_meta(&vid, itag, idx);
+            if let Err(err) = fs::remove_file(&path)
+                && err.kind() != std::io::ErrorKind::NotFound
+            {
+                log::warn!("failed to evict chunk file ({vid}:{itag}:{idx}): {err}");
+            }
+            if let Err(err) = self.db.transient().delete_chunk_meta(&vid, itag, idx) {
+                log::warn!("failed to delete evicted chunk metadata ({vid}:{itag}:{idx}): {err}");
+            }
         }
         Ok(count)
     }
 
     pub fn clear_all(&self) -> CoreResult<()> {
         if self.root.exists() {
-            let _ = fs::remove_dir_all(&self.root);
+            if let Err(err) = fs::remove_dir_all(&self.root) {
+                log::warn!("failed to remove chunk cache directory: {err}");
+            }
             fs::create_dir_all(&self.root)
                 .map_err(|e| CoreError::Cache(CacheError::Io(e.to_string())))?;
         }

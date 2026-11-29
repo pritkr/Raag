@@ -22,7 +22,9 @@ pub fn ensure_downloads_dir(data_dir: &Path) -> std::io::Result<PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        if let Err(err) = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)) {
+            log::debug!("non-fatal error: {err}");
+        }
     }
     Ok(dir)
 }
@@ -236,7 +238,9 @@ impl AuthStore for DesktopAuthStore {
         match self.vault.set_secret(&json) {
             Ok(()) => {
                 // Remove any stale fallback file so old credentials cannot resurrect.
-                let _ = self.fallback.clear_session();
+                if let Err(err) = self.fallback.clear_session() {
+                    log::debug!("non-fatal error: {err}");
+                }
                 self.set_backend(CredentialBackendKind::OsKeyring);
                 Ok(())
             }
@@ -379,7 +383,7 @@ impl SystemMediaControlsBridge {
     }
 
     pub fn inject_command(&self, cmd: MediaCommand) {
-        let _ = self.cmd_tx.send(cmd);
+        let _ignored = self.cmd_tx.send(cmd).is_ok();
     }
 
     pub fn take_command_receiver(&self) -> Option<UnboundedReceiver<MediaCommand>> {
@@ -474,7 +478,7 @@ impl SystemMediaControlsBridge {
                         _ => None,
                     };
                     if let Some(cmd) = mapped {
-                        let _ = tx.send(cmd);
+                        let _ignored = tx.send(cmd).is_ok();
                     }
                 }) {
                     log::warn!("failed to attach desktop media controls: {e:?}");
@@ -518,13 +522,15 @@ impl SystemMediaControlsBridge {
         if let Ok(mut guard) = self.controls.lock()
             && let Some(controls) = guard.as_mut()
         {
-            let _ = controls.set_metadata(MediaMetadata {
+            if let Err(err) = controls.set_metadata(MediaMetadata {
                 title: Some(&meta.title),
                 artist: Some(&meta.artist),
                 album: meta.album.as_deref(),
                 cover_url: resolved_cover.as_deref(),
                 duration,
-            });
+            }) {
+                log::debug!("non-fatal error: {err}");
+            }
         }
     }
 
@@ -560,7 +566,9 @@ impl SystemMediaControlsBridge {
         if let Ok(mut guard) = self.controls.lock()
             && let Some(controls) = guard.as_mut()
         {
-            let _ = controls.set_playback(playback);
+            if let Err(err) = controls.set_playback(playback) {
+                log::debug!("non-fatal error: {err}");
+            }
         }
     }
 

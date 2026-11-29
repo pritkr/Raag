@@ -40,8 +40,8 @@ pub fn set_tab(tab: AppTab) {
 }
 
 pub fn can_go_back() -> bool {
-    let has_entity_or_col = catalog_signal()
-        .with(|c| c.can_go_back_entity() || c.selected_collection.is_some());
+    let has_entity_or_col =
+        catalog_signal().with(|c| c.can_go_back_entity() || c.selected_collection.is_some());
     ui_signal().with(|u| u.can_go_back(has_entity_or_col))
 }
 
@@ -401,8 +401,9 @@ pub fn start_tv_oauth() {
         settings_signal().update(|s| {
             s.tv_oauth_user_code = Some("RAAG-DEMO".to_owned());
             s.tv_oauth_expires_in_secs = 300;
-            s.tv_oauth_status =
-                Some("Fixture preview — live device-code polling runs outside --fixture mode".to_owned());
+            s.tv_oauth_status = Some(
+                "Fixture preview — live device-code polling runs outside --fixture mode".to_owned(),
+            );
         });
         set_status_banner("Fixture preview: TV OAuth device-code UI ready");
     } else {
@@ -425,9 +426,7 @@ pub fn cancel_tv_oauth() {
 
 pub fn launch_android_webview_sign_in() {
     if is_fixture_mode() {
-        set_status_banner(
-            "Fixture preview — Android WebView sign-in launches on Android devices",
-        );
+        set_status_banner("Fixture preview — Android WebView sign-in launches on Android devices");
     } else {
         live_engine::dispatch(EngineCommand::LaunchAndroidWebViewSignIn);
     }

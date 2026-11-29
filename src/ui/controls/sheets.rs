@@ -378,10 +378,7 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .style_when(
-                    || !is_desktop_layout(),
-                    |s| s.justify_end().p_2(),
-                )
+                .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
                 .child(modal_panel_container(
                     "Add to Playlist",
                     track.title.clone(),

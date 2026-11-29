@@ -52,8 +52,10 @@ pub fn cache_artwork_bytes(data: &[u8], cache: Option<&ArtworkCache>) -> Option<
 
     if let Some(artwork_cache) = cache {
         let key = local_art_cache_key(&art_hash);
-        if artwork_cache.get(&key, 0).is_none() {
-            let _ = artwork_cache.put(&key, 0, data.to_vec());
+        if artwork_cache.get(&key, 0).is_none()
+            && let Err(err) = artwork_cache.put(&key, 0, data.to_vec())
+        {
+            log::debug!("failed to cache local artwork {art_hash}: {err}");
         }
     }
 

@@ -165,7 +165,7 @@ impl InnerTubeMutations for InnerTubeClient {
         }
 
         if status == 401 {
-            let _ = self.sign_out_if_epoch(req_epoch);
+            let _revoked = self.sign_out_if_epoch(req_epoch);
             return Err(MutationError::Http {
                 status: 401,
                 message: "session revoked".to_owned(),
@@ -528,7 +528,7 @@ async fn run_worker(
                     err @ (MutationError::Http { status: 401, .. }
                     | MutationError::NotAuthenticated),
                 ) => {
-                    let _ = client.sign_out_if_epoch(req_epoch);
+                    let _revoked = client.sign_out_if_epoch(req_epoch);
                     if client.current_session().is_none() {
                         bus.publish(AppEvent::AuthStateChanged {
                             signed_in: false,

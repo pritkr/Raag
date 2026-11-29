@@ -184,9 +184,12 @@ impl LanCastRelay {
                             let svc = service_fn(move |req| {
                                 handle_relay_request(req, peer_addr, Arc::clone(&state))
                             });
-                            let _ = hyper::server::conn::http1::Builder::new()
+                            if let Err(err) = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(io, svc)
-                                .await;
+                                .await
+                            {
+                                log::debug!("lan relay connection ended: {err}");
+                            }
                         });
                     }
                 }
@@ -228,8 +231,10 @@ impl LanCastRelay {
     }
 
     pub fn shutdown(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown_tx.take()
+            && tx.send(()).is_err()
+        {
+            log::debug!("lan relay task already stopped before shutdown signal");
         }
     }
 }
@@ -251,10 +256,10 @@ async fn handle_relay_request(
     }
 
     if *req.method() != Method::GET && *req.method() != Method::HEAD {
-        return Ok(Response::builder()
-            .status(StatusCode::METHOD_NOT_ALLOWED)
-            .body(Full::new(Bytes::new()))
-            .unwrap());
+        return Ok(finalize_relay_response(
+            Response::builder().status(StatusCode::METHOD_NOT_ALLOWED),
+            Full::new(Bytes::new()),
+        ));
     }
 
     // Gate 2 & 3: Path `/cast/<64-hex-token>/<video_id>.<ext>` + constant-time token check
@@ -274,10 +279,10 @@ async fn handle_relay_request(
         .map(|(id, _)| id)
         .unwrap_or(file_part);
     if !validate_cast_video_id(video_id) {
-        return Ok(Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .body(Full::new(Bytes::from_static(b"invalid video id")))
-            .unwrap());
+        return Ok(finalize_relay_response(
+            Response::builder().status(StatusCode::BAD_REQUEST),
+            Full::new(Bytes::from_static(b"invalid video id")),
+        ));
     }
 
     // Gate 4: Forward Range/HEAD/GET internally to 127.0.0.1 LoopbackProxy
@@ -301,10 +306,10 @@ async fn handle_relay_request(
     let upstream_resp = match upstream_req.send().await {
         Ok(r) => r,
         Err(_) => {
-            return Ok(Response::builder()
-                .status(StatusCode::BAD_GATEWAY)
-                .body(Full::new(Bytes::from_static(b"loopback proxy unavailable")))
-                .unwrap());
+            return Ok(finalize_relay_response(
+                Response::builder().status(StatusCode::BAD_GATEWAY),
+                Full::new(Bytes::from_static(b"loopback proxy unavailable")),
+            ));
         }
     };
 
@@ -344,14 +349,29 @@ async fn handle_relay_request(
         upstream_resp.bytes().await.unwrap_or_default()
     };
 
-    let _ = req.into_body().collect().await;
-    Ok(builder.body(Full::new(body_bytes)).unwrap())
+    if let Err(err) = req.into_body().collect().await {
+        log::debug!("lan relay request body drain ended early: {err}");
+    }
+    Ok(finalize_relay_response(builder, Full::new(body_bytes)))
+}
+
+fn finalize_relay_response(
+    builder: hyper::http::response::Builder,
+    body: Full<Bytes>,
+) -> Response<Full<Bytes>> {
+    builder.body(body).unwrap_or_else(|err| {
+        log::warn!("failed to construct lan relay response: {err}");
+        let mut resp = Response::new(Full::new(Bytes::from_static(b"internal relay error")));
+        *resp.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+        resp
+    })
 }
 
 fn forbidden(msg: &'static str) -> Response<Full<Bytes>> {
-    Response::builder()
-        .status(StatusCode::FORBIDDEN)
-        .header(CACHE_CONTROL, "no-store")
-        .body(Full::new(Bytes::from_static(msg.as_bytes())))
-        .unwrap()
+    finalize_relay_response(
+        Response::builder()
+            .status(StatusCode::FORBIDDEN)
+            .header(CACHE_CONTROL, "no-store"),
+        Full::new(Bytes::from_static(msg.as_bytes())),
+    )
 }

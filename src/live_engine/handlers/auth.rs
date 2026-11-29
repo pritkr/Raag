@@ -50,7 +50,9 @@ impl AppEngine {
                                 if !profile.account_name.is_empty() {
                                     probed_name = Some(profile.account_name.clone());
                                 }
-                                let _ = tx.send(LiveUpdate::AccountProfileUpdated(Some(profile)));
+                                let _ignored = tx
+                                    .send(LiveUpdate::AccountProfileUpdated(Some(profile)))
+                                    .is_ok();
                             }
                             if auth_gen.load(Ordering::SeqCst) != my_gen {
                                 return;
@@ -60,14 +62,16 @@ impl AppEngine {
                                 account_name: probed_name,
                             });
                             let status = platform_auth_status(provider.current_session().as_ref());
-                            let _ = tx.send(LiveUpdate::AuthStatus(status));
-                            let _ = tx.send(LiveUpdate::AuthUpdated {
-                                signed_in: true,
-                                banner: "Signed in securely (stored in OS Keystore)".into(),
-                            });
+                            let _ignored = tx.send(LiveUpdate::AuthStatus(status)).is_ok();
+                            let _ignored = tx
+                                .send(LiveUpdate::AuthUpdated {
+                                    signed_in: true,
+                                    banner: "Signed in securely (stored in OS Keystore)".into(),
+                                })
+                                .is_ok();
                             let snap = provider.refresh_and_cache_library_snapshot().await;
                             if auth_gen.load(Ordering::SeqCst) == my_gen {
-                                let _ = tx.send(LiveUpdate::LibraryLoaded(snap));
+                                let _ignored = tx.send(LiveUpdate::LibraryLoaded(snap)).is_ok();
                             }
                         }
                         Err(e) => {
@@ -97,25 +101,33 @@ impl AppEngine {
                     }
                     let tv_vault =
                         EncryptedSecretFile::new(&data_dir, TV_OAUTH_TOKEN_FILE, TV_OAUTH_KEY_FILE);
-                    let _ = tv_vault.clear();
+                    if let Err(err) = tv_vault.clear() {
+                        log::debug!("non-fatal error: {err}");
+                    }
 
                     if auth_gen.load(Ordering::SeqCst) != my_gen {
                         return;
                     }
-                    let _ = cache.evict_metadata(LIBRARY_SNAPSHOT_METADATA_KEY);
+                    if let Err(err) = cache.evict_metadata(LIBRARY_SNAPSHOT_METADATA_KEY) {
+                        log::debug!("non-fatal error: {err}");
+                    }
                     explicit_sign_out_pending.fetch_add(1, Ordering::SeqCst);
                     bus.publish(AppEvent::AuthStateChanged {
                         signed_in: false,
                         account_name: None,
                     });
                     let status = platform_auth_status(provider.current_session().as_ref());
-                    let _ = tx.send(LiveUpdate::AccountProfileUpdated(None));
-                    let _ = tx.send(LiveUpdate::AuthStatus(status));
-                    let _ = tx.send(LiveUpdate::AuthUpdated {
-                        signed_in: false,
-                        banner: "Signed out — running in anonymous mode".into(),
-                    });
-                    let _ = tx.send(LiveUpdate::LibraryLoaded(LibrarySnapshot::default()));
+                    let _ignored = tx.send(LiveUpdate::AccountProfileUpdated(None)).is_ok();
+                    let _ignored = tx.send(LiveUpdate::AuthStatus(status)).is_ok();
+                    let _ignored = tx
+                        .send(LiveUpdate::AuthUpdated {
+                            signed_in: false,
+                            banner: "Signed out — running in anonymous mode".into(),
+                        })
+                        .is_ok();
+                    let _ignored = tx
+                        .send(LiveUpdate::LibraryLoaded(LibrarySnapshot::default()))
+                        .is_ok();
                 });
             }
             EngineCommand::StartTvOAuth => {
@@ -128,36 +140,36 @@ impl AppEngine {
                 {
                     let mut guard = cancel_slot.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(prev) = guard.replace(cancel_tx) {
-                        let _ = prev.send(true);
+                        let _ignored = prev.send(true).is_ok();
                     }
                 }
                 self.rt.spawn(async move {
                     let client = match TvOAuthClient::new(TvOAuthConfig::from_env_or_default()) {
                         Ok(c) => c,
                         Err(err) => {
-                            let _ = tx.send(LiveUpdate::TvOAuthCompleted {
+                            let _ignored = tx.send(LiveUpdate::TvOAuthCompleted {
                                 ok: false,
                                 message: format!(
                                     "TV OAuth client init failed: {}",
                                     redact_oauth_secrets(&err.to_string())
                                 ),
-                            });
+                            }).is_ok();
                             return;
                         }
                     };
-                    let _ = tx.send(LiveUpdate::TvOAuthStatus(
+                    let _ignored = tx.send(LiveUpdate::TvOAuthStatus(
                         "Contacting Google OAuth device endpoint…".into(),
-                    ));
+                    )).is_ok();
                     match client.request_device_code().await {
                         Ok(dc) => {
-                            let _ = tx.send(LiveUpdate::TvOAuthDeviceCode {
+                            let _ignored = tx.send(LiveUpdate::TvOAuthDeviceCode {
                                 user_code: dc.user_code.clone(),
                                 verification_url: dc.verification_url.clone(),
                                 expires_in_secs: dc.expires_in,
-                            });
-                            let _ = tx.send(LiveUpdate::TvOAuthStatus(
+                            }).is_ok();
+                            let _ignored = tx.send(LiveUpdate::TvOAuthStatus(
                                 "Waiting for approval at google.com/device…".into(),
-                            ));
+                            )).is_ok();
                             match client
                                 .poll_for_token(
                                     &dc.device_code,
@@ -194,28 +206,28 @@ impl AppEngine {
                                     } else {
                                         "Google TV device authorization approved for this session (could not persist to disk)."
                                     };
-                                    let _ = tx.send(LiveUpdate::TvOAuthCompleted {
+                                    let _ignored = tx.send(LiveUpdate::TvOAuthCompleted {
                                         ok: true,
                                         message: msg.into(),
-                                    });
+                                    }).is_ok();
                                 }
                                 Err(err) => {
                                     let msg = redact_oauth_secrets(&err.to_string());
-                                    let _ = tx.send(LiveUpdate::TvOAuthCompleted {
+                                    let _ignored = tx.send(LiveUpdate::TvOAuthCompleted {
                                         ok: false,
                                         message: format!("TV OAuth ended: {msg}"),
-                                    });
+                                    }).is_ok();
                                 }
                             }
                         }
                         Err(err) => {
-                            let _ = tx.send(LiveUpdate::TvOAuthCompleted {
+                            let _ignored = tx.send(LiveUpdate::TvOAuthCompleted {
                                 ok: false,
                                 message: format!(
                                     "Device code request failed: {}",
                                     redact_oauth_secrets(&err.to_string())
                                 ),
-                            });
+                            }).is_ok();
                         }
                     }
                     let mut guard = cancel_slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -228,22 +240,25 @@ impl AppEngine {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 if let Some(cancel_tx) = guard.take() {
-                    let _ = cancel_tx.send(true);
+                    let _ignored = cancel_tx.send(true).is_ok();
                 }
             }
             EngineCommand::LaunchAndroidWebViewSignIn => {
                 #[cfg(target_os = "android")]
                 {
                     self.android_bridge.launch_sign_in_webview();
-                    let _ = self.tx.send(LiveUpdate::StatusBanner(
-                        "Opened YouTube Music sign-in WebView".into(),
-                    ));
+                    let _ignored = self
+                        .tx
+                        .send(LiveUpdate::StatusBanner(
+                            "Opened YouTube Music sign-in WebView".into(),
+                        ))
+                        .is_ok();
                 }
                 #[cfg(not(target_os = "android"))]
                 {
-                    let _ = self.tx.send(LiveUpdate::StatusBanner(
+                    let _ignored = self.tx.send(LiveUpdate::StatusBanner(
                         "Embedded WebView sign-in is Android-only — use TV OAuth or Paste Cookies on desktop".into(),
-                    ));
+                    )).is_ok();
                 }
             }
             EngineCommand::RefreshRemoteConfig => {
@@ -256,9 +271,13 @@ impl AppEngine {
                         Ok(None) => {}
                         Err(e) => surface_error(&tx, "Remote config sync warning", &e),
                     }
-                    let _ = rc.sync_solver_manifest(true).await;
+                    if let Err(err) = rc.sync_solver_manifest(true).await {
+                        log::debug!("non-fatal error: {err}");
+                    }
                     provider.warm_player_solver().await;
-                    let _ = tx.send(LiveUpdate::RemoteConfigUpdated(rc.status()));
+                    let _ignored = tx
+                        .send(LiveUpdate::RemoteConfigUpdated(rc.status()))
+                        .is_ok();
                 });
             }
             EngineCommand::ClearCaches => {
@@ -273,7 +292,7 @@ impl AppEngine {
                         surface_error(&tx, "Metadata cache clear failed", &e);
                     }
                     let stats = cache.stats().unwrap_or_default();
-                    let _ = tx.send(LiveUpdate::CacheStatsUpdated(stats));
+                    let _ignored = tx.send(LiveUpdate::CacheStatsUpdated(stats)).is_ok();
                 });
             }
             EngineCommand::PersistSettings {
@@ -298,7 +317,7 @@ impl AppEngine {
                     .unwrap_or_else(|e| e.into_inner());
                 if !enable_bridge {
                     if let Some(stop_tx) = guard.take() {
-                        let _ = stop_tx.send(true);
+                        let _ignored = stop_tx.send(true).is_ok();
                     }
                 } else if guard.is_none() {
                     let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
@@ -368,10 +387,13 @@ impl AppEngine {
 
     fn enqueue_mutation(&self, cmd: MutationCommand) {
         if let Err(e) = self.mutations.enqueue(cmd.clone()) {
-            let _ = self.tx.send(LiveUpdate::MutationFailed {
-                command: cmd,
-                reason: e.to_string(),
-            });
+            let _ignored = self
+                .tx
+                .send(LiveUpdate::MutationFailed {
+                    command: cmd,
+                    reason: e.to_string(),
+                })
+                .is_ok();
         }
     }
 }
@@ -417,15 +439,21 @@ async fn run_stream_deck_bridge(
 
                     let (status_line, body) = match (method, path) {
                         ("POST", "/play-pause") => {
-                            let _ = ctrl.toggle_play_pause().await;
+                            if let Err(err) = ctrl.toggle_play_pause().await {
+                                log::debug!("non-fatal error: {err}");
+                            }
                             ("HTTP/1.1 200 OK", serde_json::json!({"ok": true, "action": "play-pause"}).to_string())
                         }
                         ("POST", "/next") => {
-                            let _ = ctrl.next().await;
+                            if let Err(err) = ctrl.next().await {
+                                log::debug!("non-fatal error: {err}");
+                            }
                             ("HTTP/1.1 200 OK", serde_json::json!({"ok": true, "action": "next"}).to_string())
                         }
                         ("POST", "/previous") => {
-                            let _ = ctrl.previous().await;
+                            if let Err(err) = ctrl.previous().await {
+                                log::debug!("non-fatal error: {err}");
+                            }
                             ("HTTP/1.1 200 OK", serde_json::json!({"ok": true, "action": "previous"}).to_string())
                         }
                         ("GET", "/status") | ("GET", "/") => {
@@ -455,7 +483,9 @@ async fn run_stream_deck_bridge(
                         "{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
                     );
-                    let _ = stream.write_all(response.as_bytes()).await;
+                    if let Err(err) = stream.write_all(response.as_bytes()).await {
+                        log::debug!("non-fatal error: {err}");
+                    }
                 });
             }
         }

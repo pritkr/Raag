@@ -61,7 +61,9 @@ impl AccountProfileProbe {
         if let Some(mut session) = client.current_session() {
             if !session.is_premium {
                 session.is_premium = true;
-                let _ = client.sign_in(session);
+                if let Err(err) = client.sign_in(session) {
+                    log::warn!("failed to persist premium upgrade on session: {err}");
+                }
             }
             client.set_premium_account(true);
             return true;

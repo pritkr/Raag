@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 #[cfg(target_os = "android")]
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use resonance_contract::{
@@ -48,12 +48,14 @@ pub fn ensure_downloads_dir(data_dir: &Path) -> std::io::Result<PathBuf> {
     let dir = data_dir.join("downloads");
     std::fs::create_dir_all(&dir)?;
     let nomedia = dir.join(".nomedia");
-    if !nomedia.exists() {
-        let _ = std::fs::OpenOptions::new()
+    if !nomedia.exists()
+        && let Err(err) = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(&nomedia);
+            .open(&nomedia)
+    {
+        log::debug!("failed to create .nomedia marker: {err}");
     }
     Ok(dir)
 }
@@ -726,7 +728,7 @@ impl AndroidMediaBridge {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            let _ = tx.send(cmd);
+            let _sent = tx.send(cmd).is_ok();
         }
     }
 
@@ -736,7 +738,7 @@ impl AndroidMediaBridge {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            let _ = tx.send(event);
+            let _sent = tx.send(event).is_ok();
         }
     }
 
@@ -746,7 +748,7 @@ impl AndroidMediaBridge {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            let _ = tx.send(cookie_header);
+            let _sent = tx.send(cookie_header).is_ok();
         }
     }
 
@@ -1013,7 +1015,9 @@ impl AuthStore for AndroidKeystoreAuthStore {
         match self.invoker.keystore_write(ANDROID_KEYSTORE_KEY, &json) {
             Ok(true) => {
                 // Remove any stale fallback file so old credentials cannot resurrect.
-                let _ = self.fallback.clear_session();
+                if let Err(err) = self.fallback.clear_session() {
+                    log::debug!("failed to clear fallback session after keystore write: {err}");
+                }
                 self.set_backend(CredentialBackendKind::OsKeyring);
                 Ok(())
             }
@@ -1075,7 +1079,7 @@ pub fn handle_inbound_back_pressed() -> bool {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
     {
-        let _ = tx.send(());
+        let _sent = tx.send(()).is_ok();
     }
     can_pop
 }

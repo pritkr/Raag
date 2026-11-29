@@ -55,9 +55,9 @@ impl AppEngine {
             EngineCommand::LeaveRoom => {
                 let mut guard = self.room_tx.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(tx) = guard.take() {
-                    let _ = tx.send(RoomTaskCmd::Leave);
+                    let _ignored = tx.send(RoomTaskCmd::Leave).is_ok();
                 }
-                let _ = self.tx.send(LiveUpdate::RoomSnapshotUpdated(None));
+                let _ignored = self.tx.send(LiveUpdate::RoomSnapshotUpdated(None)).is_ok();
             }
             EngineCommand::VoteSkipRoom => {
                 self.send_room_cmd(RoomTaskCmd::VoteSkip);
@@ -78,7 +78,7 @@ impl AppEngine {
     fn send_room_cmd(&self, cmd: RoomTaskCmd) {
         let guard = self.room_tx.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(tx) = guard.as_ref() {
-            let _ = tx.send(cmd);
+            let _ignored = tx.send(cmd).is_ok();
         }
     }
 
@@ -86,7 +86,7 @@ impl AppEngine {
         {
             let mut guard = self.room_tx.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(prev) = guard.take() {
-                let _ = prev.send(RoomTaskCmd::Leave);
+                let _ignored = prev.send(RoomTaskCmd::Leave).is_ok();
             }
             let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<RoomTaskCmd>();
             *guard = Some(cmd_tx);
@@ -112,7 +112,7 @@ impl AppEngine {
                     {
                         Ok(r) => r,
                         Err(e) => {
-                            let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(None));
+                            let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(None)).is_ok();
                             surface_error(&ui_tx, "Room creation failed", &e);
                             return;
                         }
@@ -126,7 +126,7 @@ impl AppEngine {
                     {
                         Ok(r) => r,
                         Err(e) => {
-                            let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(None));
+                            let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(None)).is_ok();
                             surface_error(&ui_tx, "Couldn't join room", &e);
                             return;
                         }
@@ -134,12 +134,12 @@ impl AppEngine {
                 };
 
                 let snap = room.snapshot();
-                let _ = ui_tx.send(LiveUpdate::StatusBanner(format!(
+                let _ignored = ui_tx.send(LiveUpdate::StatusBanner(format!(
                     "Connected to room {} ({})",
                     snap.room_code,
                     snap.transport.label()
-                )));
-                let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(snap)));
+                ))).is_ok();
+                let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(snap))).is_ok();
 
                 let mut bus_rx = bus.subscribe();
                 let mut ping_interval = tokio::time::interval(Duration::from_secs(10));
@@ -151,18 +151,20 @@ impl AppEngine {
                         Some(rcmd) = cmd_rx.recv() => {
                             match rcmd {
                                 RoomTaskCmd::Leave => {
-                                    let _ = room.leave().await;
-                                    let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(None));
+                                    if let Err(err) = room.leave().await {
+                                        log::debug!("non-fatal error: {err}");
+                                    }
+                                    let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(None)).is_ok();
                                     break;
                                 }
                                 RoomTaskCmd::VoteSkip => {
                                     match room.cast_vote_skip().await {
                                         Ok(resp) => {
-                                            let _ = ui_tx.send(LiveUpdate::RoomVoteSkipUpdated {
+                                            let _ignored = ui_tx.send(LiveUpdate::RoomVoteSkipUpdated {
                                                 votes: resp.votes,
                                                 threshold: resp.threshold,
                                                 skipped: resp.skipped,
-                                            });
+                                            }).is_ok();
                                             if resp.skipped && room.snapshot().role == RoomRole::Host {
                                                 if let Err(e) = controller.next().await {
                                                     surface_error(&ui_tx, "Room skip failed", &e);
@@ -173,13 +175,13 @@ impl AppEngine {
                                     }
                                 }
                                 RoomTaskCmd::SendReaction(emoji) => {
-                                    let _ = ui_tx.send(LiveUpdate::RoomReactionReceived(emoji));
+                                    let _ignored = ui_tx.send(LiveUpdate::RoomReactionReceived(emoji)).is_ok();
                                 }
                                 RoomTaskCmd::KickParticipant(peer_id) => {
                                     if let Err(e) = room.kick_participant(&peer_id).await {
                                         surface_error(&ui_tx, "Kick failed", &e);
                                     } else {
-                                        let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(room.snapshot())));
+                                        let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(room.snapshot()))).is_ok();
                                     }
                                 }
                                 RoomTaskCmd::TransferHost(new_host_peer_id) => {
@@ -191,7 +193,9 @@ impl AppEngine {
                         }
                         _ = ping_interval.tick() => {
                             let now_ms = unix_secs().saturating_mul(1000);
-                            let _ = room.send_clock_ping(now_ms).await;
+                            if let Err(err) = room.send_clock_ping(now_ms).await {
+                                log::debug!("non-fatal error: {err}");
+                            }
                         }
                         Ok(ev) = bus_rx.recv() => {
                             if let AppEvent::PlayerUpdated(player_snap) = ev
@@ -218,8 +222,10 @@ impl AppEngine {
                                     anchor_position_ms: player_snap.position_ms,
                                     anchor_server_ms: unix_secs().saturating_mul(1000),
                                 };
-                                let _ = room.host_sync_state(auth_state).await;
-                                let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(room.snapshot())));
+                                if let Err(err) = room.host_sync_state(auth_state).await {
+                                    log::debug!("non-fatal error: {err}");
+                                }
+                                let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(room.snapshot()))).is_ok();
                             }
                         }
                         res = room.recv_next(unix_secs().saturating_mul(1000)) => {
@@ -251,18 +257,24 @@ impl AppEngine {
                                             }
                                         }
                                         if snap.playback.is_playing && !local_snap.state.is_playing() {
-                                            let _ = controller.resume().await;
+                                            if let Err(err) = controller.resume().await {
+                                                log::debug!("non-fatal error: {err}");
+                                            }
                                         } else if !snap.playback.is_playing && local_snap.state.is_playing() {
-                                            let _ = controller.pause().await;
+                                            if let Err(err) = controller.pause().await {
+                                                log::debug!("non-fatal error: {err}");
+                                            }
                                         }
                                         let now_ms = unix_secs().saturating_mul(1000);
                                         if let ThreeZoneDriftAction::HardSeek(target_ms) =
                                             room.evaluate_guest_drift_three_zone(local_snap.position_ms, now_ms, false)
                                         {
-                                            let _ = controller.seek_ms(target_ms).await;
+                                            if let Err(err) = controller.seek_ms(target_ms).await {
+                                                log::debug!("non-fatal error: {err}");
+                                            }
                                         }
                                     }
-                                    let _ = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(snap)));
+                                    let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(snap))).is_ok();
                                 }
                                 Ok(None) => break,
                                 Err(e) => {
@@ -294,10 +306,10 @@ impl AppEngine {
                 }
                 self.rt.spawn(async move {
                     let initial = rx.borrow().clone();
-                    let _ = tx.send(LiveUpdate::CastDevicesUpdated(initial));
+                    let _ignored = tx.send(LiveUpdate::CastDevicesUpdated(initial)).is_ok();
                     while rx.changed().await.is_ok() {
                         let list = rx.borrow().clone();
-                        let _ = tx.send(LiveUpdate::CastDevicesUpdated(list));
+                        let _ignored = tx.send(LiveUpdate::CastDevicesUpdated(list)).is_ok();
                     }
                 });
             }
@@ -316,9 +328,11 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     let snap = controller.snapshot().await;
                     let Some(track) = snap.current_track else {
-                        let _ = tx.send(LiveUpdate::StatusBanner(
-                            "Start playing a track before casting to a device".into(),
-                        ));
+                        let _ignored = tx
+                            .send(LiveUpdate::StatusBanner(
+                                "Start playing a track before casting to a device".into(),
+                            ))
+                            .is_ok();
                         return;
                     };
                     let meta = NowPlayingMetadata {
@@ -341,16 +355,22 @@ impl AppEngine {
                         .await
                     {
                         Ok(state) => {
-                            let _ = tx.send(LiveUpdate::CastSessionUpdated(state));
-                            let _ = tx.send(LiveUpdate::StatusBanner(format!(
-                                "Casting to {dev_name}"
-                            )));
+                            let _ignored = tx.send(LiveUpdate::CastSessionUpdated(state)).is_ok();
+                            let _ignored = tx
+                                .send(LiveUpdate::StatusBanner(format!("Casting to {dev_name}")))
+                                .is_ok();
                         }
                         Err(e) => {
-                            let _ = tx.send(LiveUpdate::CastSessionUpdated(
-                                CastSessionState::Disconnected,
-                            ));
-                            surface_error(&tx, &format!("Cast connection to {dev_name} failed"), &e);
+                            let _ignored = tx
+                                .send(LiveUpdate::CastSessionUpdated(
+                                    CastSessionState::Disconnected,
+                                ))
+                                .is_ok();
+                            surface_error(
+                                &tx,
+                                &format!("Cast connection to {dev_name} failed"),
+                                &e,
+                            );
                         }
                     }
                 });
@@ -360,15 +380,19 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     match cast.disconnect().await {
                         Ok(state) => {
-                            let _ = tx.send(LiveUpdate::CastSessionUpdated(state));
-                            let _ = tx.send(LiveUpdate::StatusBanner(
-                                "Returned audio to this device".into(),
-                            ));
+                            let _ignored = tx.send(LiveUpdate::CastSessionUpdated(state)).is_ok();
+                            let _ignored = tx
+                                .send(LiveUpdate::StatusBanner(
+                                    "Returned audio to this device".into(),
+                                ))
+                                .is_ok();
                         }
                         Err(e) => {
-                            let _ = tx.send(LiveUpdate::CastSessionUpdated(
-                                CastSessionState::Disconnected,
-                            ));
+                            let _ignored = tx
+                                .send(LiveUpdate::CastSessionUpdated(
+                                    CastSessionState::Disconnected,
+                                ))
+                                .is_ok();
                             surface_error(&tx, "Cast disconnect warning", &e);
                         }
                     }
@@ -380,7 +404,9 @@ impl AppEngine {
                     if let Err(e) = cast.set_volume(vol.clamp(0.0, 1.0)).await {
                         surface_error(&tx, "Cast volume update failed", &e);
                     }
-                    let _ = tx.send(LiveUpdate::CastSessionUpdated(cast.state().await));
+                    let _ignored = tx
+                        .send(LiveUpdate::CastSessionUpdated(cast.state().await))
+                        .is_ok();
                 });
             }
             _ => unreachable!("non-cast command routed to dispatch_cast"),
@@ -396,11 +422,13 @@ impl AppEngine {
                 skipped_version,
             } => {
                 self.rt.spawn(async move {
-                    let _ = tx.send(LiveUpdate::UpdaterPhaseUpdated(UpdatePhase::Checking));
+                    let _ignored = tx
+                        .send(LiveUpdate::UpdaterPhaseUpdated(UpdatePhase::Checking))
+                        .is_ok();
                     let phase = updater
                         .check_for_updates(channel, skipped_version.as_deref())
                         .await;
-                    let _ = tx.send(LiveUpdate::UpdaterPhaseUpdated(phase));
+                    let _ignored = tx.send(LiveUpdate::UpdaterPhaseUpdated(phase)).is_ok();
                 });
             }
             EngineCommand::DownloadUpdate(info) => {
@@ -409,31 +437,33 @@ impl AppEngine {
                     let info_for_prog = info.clone();
                     let phase = updater
                         .download_update(info, move |received_bytes, total_bytes| {
-                            let _ = tx_prog.send(LiveUpdate::UpdaterPhaseUpdated(
-                                UpdatePhase::Downloading {
+                            let _ignored = tx_prog
+                                .send(LiveUpdate::UpdaterPhaseUpdated(UpdatePhase::Downloading {
                                     info: info_for_prog.clone(),
                                     received_bytes,
                                     total_bytes,
-                                },
-                            ));
+                                }))
+                                .is_ok();
                         })
                         .await;
-                    let _ = tx.send(LiveUpdate::UpdaterPhaseUpdated(phase));
+                    let _ignored = tx.send(LiveUpdate::UpdaterPhaseUpdated(phase)).is_ok();
                 });
             }
             EngineCommand::CancelUpdateDownload => {
                 updater.cancel_download();
-                let _ = tx.send(LiveUpdate::UpdaterPhaseUpdated(UpdatePhase::Idle));
+                let _ignored = tx
+                    .send(LiveUpdate::UpdaterPhaseUpdated(UpdatePhase::Idle))
+                    .is_ok();
             }
             EngineCommand::InstallUpdateOnQuit => match updater.stage_install_on_quit() {
                 Ok(msg) => {
-                    let _ = tx.send(LiveUpdate::StatusBanner(msg));
+                    let _ignored = tx.send(LiveUpdate::StatusBanner(msg)).is_ok();
                 }
                 Err(e) => surface_error(&tx, "Install on quit unavailable", &e),
             },
             EngineCommand::RestartToInstallUpdate => match updater.restart_to_install() {
                 Ok(msg) => {
-                    let _ = tx.send(LiveUpdate::StatusBanner(msg));
+                    let _ignored = tx.send(LiveUpdate::StatusBanner(msg)).is_ok();
                 }
                 Err(e) => surface_error(&tx, "Restart install unavailable", &e),
             },

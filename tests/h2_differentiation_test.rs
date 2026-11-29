@@ -20,17 +20,12 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::service::service_fn;
-use hyper::{Method, Request, Response, StatusCode};
+use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use nsh_core::prelude::signal;
-use resonance::screens::album::{AlbumScreenCallbacks, album_screen_with_detail};
-use resonance::screens::artist::{ArtistScreenCallbacks, artist_screen_with_detail};
-use resonance::screens::auth_sign_in_sheet::{AuthSignInCallbacks, auth_sign_in_sheet};
-use resonance::screens::listen_together::{ListenTogetherCallbacks, listen_together_screen};
 use resonance_contract::{
-    AlbumDetail, ArtistDetail, ArtistRef, AuthoritativePlaybackState, CoreError, DownloadStatus,
-    LibraryCollectionRef, OfflineStorageError, QueuePermission, RoomRole, RoomTrackRef,
-    RoomWireMessage, Track,
+    ArtistDetail, ArtistRef, AuthoritativePlaybackState, CoreError, DownloadStatus,
+    LibraryCollectionRef, OfflineStorageError, QueuePermission, RoomTrackRef, RoomWireMessage,
+    Track,
 };
 use resonance_core::auth_flows::{
     TvOAuthClient, TvOAuthConfig, TvOAuthTokenManager, TvOAuthTokens, redact_oauth_secrets,
@@ -38,7 +33,7 @@ use resonance_core::auth_flows::{
 };
 use resonance_core::cache::SqliteCacheStore;
 use resonance_core::offline::{
-    CollectionOfflineProgress, DownloadManager, OfflineVault, PinnedCollectionKind, QuotaEvaluator,
+    CollectionOfflineProgress, DownloadManager, OfflineVault, QuotaEvaluator,
     compute_collection_progress,
 };
 use resonance_core::rooms::{
@@ -120,7 +115,7 @@ fn artist_and_album_entity_screens_render_discography_related_and_start_radio() 
 #[tokio::test]
 async fn offline_vault_unpin_preserves_tracks_shared_by_other_pinned_collections() {
     let dir = TempDir::new().unwrap();
-    use resonance_contract::{AudioCodec, DownloadRecord, OfflineStore};
+    use resonance_contract::OfflineStore;
     let db = Arc::new(SqliteCacheStore::open(dir.path()).unwrap());
     let chunks = Arc::new(
         resonance_core::cache::ChunkCache::new(
@@ -383,11 +378,11 @@ async fn listen_together_ws_primary_and_http_long_poll_fallback_sync_host_and_gu
     relay.sweep().await;
 
     let snap_msg = fallback_guest.recv_next(3000).await.unwrap().unwrap();
-    if let RoomWireMessage::RoomSnapshot { host_peer_id, .. } = snap_msg {
-        assert_eq!(host_peer_id, guest.snapshot().peer_id);
-    } else {
-        panic!("expected RoomSnapshot after host promotion");
-    }
+    let expected_host = guest.snapshot().peer_id;
+    assert!(
+        matches!(snap_msg, RoomWireMessage::RoomSnapshot { host_peer_id, .. } if host_peer_id == expected_host),
+        "expected RoomSnapshot with promoted host {expected_host}"
+    );
 
     relay.shutdown();
 }
@@ -484,9 +479,12 @@ async fn tv_oauth_device_code_flow_and_cookie_validator() {
                             .unwrap())
                     }
                 });
-                let _ = hyper::server::conn::http1::Builder::new()
+                if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(TokioIo::new(stream), svc)
-                    .await;
+                    .await
+                {
+                    eprintln!("mock oauth connection ended: {err}");
+                }
             });
         }
     });

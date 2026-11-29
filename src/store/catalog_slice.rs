@@ -7,8 +7,8 @@ use resonance_contract::{
     AlbumDetail, ArtistDetail, ExplorePage, HomeItem, HomeSection, LibraryCollectionRef,
     MoodCategory, Playlist, SearchCategory, SearchResults, Track,
 };
-use resonance_core::offline::CollectionOfflineProgress;
 use resonance_core::fixture::{fixture_home_sections, fixture_tracks};
+use resonance_core::offline::CollectionOfflineProgress;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntityRoute {
@@ -100,8 +100,344 @@ pub fn filter_tracks_for_mode(tracks: &[Track], filter: SearchFilter) -> Vec<Tra
     }
 }
 
+/// Mood keyword affinity used for local personalization of `Listen again` & `Song mixes`
+/// even when the user is logged out or browsing in offline/fixture mode.
+fn mood_affinity_score(mood: &str, title: &str, artist: &str, subtitle: &str) -> u32 {
+    let m = mood.to_lowercase();
+    let hay = format!("{title} {artist} {subtitle}").to_lowercase();
+    if hay.contains(&m) {
+        return 100;
+    }
+    let keywords: &[&str] = match m.as_str() {
+        "romance" => &[
+            "love",
+            "mush",
+            "tum hi ho",
+            "raataan",
+            "kesariya",
+            "apna",
+            "maheroo",
+            "heartbreak",
+            "chaleya",
+        ],
+        "relax" | "sleep" => &[
+            "acoustic",
+            "unplugged",
+            "chill",
+            "monsoon",
+            "midnight",
+            "amber",
+            "horizon",
+            "lo-fi",
+            "nocturne",
+        ],
+        "feel good" | "party" => &[
+            "chaleya", "kesariya", "desi", "pop", "anthem", "supermix", "boost", "maheroo",
+        ],
+        "energize" | "workout" => &[
+            "pulse",
+            "adrenaline",
+            "boost",
+            "synth",
+            "tokyo",
+            "neon",
+            "subterranean",
+            "concrete",
+        ],
+        "focus" | "commute" => &[
+            "nocturne",
+            "telemetry",
+            "synth",
+            "echo",
+            "midnight",
+            "acoustic",
+            "indie",
+            "sessions",
+        ],
+        "sad" => &[
+            "heartbreak",
+            "tum hi ho",
+            "monsoon",
+            "apna",
+            "unplugged",
+            "rain",
+        ],
+        "podcasts" => &["session", "live", "studio", "desk", "recap", "acoustic"],
+        _ => &[],
+    };
+    keywords.iter().filter(|kw| hay.contains(**kw)).count() as u32 * 25
+}
+
+fn is_listen_again_section(sec: &HomeSection) -> bool {
+    let id = sec.id.to_lowercase();
+    let title = sec.title.to_lowercase();
+    id == "listen-again" || title == "listen again" || title.contains("listen again")
+}
+
+fn is_song_mixes_section(sec: &HomeSection) -> bool {
+    let id = sec.id.to_lowercase();
+    let title = sec.title.to_lowercase();
+    id == "song-mixes"
+        || title == "song mixes"
+        || title == "quick picks"
+        || title.contains("song mix")
+}
+
+/// Guarantees that the Home feed ALWAYS starts with personalized `Listen again` (#1)
+/// and `Song mixes` (#2) — even for logged-out anonymous users — seamlessly blending
+/// local play history, liked tracks, active mood filter, and upstream/curated shelves.
+pub fn personalize_home_sections(
+    raw_sections: &[HomeSection],
+    recent_tracks: &[Track],
+    liked_tracks: &[Track],
+    active_mood: Option<&str>,
+) -> Vec<HomeSection> {
+    let fallback_sections = fixture_home_sections();
+    let base_sections: Vec<HomeSection> = if raw_sections.is_empty() {
+        fallback_sections.clone()
+    } else {
+        raw_sections.to_vec()
+    };
+
+    // Collect pool of candidate tracks from upstream feed + curated fallback mixes
+    let mut feed_tracks: Vec<Track> = Vec::new();
+    let mut feed_listen_items: Vec<HomeItem> = Vec::new();
+    let mut feed_mix_tracks: Vec<Track> = Vec::new();
+
+    for sec in &base_sections {
+        if is_listen_again_section(sec) {
+            feed_listen_items.extend(sec.items.iter().cloned());
+        } else if is_song_mixes_section(sec) {
+            for item in &sec.items {
+                if let HomeItem::Track(t) = item {
+                    feed_mix_tracks.push(t.clone());
+                }
+            }
+        }
+        for item in &sec.items {
+            if let HomeItem::Track(t) = item {
+                feed_tracks.push(t.clone());
+            }
+        }
+    }
+
+    let curated_tracks: Vec<Track> = fallback_sections
+        .iter()
+        .flat_map(|s| s.items.iter())
+        .filter_map(|i| match i {
+            HomeItem::Track(t) => Some(t.clone()),
+            HomeItem::Collection { .. } => None,
+        })
+        .collect();
+
+    // 1. Build Section 0: "Listen again" (local recent plays -> liked -> upstream listen again -> feed/curated tracks)
+    let mut listen_items: Vec<HomeItem> = Vec::new();
+    let mut seen_listen_ids: HashSet<String> = HashSet::new();
+
+    let push_listen_track = |t: &Track, out: &mut Vec<HomeItem>, seen: &mut HashSet<String>| {
+        if !t.id.is_empty() && seen.insert(t.id.clone()) {
+            out.push(HomeItem::Track(t.clone()));
+        }
+    };
+
+    for t in recent_tracks {
+        push_listen_track(t, &mut listen_items, &mut seen_listen_ids);
+    }
+    for t in liked_tracks {
+        push_listen_track(t, &mut listen_items, &mut seen_listen_ids);
+    }
+    for item in &feed_listen_items {
+        let key = match item {
+            HomeItem::Track(t) => t.id.clone(),
+            HomeItem::Collection { browse_id, .. } => browse_id.clone(),
+        };
+        if !key.is_empty() && seen_listen_ids.insert(key) {
+            listen_items.push(item.clone());
+        }
+    }
+    for t in &feed_tracks {
+        if listen_items.len() >= 10 {
+            break;
+        }
+        push_listen_track(t, &mut listen_items, &mut seen_listen_ids);
+    }
+    for t in &curated_tracks {
+        if listen_items.len() >= 8 {
+            break;
+        }
+        push_listen_track(t, &mut listen_items, &mut seen_listen_ids);
+    }
+
+    // If a mood pill is active, bubble mood-aligned items to the front (keeping the #1 most recent play if present)
+    if let Some(mood) = active_mood {
+        let pinned_first = if !recent_tracks.is_empty() && !listen_items.is_empty() {
+            Some(listen_items.remove(0))
+        } else {
+            None
+        };
+        listen_items.sort_by(|a, b| {
+            let score = |it: &HomeItem| match it {
+                HomeItem::Track(t) => mood_affinity_score(
+                    mood,
+                    &t.title,
+                    &t.artist_display(),
+                    t.album.as_ref().map(|a| a.title.as_str()).unwrap_or(""),
+                ),
+                HomeItem::Collection {
+                    title, subtitle, ..
+                } => mood_affinity_score(mood, title, "", subtitle),
+            };
+            score(b).cmp(&score(a))
+        });
+        if let Some(first) = pinned_first {
+            listen_items.insert(0, first);
+        }
+    }
+    listen_items.truncate(12);
+
+    // 2. Build Section 1: "Song mixes" (compact 3-column mix rows personalized for mood + taste)
+    let mut mix_candidates: Vec<Track> = Vec::new();
+    let mut seen_mix_ids: HashSet<String> = HashSet::new();
+    let mut push_mix = |t: &Track| {
+        if !t.id.is_empty() && seen_mix_ids.insert(t.id.clone()) {
+            mix_candidates.push(t.clone());
+        }
+    };
+
+    for t in &feed_mix_tracks {
+        push_mix(t);
+    }
+    // Blend additional feed & curated mix songs so mixes feel fresh and never duplicate Listen again's top item first
+    for t in &curated_tracks {
+        if !recent_tracks.first().is_some_and(|r| r.id == t.id) {
+            push_mix(t);
+        }
+    }
+    for t in &feed_tracks {
+        push_mix(t);
+    }
+    for t in liked_tracks {
+        push_mix(t);
+    }
+    for t in recent_tracks {
+        push_mix(t);
+    }
+
+    if let Some(mood) = active_mood {
+        mix_candidates.sort_by(|a, b| {
+            let sa = mood_affinity_score(
+                mood,
+                &a.title,
+                &a.artist_display(),
+                a.album.as_ref().map(|x| x.title.as_str()).unwrap_or(""),
+            );
+            let sb = mood_affinity_score(
+                mood,
+                &b.title,
+                &b.artist_display(),
+                b.album.as_ref().map(|x| x.title.as_str()).unwrap_or(""),
+            );
+            sb.cmp(&sa)
+        });
+    }
+    mix_candidates.truncate(9);
+    let song_mix_items: Vec<HomeItem> = mix_candidates.into_iter().map(HomeItem::Track).collect();
+
+    let mut out = vec![
+        HomeSection {
+            id: "listen-again".into(),
+            title: "Listen again".into(),
+            items: listen_items,
+        },
+        HomeSection {
+            id: "song-mixes".into(),
+            title: "Song mixes".into(),
+            items: song_mix_items,
+        },
+    ];
+
+    // 3. Append remaining upstream sections (excluding duplicate listen-again / song-mixes)
+    let mut has_mixed_for_you = false;
+    let mut has_similar_to = false;
+    for sec in base_sections {
+        if is_listen_again_section(&sec) || is_song_mixes_section(&sec) {
+            continue;
+        }
+        let tl = sec.title.to_lowercase();
+        if tl.contains("mixed for you") || tl.contains("daily discover") {
+            has_mixed_for_you = true;
+        }
+        if tl.starts_with("similar to") {
+            has_similar_to = true;
+        }
+        if !sec.items.is_empty() {
+            out.push(sec);
+        }
+    }
+
+    // Ensure "Mixed for you" exists for logged-out personalization
+    if !has_mixed_for_you
+        && let Some(mut discover) = fallback_sections
+            .iter()
+            .find(|s| s.id == "daily-discover")
+            .cloned()
+    {
+        discover.id = "mixed-for-you".into();
+        discover.title = "Mixed for you".into();
+        out.insert(2.min(out.len()), discover);
+    }
+
+    // Add dynamic "Similar to <Artist>" shelf derived from local recent or liked artist
+    let recent_seed_artist = recent_tracks
+        .first()
+        .and_then(|t| t.artists.first())
+        .map(|a| a.name.clone())
+        .filter(|n| !n.trim().is_empty());
+    let liked_seed_artist = liked_tracks
+        .first()
+        .and_then(|t| t.artists.first())
+        .map(|a| a.name.clone())
+        .filter(|n| !n.trim().is_empty());
+
+    let dynamic_artist = if let Some(artist_name) = recent_seed_artist {
+        let target = format!("similar to {}", artist_name.to_lowercase());
+        if out.iter().any(|s| s.title.to_lowercase() == target) {
+            None
+        } else {
+            Some(artist_name)
+        }
+    } else if !has_similar_to {
+        liked_seed_artist
+    } else {
+        None
+    };
+
+    if let Some(artist_name) = dynamic_artist {
+        let mut sim_items: Vec<HomeItem> = Vec::new();
+        let mut seen_sim: HashSet<String> = HashSet::new();
+        for t in feed_tracks.iter().chain(curated_tracks.iter()) {
+            if seen_sim.insert(t.id.clone()) {
+                sim_items.push(HomeItem::Track(t.clone()));
+            }
+            if sim_items.len() >= 6 {
+                break;
+            }
+        }
+        if !sim_items.is_empty() {
+            out.push(HomeSection {
+                id: "similar-to-artist".into(),
+                title: format!("Similar to {artist_name}"),
+                items: sim_items,
+            });
+        }
+    }
+
+    out
+}
+
 #[derive(Clone)]
 pub struct CatalogSlice {
+    pub raw_home_sections: Vec<HomeSection>,
     pub home_sections: Vec<HomeSection>,
     pub explore_sections: Vec<HomeSection>,
     pub explore_page: Option<ExplorePage>,
@@ -150,8 +486,17 @@ impl Default for CatalogSlice {
 
 impl CatalogSlice {
     pub fn new(fixture: bool) -> Self {
-        let home_sections = if fixture {
+        let raw_home_sections = if fixture {
             fixture_home_sections()
+        } else {
+            Vec::new()
+        };
+        let home_sections = if fixture {
+            let liked: Vec<Track> = fixture_tracks()
+                .into_iter()
+                .filter(|t| t.is_liked)
+                .collect();
+            personalize_home_sections(&raw_home_sections, &[], &liked, None)
         } else {
             Vec::new()
         };
@@ -162,6 +507,7 @@ impl CatalogSlice {
         };
 
         Self {
+            raw_home_sections,
             home_sections,
             explore_sections: Vec::new(),
             explore_page: None,
@@ -203,11 +549,34 @@ impl CatalogSlice {
         }
     }
 
-    pub fn apply_home_loaded(&mut self, res: Result<Vec<HomeSection>, String>) {
+    pub fn repersonalize_home(&mut self, recent_tracks: &[Track], liked_tracks: &[Track]) {
+        if self.raw_home_sections.is_empty() && self.home_loading {
+            return;
+        }
+        self.home_sections = personalize_home_sections(
+            &self.raw_home_sections,
+            recent_tracks,
+            liked_tracks,
+            self.selected_mood.as_deref(),
+        );
+    }
+
+    pub fn apply_home_loaded(
+        &mut self,
+        res: Result<Vec<HomeSection>, String>,
+        recent_tracks: &[Track],
+        liked_tracks: &[Track],
+    ) {
         self.home_loading = false;
         match res {
             Ok(sections) => {
-                self.home_sections = sections;
+                self.raw_home_sections = sections;
+                self.home_sections = personalize_home_sections(
+                    &self.raw_home_sections,
+                    recent_tracks,
+                    liked_tracks,
+                    self.selected_mood.as_deref(),
+                );
                 self.home_error = None;
             }
             Err(err) => {
@@ -221,6 +590,8 @@ impl CatalogSlice {
         mood: Option<String>,
         chips: Vec<MoodCategory>,
         res: Result<Vec<HomeSection>, String>,
+        recent_tracks: &[Track],
+        liked_tracks: &[Track],
     ) {
         self.home_loading = false;
         if !chips.is_empty() {
@@ -229,7 +600,13 @@ impl CatalogSlice {
         match res {
             Ok(sections) => {
                 self.selected_mood = mood;
-                self.home_sections = sections;
+                self.raw_home_sections = sections;
+                self.home_sections = personalize_home_sections(
+                    &self.raw_home_sections,
+                    recent_tracks,
+                    liked_tracks,
+                    self.selected_mood.as_deref(),
+                );
                 self.home_error = None;
             }
             Err(err) => {
@@ -263,11 +640,7 @@ impl CatalogSlice {
         }
     }
 
-    pub fn apply_album_loaded_gen(
-        &mut self,
-        generation: u64,
-        res: Result<AlbumDetail, String>,
-    ) {
+    pub fn apply_album_loaded_gen(&mut self, generation: u64, res: Result<AlbumDetail, String>) {
         if self.entity_generation != generation {
             return;
         }
@@ -283,11 +656,7 @@ impl CatalogSlice {
         }
     }
 
-    pub fn apply_artist_loaded_gen(
-        &mut self,
-        generation: u64,
-        res: Result<ArtistDetail, String>,
-    ) {
+    pub fn apply_artist_loaded_gen(&mut self, generation: u64, res: Result<ArtistDetail, String>) {
         if self.entity_generation != generation {
             return;
         }
@@ -682,5 +1051,52 @@ mod tests {
         assert_eq!(slice.section_pages.get("quick").copied(), Some(0));
         slice.shift_section_page("quick", 10, 10, 4);
         assert_eq!(slice.section_pages.get("quick").copied(), Some(2));
+    }
+
+    #[test]
+    fn logged_out_feed_always_places_listen_again_and_song_mixes_first() {
+        let anonymous_raw = vec![HomeSection {
+            id: "trending".into(),
+            title: "Trending songs".into(),
+            items: vec![HomeItem::Collection {
+                browse_id: "VLPL_TREND".into(),
+                title: "Global Top 100".into(),
+                subtitle: "Chart".into(),
+                artwork_url: None,
+            }],
+        }];
+        let out = personalize_home_sections(&anonymous_raw, &[], &[], None);
+        assert!(out.len() >= 3);
+        assert_eq!(out[0].title, "Listen again");
+        assert!(!out[0].items.is_empty());
+        assert_eq!(out[1].title, "Song mixes");
+        assert!(!out[1].items.is_empty());
+    }
+
+    #[test]
+    fn local_play_history_bubbles_to_top_of_listen_again_and_adds_similar_shelf() {
+        let mut played = fixture_tracks()[2].clone();
+        played.id = "recent-played-99".into();
+        played.title = "Monsoon Echoes".into();
+        let out = personalize_home_sections(&fixture_home_sections(), &[played.clone()], &[], None);
+        assert_eq!(out[0].title, "Listen again");
+        assert!(
+            matches!(&out[0].items[0], HomeItem::Track(t) if t.id == "recent-played-99"),
+            "expected recently played track first, got {:?}",
+            out[0].items[0]
+        );
+        assert!(
+            out.iter().any(|s| s.title.starts_with("Similar to ")),
+            "expected dynamic Similar to <Artist> shelf for locally played track"
+        );
+    }
+
+    #[test]
+    fn mood_selection_keeps_listen_again_and_song_mixes_first_and_personalizes() {
+        let out = personalize_home_sections(&fixture_home_sections(), &[], &[], Some("Romance"));
+        assert_eq!(out[0].title, "Listen again");
+        assert_eq!(out[1].title, "Song mixes");
+        assert!(!out[0].items.is_empty());
+        assert!(!out[1].items.is_empty());
     }
 }

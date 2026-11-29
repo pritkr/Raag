@@ -109,7 +109,7 @@ impl EventBus {
     }
 
     pub fn publish(&self, event: AppEvent) {
-        let _ = self.tx.send(event);
+        let _receivers = self.tx.send(event).unwrap_or(0);
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<AppEvent> {

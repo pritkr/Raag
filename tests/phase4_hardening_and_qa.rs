@@ -7,6 +7,13 @@
 //! 4. `virtual_list` cell recycling stress test over 500+ tracks in `nsh_testing::Headless`
 //! 5. Cold-launch & tap-to-proxy-first-byte latency measurement (< 50ms local target)
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -129,10 +136,10 @@ fn wcag_aa_contrast_passes_for_both_light_and_dark_themes() {
         for (fg_key, bg_key, min_ratio) in pairs {
             let fg = vars[fg_key]
                 .as_str()
-                .unwrap_or_else(|| panic!("missing {mode}.{fg_key}"));
+                .expect("theme foreground token must exist");
             let bg = vars[bg_key]
                 .as_str()
-                .unwrap_or_else(|| panic!("missing {mode}.{bg_key}"));
+                .expect("theme background token must exist");
             let ratio = contrast_ratio(fg, bg);
             assert!(
                 ratio >= min_ratio,

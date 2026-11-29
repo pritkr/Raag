@@ -5,6 +5,13 @@
 //! - LoopbackProxy `/local/<track_id>` HEAD 206 & 404 for unknown valid ID
 //! - Zero raw color literals in `auth_sign_in_sheet.rs`
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -121,9 +128,12 @@ async fn tv_oauth_rfc8628_handles_pending_slow_down_success_and_expiry() {
                         )
                     }
                 });
-                let _ = hyper::server::conn::http1::Builder::new()
+                if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(io, svc)
-                    .await;
+                    .await
+                {
+                    eprintln!("mock oauth connection ended: {err}");
+                }
             });
         }
     });
@@ -232,9 +242,12 @@ async fn local_proxy_route_returns_404_for_unknown_valid_id() {
                     Ok::<_, hyper::Error>(resp)
                 }
             });
-            let _ = hyper::server::conn::http1::Builder::new()
+            if let Err(err) = hyper::server::conn::http1::Builder::new()
                 .serve_connection(io, svc)
-                .await;
+                .await
+            {
+                eprintln!("mock local route connection ended: {err}");
+            }
         }
     });
 

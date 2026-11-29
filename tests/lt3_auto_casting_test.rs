@@ -15,7 +15,6 @@ use hyper::header::{CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use nsh_core::prelude::px;
 use nsh_testing::Headless;
 use resonance_contract::{
     CastDevice, CastMediaPayload, CastProtocol, CastSessionState, CastTransport, CoreResult,
@@ -45,7 +44,7 @@ async fn lan_cast_relay_enforces_peer_ip_pinning_bearer_token_and_teardown() {
             let data = payload.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
-                let _ = hyper::server::conn::http1::Builder::new()
+                if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(
                         io,
                         service_fn(move |req: Request<hyper::body::Incoming>| {
@@ -72,7 +71,10 @@ async fn lan_cast_relay_enforces_peer_ip_pinning_bearer_token_and_teardown() {
                             }
                         }),
                     )
-                    .await;
+                    .await
+                {
+                    eprintln!("mock proxy connection ended: {err}");
+                }
             });
         }
     });

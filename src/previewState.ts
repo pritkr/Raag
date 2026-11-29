@@ -264,3 +264,148 @@ export function overlayAnimationClass(
   }
 }
 
+export interface MobileInputHints {
+  type: 'search' | 'email' | 'url' | 'text';
+  inputMode: 'search' | 'email' | 'url' | 'text';
+  enterKeyHint: 'search' | 'send' | 'go' | 'done';
+  autoCapitalize: 'none' | 'sentences';
+  autoCorrect: 'off' | 'on';
+  spellCheck: boolean;
+}
+
+/**
+ * Infers native mobile keyboard hints (type, inputMode, enterKeyHint, autocapitalize)
+ * from an NSH input node's testId, placeholder, and accessibility label without
+ * hardcoding app screen state into the host shell.
+ */
+export function resolveInputHints(
+  node: Pick<NshNode, 'testId' | 'inputPlaceholder' | 'a11yLabel'>,
+): MobileInputHints {
+  const signature = `${node.testId ?? ''} ${node.inputPlaceholder ?? ''} ${node.a11yLabel ?? ''}`.toLowerCase();
+  if (signature.includes('search') || signature.includes('query') || signature.includes('filter')) {
+    return {
+      type: 'search',
+      inputMode: 'search',
+      enterKeyHint: 'search',
+      autoCapitalize: 'none',
+      autoCorrect: 'off',
+      spellCheck: false,
+    };
+  }
+  if (signature.includes('url') || signature.includes('http') || signature.includes('relay') || signature.includes('endpoint')) {
+    return {
+      type: 'url',
+      inputMode: 'url',
+      enterKeyHint: 'go',
+      autoCapitalize: 'none',
+      autoCorrect: 'off',
+      spellCheck: false,
+    };
+  }
+  if (signature.includes('email')) {
+    return {
+      type: 'email',
+      inputMode: 'email',
+      enterKeyHint: 'done',
+      autoCapitalize: 'none',
+      autoCorrect: 'off',
+      spellCheck: false,
+    };
+  }
+  if (signature.includes('chat') || signature.includes('message') || signature.includes('room') || signature.includes('code')) {
+    return {
+      type: 'text',
+      inputMode: 'text',
+      enterKeyHint: 'send',
+      autoCapitalize: signature.includes('code') ? 'none' : 'sentences',
+      autoCorrect: signature.includes('code') ? 'off' : 'on',
+      spellCheck: !signature.includes('code'),
+    };
+  }
+  return {
+    type: 'text',
+    inputMode: 'text',
+    enterKeyHint: 'done',
+    autoCapitalize: 'sentences',
+    autoCorrect: 'on',
+    spellCheck: true,
+  };
+}
+
+/**
+ * Parses an `rgb(r, g, b)` color string into a 3-tuple of clamped 0..255 channels.
+ */
+export function parseRgbTuple(value: string | null | undefined): [number, number, number] | null {
+  if (!value) return null;
+  const match = value.match(/rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/i);
+  if (!match) return null;
+  const clamp = (n: number) => Math.max(0, Math.min(255, n));
+  return [clamp(Number(match[1])), clamp(Number(match[2])), clamp(Number(match[3]))];
+}
+
+function rgbToHex([r, g, b]: [number, number, number]): string {
+  const hex = (n: number) => n.toString(16).padStart(2, '0');
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+/**
+ * Computes the browser/OS status-bar `<meta name="theme-color">` value matching
+ * the active color scheme and live ambient cover-art base tone.
+ */
+export function resolveThemeColor(
+  scheme: 'dark' | 'light',
+  ambient?: Pick<NshAmbientPayload, 'base' | 'dynamicEnabled'>,
+): string {
+  if (ambient && ambient.dynamicEnabled !== false) {
+    const rgb = parseRgbTuple(ambient.base);
+    if (rgb) {
+      return rgbToHex(rgb);
+    }
+  }
+  return scheme === 'light' ? '#faf9f7' : '#09090b';
+}
+
+export interface ScrollAxisPolicy {
+  className: string;
+  touchAction: 'pan-y';
+  overscrollBehaviorX: 'contain' | 'none';
+  overscrollBehaviorY: 'contain' | 'auto';
+}
+
+/**
+ * Returns touch-action and overscroll isolation rules for horizontal carousels vs vertical feeds.
+ * Horizontal carousels keep `touch-action: pan-y` so vertical page scroll never locks up on mobile.
+ */
+export function resolveScrollPolicy(scrollHorizontal: boolean): ScrollAxisPolicy {
+  if (scrollHorizontal) {
+    return {
+      className: 'nsh-scroll nsh-scroll-x',
+      touchAction: 'pan-y',
+      overscrollBehaviorX: 'contain',
+      overscrollBehaviorY: 'auto',
+    };
+  }
+  return {
+    className: 'nsh-scroll nsh-scroll-y',
+    touchAction: 'pan-y',
+    overscrollBehaviorX: 'none',
+    overscrollBehaviorY: 'contain',
+  };
+}
+
+/**
+ * Builds a subtle ytm-rs ambient aura radial gradient for the host stage behind the viewport frame.
+ */
+export function resolveStageGlow(
+  scheme: 'dark' | 'light',
+  ambient?: Pick<NshAmbientPayload, 'accent' | 'complementary' | 'dynamicEnabled'>,
+): string | undefined {
+  if (!ambient || ambient.dynamicEnabled === false) return undefined;
+  const accent = parseRgbTuple(ambient.accent);
+  const comp = parseRgbTuple(ambient.complementary);
+  if (!accent || !comp) return undefined;
+  const a1 = scheme === 'dark' ? 0.22 : 0.14;
+  const a2 = scheme === 'dark' ? 0.16 : 0.10;
+  return `radial-gradient(62% 54% at 22% 18%, rgba(${accent[0]}, ${accent[1]}, ${accent[2]}, ${a1}) 0%, transparent 72%), radial-gradient(58% 52% at 80% 82%, rgba(${comp[0]}, ${comp[1]}, ${comp[2]}, ${a2}) 0%, transparent 74%)`;
+}
+

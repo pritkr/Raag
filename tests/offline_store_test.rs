@@ -11,6 +11,13 @@
 //! 10. `PlaybackController` offline fast-path & 50% next-track pre-resolution skip
 //! 11. Security: path traversal, quota enforcement, and secret redaction gates
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -399,9 +406,12 @@ impl MockUpstreamCdn {
                                     }
                                 }
                             });
-                            let _ = hyper::server::conn::http1::Builder::new()
+                            if let Err(err) = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(io, svc)
-                                .await;
+                                .await
+                            {
+                                eprintln!("mock CDN connection ended: {err}");
+                            }
                         });
                     }
                 }
@@ -430,8 +440,10 @@ impl MockUpstreamCdn {
 
 impl Drop for MockUpstreamCdn {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown.take()
+            && tx.send(()).is_err()
+        {
+            // Mock CDN already stopped.
         }
     }
 }
@@ -570,15 +582,17 @@ async fn wait_for_status(
     video_id: &str,
     predicate: impl Fn(DownloadStatus) -> bool,
 ) -> DownloadRecord {
+    let mut matched = None;
     for _ in 0..200 {
         if let Ok(Some(rec)) = store.get_download(video_id)
             && predicate(rec.status)
         {
-            return rec;
+            matched = Some(rec);
+            break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    panic!("timed out waiting for download status on {video_id}");
+    matched.expect("timed out waiting for expected download status")
 }
 
 #[test]
@@ -1149,7 +1163,7 @@ async fn playback_controller_skips_provider_resolution_for_completed_offline_tra
     assert_eq!(provider.resolve_calls.load(Ordering::SeqCst), 0);
 
     // Advance past 50% -> next track is also offline, so pre-resolution should be skipped
-    let _ = ctrl.tick_position(100_000).await;
+    ctrl.tick_position(100_000).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(provider.resolve_calls.load(Ordering::SeqCst), 0);
 }

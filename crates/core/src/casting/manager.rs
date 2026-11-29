@@ -98,7 +98,9 @@ impl CastManager {
         duration_ms: u64,
     ) -> CoreResult<CastSessionState> {
         // Tear down any prior session first
-        let _ = self.disconnect().await;
+        if let Err(err) = self.disconnect().await {
+            log::debug!("prior cast session disconnect failed before handover: {err}");
+        }
 
         let mut relay = if self.allow_loopback_relay_for_test {
             LanCastRelay::start_for_test(
@@ -121,7 +123,9 @@ impl CastManager {
             return Err(err);
         }
         if let Err(err) = self.delegate.pause_local().await {
-            let _ = transport.disconnect().await;
+            if let Err(disc_err) = transport.disconnect().await {
+                log::debug!("cast transport rollback disconnect failed: {disc_err}");
+            }
             relay.shutdown();
             return Err(err);
         }
@@ -129,9 +133,13 @@ impl CastManager {
         let stream_url = match relay.stream_url(video_id, "m4a") {
             Ok(url) => url,
             Err(err) => {
-                let _ = transport.disconnect().await;
+                if let Err(disc_err) = transport.disconnect().await {
+                    log::debug!("cast transport rollback disconnect failed: {disc_err}");
+                }
                 relay.shutdown();
-                let _ = self.delegate.resume_local_at(current_position_ms).await;
+                if let Err(res_err) = self.delegate.resume_local_at(current_position_ms).await {
+                    log::debug!("local playback rollback resume failed: {res_err}");
+                }
                 return Err(err);
             }
         };
@@ -145,9 +153,13 @@ impl CastManager {
             })
             .await
         {
-            let _ = transport.disconnect().await;
+            if let Err(disc_err) = transport.disconnect().await {
+                log::debug!("cast transport rollback disconnect failed: {disc_err}");
+            }
             relay.shutdown();
-            let _ = self.delegate.resume_local_at(current_position_ms).await;
+            if let Err(res_err) = self.delegate.resume_local_at(current_position_ms).await {
+                log::debug!("local playback rollback resume failed: {res_err}");
+            }
             return Err(err);
         }
 
@@ -237,7 +249,9 @@ impl CastManager {
             if let Ok(Some((_, pos))) = cast.transport.poll_status().await {
                 cast.last_position_ms = pos;
             }
-            let _ = cast.transport.disconnect().await;
+            if let Err(err) = cast.transport.disconnect().await {
+                log::debug!("cast transport disconnect failed: {err}");
+            }
             cast.relay.shutdown();
             self.delegate.resume_local_at(cast.last_position_ms).await?;
         }

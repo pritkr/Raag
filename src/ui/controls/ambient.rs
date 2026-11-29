@@ -88,7 +88,7 @@ fn shade(uv: vec2f) -> vec4f {
 const EQ_BARS_WGSL: &str = r#"
 struct Uniforms {
     accent: vec4f,
-    active: f32,
+    is_active: f32,
 };
 
 fn bar_mask(uv: vec2f, center_x: f32, half_w: f32, height: f32) -> f32 {
@@ -101,7 +101,7 @@ fn bar_mask(uv: vec2f, center_x: f32, half_w: f32, height: f32) -> f32 {
 
 fn shade(uv: vec2f) -> vec4f {
     let t = nsh.time * 4.8;
-    let play = clamp(uniforms.active, 0.0, 1.0);
+    let play = clamp(uniforms.is_active, 0.0, 1.0);
 
     let h1 = mix(0.32, 0.24 + 0.66 * (0.5 + 0.5 * sin(t * 1.05 + 0.2)), play);
     let h2 = mix(0.58, 0.30 + 0.66 * (0.5 + 0.5 * sin(t * 1.37 + 2.1)), play);
@@ -173,10 +173,7 @@ fn ambient_mirror() -> &'static std::sync::RwLock<AmbientBackdropSnapshot> {
 }
 
 pub fn latest_ambient_snapshot() -> AmbientBackdropSnapshot {
-    ambient_mirror()
-        .read()
-        .map(|g| *g)
-        .unwrap_or_default()
+    ambient_mirror().read().map(|g| *g).unwrap_or_default()
 }
 
 fn theme_choice_override(choice: store::ThemeChoice) -> Option<&'static str> {
@@ -311,7 +308,9 @@ fn ambient_shader_layer(
                 let shader_handle = maybe_shader.clone();
                 let blend_uniform = blend.clone();
                 move || {
-                    let program = shader_handle.clone().expect("checked is_some");
+                    let Some(program) = shader_handle.clone() else {
+                        return view().into_element();
+                    };
                     shader()
                         .source(program)
                         .size_full()
@@ -327,6 +326,7 @@ fn ambient_shader_layer(
                         .uniform("next_c2", move || UniformValue::from(next_colors.get().1))
                         .uniform("next_c3", move || UniformValue::from(next_colors.get().2))
                         .uniform("mix_t", &blend_uniform)
+                        .into_element()
                 }
             },
         ))
@@ -362,32 +362,30 @@ pub fn live_equalizer_indicator(
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .child(
-            when(
-                move || shaders_available() && has_shader,
-                {
-                    let shader_handle = maybe_shader.clone();
-                    move || {
-                        let program = shader_handle.clone().expect("checked is_some");
-                        shader()
-                            .source(program)
-                            .w(px(size_px))
-                            .h(px(size_px))
-                            .paused(move || !is_playing() || store::reduced_motion())
-                            .uniform("accent", move || {
-                                UniformValue::from(color(color_player_accent()))
+            when(move || shaders_available() && has_shader, {
+                let shader_handle = maybe_shader.clone();
+                move || {
+                    let Some(program) = shader_handle.clone() else {
+                        return view().into_element();
+                    };
+                    shader()
+                        .source(program)
+                        .w(px(size_px))
+                        .h(px(size_px))
+                        .paused(move || !is_playing() || store::reduced_motion())
+                        .uniform("accent", move || {
+                            UniformValue::from(color(color_player_accent()))
+                        })
+                        .uniform("is_active", move || {
+                            UniformValue::from(if is_playing() && !store::reduced_motion() {
+                                1.0_f32
+                            } else {
+                                0.0_f32
                             })
-                            .uniform("active", move || {
-                                UniformValue::from(
-                                    if is_playing() && !store::reduced_motion() {
-                                        1.0_f32
-                                    } else {
-                                        0.0_f32
-                                    },
-                                )
-                            })
-                    }
-                },
-            )
+                        })
+                        .into_element()
+                }
+            })
             .otherwise(move || {
                 let bar_w = (size_px * 0.19).max(2.5);
                 let gap = (size_px * 0.12).max(2.0);
@@ -402,27 +400,21 @@ pub fn live_equalizer_indicator(
                     .child(
                         view()
                             .w(px(bar_w))
-                            .h(move || {
-                                px(size_px * if is_playing() { 0.56 } else { 0.34 })
-                            })
+                            .h(move || px(size_px * if is_playing() { 0.56 } else { 0.34 }))
                             .rounded_full()
                             .bg(color_player_accent),
                     )
                     .child(
                         view()
                             .w(px(bar_w))
-                            .h(move || {
-                                px(size_px * if is_playing() { 0.88 } else { 0.54 })
-                            })
+                            .h(move || px(size_px * if is_playing() { 0.88 } else { 0.54 }))
                             .rounded_full()
                             .bg(color_player_accent),
                     )
                     .child(
                         view()
                             .w(px(bar_w))
-                            .h(move || {
-                                px(size_px * if is_playing() { 0.44 } else { 0.38 })
-                            })
+                            .h(move || px(size_px * if is_playing() { 0.44 } else { 0.38 }))
                             .rounded_full()
                             .bg(color_player_accent),
                     )
@@ -543,7 +535,12 @@ mod tests {
     #[test]
     fn ambient_and_eq_shaders_compile() {
         assert!(Shader::compile(AMBIENT_DRIFT_WGSL).is_ok());
-        assert!(Shader::compile(EQ_BARS_WGSL).is_ok());
+        let eq_res = Shader::compile(EQ_BARS_WGSL);
+        assert!(
+            eq_res.is_ok(),
+            "EQ_BARS_WGSL compile error: {:?}",
+            eq_res.err()
+        );
     }
 
     #[test]

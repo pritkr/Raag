@@ -22,18 +22,13 @@ use crate::ui::tokens::{
     radius_pill,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LyricsScrollMode {
     /// Automatically centers active line at 38% viewport height on line change.
+    #[default]
     AutoFollow,
     /// User manually scrolled; suppress auto-scroll until `resume_at_unix_ms` or tap "Sync".
     UserBrowsing { resume_at_unix_ms: u64 },
-}
-
-impl Default for LyricsScrollMode {
-    fn default() -> Self {
-        Self::AutoFollow
-    }
 }
 
 pub const PROGRAMMATIC_SCROLL_GUARD_MS: u64 = 350;
@@ -203,10 +198,11 @@ pub fn lyrics_screen() -> impl IntoElement {
                                                     let Some(l) = l_opt else {
                                                         return view().flex_1().into_element();
                                                     };
-                                                    let is_word = store::current_lyrics()
-                                                        .is_some_and(|d| {
-                                                            d.sync_kind == LyricSyncKind::Word
-                                                        })
+                                                    let active_now = is_active();
+                                                    let is_word = active_now
+                                                        && store::current_lyrics().is_some_and(
+                                                            |d| d.sync_kind == LyricSyncKind::Word,
+                                                        )
                                                         && !l.words.is_empty();
                                                     if is_word {
                                                         let pos = store::player_snapshot()
@@ -222,6 +218,11 @@ pub fn lyrics_screen() -> impl IntoElement {
                                                                     text(w.text)
                                                                         .text_xl()
                                                                         .font_weight(FontWeight::BOLD)
+                                                                        .opacity(if lit {
+                                                                            1.0_f32
+                                                                        } else {
+                                                                            0.42_f32
+                                                                        })
                                                                         .text_color(move || {
                                                                             if lit {
                                                                                 color_lyric_active()
@@ -237,12 +238,12 @@ pub fn lyrics_screen() -> impl IntoElement {
                                                             .flex_1()
                                                             .text_base()
                                                             .font_weight(FontWeight::MEDIUM)
-                                                            .style_when(is_active, |s| {
-                                                                s.text_xl()
+                                                            .when(active_now, |t| {
+                                                                t.text_xl()
                                                                     .font_weight(FontWeight::BOLD)
                                                             })
                                                             .text_color(move || {
-                                                                if is_active() {
+                                                                if active_now {
                                                                     color_lyric_active()
                                                                 } else {
                                                                     color_lyric_inactive()

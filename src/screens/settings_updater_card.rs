@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use resonance_contract::{UpdateChannel, UpdateInfo, UpdatePhase};
 
 use crate::ui::controls::{glass_pill_button, hero_pill_button, secondary_button, setting_switch};
-use crate::ui::text_format::format_recoverable_error;
+use crate::ui::text_format::{format_mb, format_recoverable_error};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, color_status_ok, frosted_settings_card, glass_hairline,
     pill_glass_surface, radius_card,
@@ -31,10 +31,6 @@ pub struct UpdaterCardProps {
     pub on_skip_version: Rc<dyn Fn(String)>,
     pub on_install_on_quit: Rc<dyn Fn()>,
     pub on_restart_now: Rc<dyn Fn()>,
-}
-
-fn format_mb(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
 }
 
 /// Settings card for app updates, channel selection, and audio-aware install actions.

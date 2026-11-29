@@ -336,7 +336,9 @@ pub fn back_button(on_press: impl Fn() + 'static) -> impl IntoElement {
         .hover(|s| s.bg(pill_glass_hover))
         .active(|s| s.scale(active_press_scale).opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-        .child(icon(IconKind::ChevronLeft, 16.0, move || theme().foreground))
+        .child(icon(IconKind::ChevronLeft, 16.0, move || {
+            theme().foreground
+        }))
         .child(
             text("Back")
                 .number_of_lines(1)

@@ -128,7 +128,10 @@ impl RemoteConfigSyncService {
     }
 
     pub fn status(&self) -> RemoteConfigStatus {
-        self.status.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.status
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Synchronously loads the last verified cached `ClientMatrix` from `cache_dir/remote_config/`
@@ -388,10 +391,12 @@ impl RemoteConfigSyncService {
     }
 
     fn save_sync_meta(&self, key: &str, meta: &SyncMeta, now_unix_secs: u64) {
-        if let Ok(json) = serde_json::to_string(meta) {
-            let _ = self
+        if let Ok(json) = serde_json::to_string(meta)
+            && let Err(err) = self
                 .cache
-                .put_metadata(key, &json, CHECK_TTL_SECS, now_unix_secs);
+                .put_metadata(key, &json, CHECK_TTL_SECS, now_unix_secs)
+        {
+            log::debug!("remote_config save_sync_meta failed: {err}");
         }
     }
 }
@@ -491,14 +496,18 @@ fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> CoreResult<()> {
         Ok(())
     })();
     if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
+        if let Err(err) = fs::remove_file(&tmp) {
+            log::debug!("remote_config cleanup failed: {err}");
+        }
         return Err(e);
     }
     if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(CoreError::Cache(resonance_contract::CacheError::Io(format!(
-            "rename remote_config file: {e}"
-        ))));
+        if let Err(err) = fs::remove_file(&tmp) {
+            log::debug!("remote_config cleanup failed: {err}");
+        }
+        return Err(CoreError::Cache(resonance_contract::CacheError::Io(
+            format!("rename remote_config file: {e}"),
+        )));
     }
     Ok(())
 }

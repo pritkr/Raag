@@ -43,20 +43,35 @@ fn detect_image_mime(bytes: &[u8]) -> &'static str {
     }
 }
 
-fn simple_response(status: StatusCode, msg: &'static str) -> Response<Full<Bytes>> {
-    Response::builder()
-        .status(status)
-        .header(CONTENT_TYPE, "text/plain; charset=utf-8")
-        .body(Full::new(Bytes::from_static(msg.as_bytes())))
-        .unwrap()
+fn finalize_response(
+    builder: hyper::http::response::Builder,
+    body: Full<Bytes>,
+) -> Response<Full<Bytes>> {
+    builder.body(body).unwrap_or_else(|err| {
+        log::warn!("failed to construct local route response: {err}");
+        let mut resp = Response::new(Full::new(Bytes::from_static(b"internal response error")));
+        *resp.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+        resp
+    })
 }
 
-fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
+fn simple_response(status: StatusCode, msg: &'static str) -> Response<Full<Bytes>> {
+    finalize_response(
+        Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, "text/plain; charset=utf-8"),
+        Full::new(Bytes::from_static(msg.as_bytes())),
+    )
+}
+
+pub(crate) fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     if total == 0 {
         return None;
     }
     let spec = header.strip_prefix("bytes=")?;
     let (start_s, end_s) = spec.split_once('-')?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
     if start_s.is_empty() {
         let suffix: u64 = end_s.parse().ok()?;
         if suffix == 0 {
@@ -101,16 +116,15 @@ pub async fn handle_local_request(
             return Some(simple_response(StatusCode::NOT_FOUND, "artwork not found"));
         };
         let mime = detect_image_mime(&bytes);
-        return Some(
+        return Some(finalize_response(
             Response::builder()
                 .status(StatusCode::OK)
                 .header(CONTENT_TYPE, mime)
                 .header(CONTENT_LENGTH, bytes.len())
                 .header("Cache-Control", "public, max-age=31536000, immutable")
-                .header("X-Resonance-Source", "local-art")
-                .body(Full::new(Bytes::copy_from_slice(&bytes)))
-                .unwrap(),
-        );
+                .header("X-Resonance-Source", "local-art"),
+            Full::new(Bytes::copy_from_slice(&bytes)),
+        ));
     }
 
     let track_id = path.strip_prefix("/local/")?;
@@ -166,26 +180,24 @@ pub async fn handle_local_request(
 
     let (status, start, end) = if let Some(rh) = range_header {
         let Some((s, e)) = parse_byte_range(rh, total) else {
-            return Some(
+            return Some(finalize_response(
                 Response::builder()
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                    .header(CONTENT_RANGE, format!("bytes */{total}"))
-                    .body(Full::new(Bytes::new()))
-                    .unwrap(),
-            );
+                    .header(CONTENT_RANGE, format!("bytes */{total}")),
+                Full::new(Bytes::new()),
+            ));
         };
         (StatusCode::PARTIAL_CONTENT, s, e)
     } else if total == 0 {
-        return Some(
+        return Some(finalize_response(
             Response::builder()
                 .status(StatusCode::OK)
                 .header(CONTENT_TYPE, record.mime_type.as_str())
                 .header(CONTENT_LENGTH, 0)
                 .header(ACCEPT_RANGES, "bytes")
-                .header("X-Resonance-Source", "local-file")
-                .body(Full::new(Bytes::new()))
-                .unwrap(),
-        );
+                .header("X-Resonance-Source", "local-file"),
+            Full::new(Bytes::new()),
+        ));
     } else {
         (StatusCode::OK, 0, total - 1)
     };
@@ -227,5 +239,5 @@ pub async fn handle_local_request(
         builder = builder.header(CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
     }
 
-    Some(builder.body(Full::new(body)).unwrap())
+    Some(finalize_response(builder, Full::new(body)))
 }

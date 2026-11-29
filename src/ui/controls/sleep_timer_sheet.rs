@@ -154,10 +154,7 @@ pub fn sleep_timer_sheet() -> impl IntoElement {
             .items_center()
             .justify_center()
             .p_4()
-            .style_when(
-                || !is_desktop_layout(),
-                |s| s.justify_end().p_2(),
-            )
+            .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
             .child(
                 view()
                     .test_id("modal-sheet-panel")

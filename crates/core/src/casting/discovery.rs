@@ -123,7 +123,9 @@ impl CastDiscoveryService {
                         _ = tokio::time::sleep(Duration::from_millis(250)) => {}
                     }
                 }
-                let _ = daemon.shutdown();
+                if let Err(err) = daemon.shutdown() {
+                    log::debug!("mDNS daemon shutdown error: {err}");
+                }
             });
         }
 
@@ -168,7 +170,9 @@ impl CastDiscoveryService {
                         }
                     }
                 }
-                let _ = shutdown_rx.changed().await;
+                if shutdown_rx.changed().await.is_err() {
+                    log::debug!("SSDP discovery shutdown channel closed");
+                }
             });
         }
 
@@ -191,8 +195,10 @@ impl CastDiscoveryService {
     }
 
     pub fn stop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(true);
+        if let Some(tx) = self.shutdown_tx.take()
+            && tx.send(true).is_err()
+        {
+            log::debug!("cast discovery already stopped");
         }
     }
 }
@@ -210,7 +216,9 @@ async fn emit_sorted(
     let map = devices.read().await;
     let mut list: Vec<CastDevice> = map.values().cloned().collect();
     list.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-    let _ = tx.send(list);
+    if tx.send(list).is_err() {
+        log::debug!("cast discovery has no active subscribers");
+    }
 }
 
 fn chromecast_from_mdns(info: &mdns_sd::ServiceInfo) -> Option<CastDevice> {

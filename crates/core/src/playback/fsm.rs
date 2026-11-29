@@ -94,6 +94,12 @@ impl PlaybackFsm {
         }
     }
 
+    fn transition_state(&mut self, next: PlayerState) {
+        if let Err(err) = self.snapshot.state.transition(next) {
+            log::warn!("playback FSM transition ignored: {err}");
+        }
+    }
+
     /// Transitions into `Loading` for the current queue track, resetting per-track state.
     pub fn begin_loading(&mut self, resume_ms: u64) -> CoreResult<Track> {
         let Some(track) = self.snapshot.queue.current_track().cloned() else {
@@ -109,7 +115,7 @@ impl PlaybackFsm {
         self.prewarmed_video_id = None;
         self.codec_badge = None;
         self.ended_triggered = false;
-        let _ = self.snapshot.state.transition(PlayerState::Loading);
+        self.transition_state(PlayerState::Loading);
         Ok(track)
     }
 
@@ -117,25 +123,22 @@ impl PlaybackFsm {
         self.snapshot.active_proxy_url = Some(proxy_url);
         self.snapshot.duration_ms = duration_ms;
         self.snapshot.offline_mode = offline_used;
-        let _ = self.snapshot.state.transition(PlayerState::Buffering);
+        self.transition_state(PlayerState::Buffering);
     }
 
     pub fn enter_playing(&mut self) {
         self.paused_by_focus = false;
-        let _ = self.snapshot.state.transition(PlayerState::Playing);
+        self.transition_state(PlayerState::Playing);
     }
 
     pub fn enter_paused(&mut self) {
         self.paused_by_focus = false;
-        let _ = self.snapshot.state.transition(PlayerState::Paused);
+        self.transition_state(PlayerState::Paused);
         self.snapshot.queue.resume_position_ms = self.snapshot.position_ms;
     }
 
     pub fn enter_error(&mut self, message: impl Into<String>) {
-        let _ = self
-            .snapshot
-            .state
-            .transition(PlayerState::Error(message.into()));
+        self.transition_state(PlayerState::Error(message.into()));
     }
 
     pub fn clear_to_idle(&mut self) {
@@ -149,7 +152,7 @@ impl PlaybackFsm {
         self.sponsor_segments.clear();
         self.skipped_segments.clear();
         self.codec_badge = None;
-        let _ = self.snapshot.state.transition(PlayerState::Idle);
+        self.transition_state(PlayerState::Idle);
     }
 
     pub fn set_sleep_timer(&mut self, timer: SleepTimerState) {

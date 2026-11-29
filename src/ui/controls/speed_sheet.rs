@@ -127,10 +127,7 @@ pub fn speed_sheet() -> impl IntoElement {
             .items_center()
             .justify_center()
             .p_4()
-            .style_when(
-                || !is_desktop_layout(),
-                |s| s.justify_end().p_2(),
-            )
+            .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
             .child(
                 view()
                     .test_id("modal-sheet-panel")
@@ -305,8 +302,7 @@ pub fn speed_sheet() -> impl IntoElement {
                                         .hover(|s| s.bg(pill_glass_hover))
                                         .active(|s| s.scale(speed_press_scale))
                                         .focus_visible(|s| {
-                                            s.outline(px(2.0))
-                                                .outline_color(move || theme().ring)
+                                            s.outline(px(2.0)).outline_color(move || theme().ring)
                                         })
                                         .child(
                                             text("Reset to 1.0×")

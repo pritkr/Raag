@@ -104,12 +104,11 @@ impl HybridMusicProvider {
                 None,
                 Some(Arc::clone(&inner)),
             ));
-            let playback: Arc<dyn PlaybackResolver> = Arc::new(
-                RustyPipePlaybackAdapter::with_visitor_data(
+            let playback: Arc<dyn PlaybackResolver> =
+                Arc::new(RustyPipePlaybackAdapter::with_visitor_data(
                     browse.shared_client(),
                     browse.shared_visitor_data(),
-                ),
-            );
+                ));
             (Some(browse), Some(playback))
         };
         #[cfg(not(feature = "provider-rustypipe"))]
@@ -242,8 +241,10 @@ impl HybridMusicProvider {
     }
 
     pub async fn warm_player_solver(&self) {
-        if let Some(inner) = &self.inner {
-            let _ = inner.warm_player_solver().await;
+        if let Some(inner) = &self.inner
+            && let Err(err) = inner.warm_player_solver().await
+        {
+            log::debug!("warm_player_solver skipped: {err}");
         }
     }
 
@@ -257,15 +258,11 @@ impl HybridMusicProvider {
         params: Option<&str>,
     ) -> CoreResult<(Vec<HomeSection>, Vec<MoodCategory>)> {
         let chips_key = "hybrid:home_mood_chips:v1";
-        let trimmed_params = params.map(str::trim).filter(|p| !p.is_empty());
-
-        if trimmed_params.is_none() {
+        let Some(mood_param) = params.map(str::trim).filter(|p| !p.is_empty()) else {
             let (cached_chips, _) = self.read_swr::<Vec<MoodCategory>>(chips_key);
             let sections = self.home().await?;
             return Ok((sections, cached_chips.unwrap_or_default()));
-        }
-
-        let mood_param = trimmed_params.unwrap();
+        };
         let mood_cache_key = format!("hybrid:home_mood:{mood_param}");
         let (cached_mood, is_stale) = self.read_swr::<Vec<HomeSection>>(&mood_cache_key);
         if let Some(fresh) = cached_mood.as_ref().filter(|s| !is_stale && !s.is_empty()) {
@@ -352,7 +349,10 @@ impl HybridMusicProvider {
         let trimmed = query.trim();
         let filter_tag = params.unwrap_or("all");
         let cache_key = format!("hybrid:search:{filter_tag}:{}", trimmed.to_lowercase());
-        let plays_key = format!("hybrid:search_plays:{filter_tag}:{}", trimmed.to_lowercase());
+        let plays_key = format!(
+            "hybrid:search_plays:{filter_tag}:{}",
+            trimmed.to_lowercase()
+        );
 
         let (cached, is_stale) = self.read_swr::<SearchResults>(&cache_key);
         if let Some(fresh) = cached.as_ref().filter(|_| !is_stale) {
@@ -407,7 +407,9 @@ impl HybridMusicProvider {
             Ok(Some((json, is_stale))) => match serde_json::from_str::<T>(&json) {
                 Ok(val) => (Some(val), is_stale),
                 Err(_) => {
-                    let _ = cache.evict_metadata(key);
+                    if let Err(err) = cache.evict_metadata(key) {
+                        log::debug!("hybrid cache evict failed: {err}");
+                    }
                     (None, true)
                 }
             },
@@ -419,8 +421,10 @@ impl HybridMusicProvider {
         let Some(cache) = &self.cache else {
             return;
         };
-        if let Ok(json) = serde_json::to_string(val) {
-            let _ = cache.put_metadata(key, &json, ttl_secs, unix_secs());
+        if let Ok(json) = serde_json::to_string(val)
+            && let Err(err) = cache.put_metadata(key, &json, ttl_secs, unix_secs())
+        {
+            log::debug!("hybrid cache write_swr failed: {err}");
         }
     }
 }
@@ -942,7 +946,9 @@ fn merge_local_history_and_cache(snap: &mut LibrarySnapshot, cache: &dyn CacheSt
         }
     }
     if let Ok(json) = serde_json::to_string(snap) {
-        let _ = cache.put_metadata(LIBRARY_SNAPSHOT_METADATA_KEY, &json, 300, now);
+        if let Err(err) = cache.put_metadata(LIBRARY_SNAPSHOT_METADATA_KEY, &json, 300, now) {
+            log::debug!("library snapshot cache write failed: {err}");
+        }
     }
 }
 

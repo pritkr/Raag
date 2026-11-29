@@ -29,9 +29,7 @@ mod host {
     use hyper::service::service_fn;
     use hyper::{Method, Request, Response, StatusCode, header};
     use hyper_util::rt::TokioIo;
-    use nsh_core::audio::{
-        AudioBackend as NshAudioTrait, AudioCommand, AudioEvent, AudioSink,
-    };
+    use nsh_core::audio::{AudioBackend as NshAudioTrait, AudioCommand, AudioEvent, AudioSink};
     use nsh_core::platform::Os;
     use nsh_core::{
         ApproxTextEngine, Bounds, Color, EdgeInsets, EventKind, EventPayload, MountBatch,
@@ -67,7 +65,7 @@ mod host {
     }
 
     impl PreviewAudioClockBackend {
-        fn start() -> Arc<Self> {
+        fn start() -> std::io::Result<Arc<Self>> {
             let state: Arc<Mutex<Option<PreviewTrackClock>>> = Arc::new(Mutex::new(None));
             let state_bg = Arc::clone(&state);
             std::thread::Builder::new()
@@ -84,7 +82,8 @@ mod host {
                             clock.last_tick = now;
                             continue;
                         }
-                        let dt_ms = now.saturating_duration_since(clock.last_tick).as_millis() as f64;
+                        let dt_ms =
+                            now.saturating_duration_since(clock.last_tick).as_millis() as f64;
                         clock.last_tick = now;
                         if dt_ms <= 0.0 {
                             continue;
@@ -116,12 +115,11 @@ mod host {
                             });
                         }
                     }
-                })
-                .expect("spawn preview audio clock thread");
-            Arc::new(Self {
+                })?;
+            Ok(Arc::new(Self {
                 state,
                 initial_track_opened: std::sync::atomic::AtomicBool::new(false),
-            })
+            }))
         }
 
         fn lookup_duration_ms(src: &str) -> u64 {
@@ -210,10 +208,8 @@ mod host {
                         clock.rate = settings.rate;
                     }
                 }
-                AudioCommand::Close { id } => {
-                    if guard.as_ref().is_some_and(|c| c.id == id) {
-                        *guard = None;
-                    }
+                AudioCommand::Close { id } if guard.as_ref().is_some_and(|c| c.id == id) => {
+                    *guard = None;
                 }
                 _ => {}
             }
@@ -228,7 +224,9 @@ mod host {
 
     impl MountSink for ChannelSink {
         fn submit(&self, batch: MountBatch) {
-            let _ = self.tx.send(batch);
+            if let Err(err) = self.tx.send(batch) {
+                eprintln!("[nsh_preview] mount channel closed: {err}");
+            }
         }
 
         fn report_error(&self, message: &str) {
@@ -837,9 +835,13 @@ mod host {
         fn flush_once(&mut self) {
             let (done_tx, done_rx) = crossbeam_channel::bounded::<()>(1);
             self.control.flush(move |_| {
-                let _ = done_tx.send(());
+                if let Err(err) = done_tx.send(()) {
+                    eprintln!("[nsh_preview] flush ack receiver closed: {err}");
+                }
             });
-            let _ = done_rx.recv_timeout(Duration::from_secs(2));
+            if let Err(err) = done_rx.recv_timeout(Duration::from_secs(2)) {
+                eprintln!("[nsh_preview] flush barrier timed out: {err}");
+            }
             self.drain_ready();
         }
 
@@ -852,7 +854,7 @@ mod host {
             if !self.scene.pending_sub_roots.is_empty() {
                 let size = Size::new(Points(self.scene.width), Points(self.scene.height));
                 let safe_area = self.scene.safe_area;
-                let pending: Vec<NodeId> = self.scene.pending_sub_roots.drain(..).collect();
+                let pending = std::mem::take(&mut self.scene.pending_sub_roots);
                 for rid in pending {
                     self.control.set_root_size(rid, size, safe_area);
                 }
@@ -940,7 +942,7 @@ mod host {
             .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type")
             .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, OPTIONS")
             .body(Full::new(Bytes::from(bytes)))
-            .unwrap()
+            .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"{}"))))
     }
 
     fn make_environment(device: &str, scheme: &str) -> (Size<Points>, Environment) {
@@ -1233,9 +1235,9 @@ mod host {
         let (tx, rx) = crossbeam_channel::unbounded();
         let (initial_size, initial_env) = make_environment("desktop", "dark");
         let tokens = nsh_base::tokens_of(Some(THEME_JSON))
-            .expect("theme.json must parse into valid NSH tokens");
+            .map_err(|err| format!("theme.json must parse into valid NSH tokens: {err}"))?;
 
-        let audio_clock = PreviewAudioClockBackend::start();
+        let audio_clock = PreviewAudioClockBackend::start()?;
         let config = EngineConfig {
             viewport: initial_size,
             environment: initial_env,
@@ -1251,7 +1253,7 @@ mod host {
                 ctrl.set_tokens(Some(tokens));
             },
         )
-        .expect("Pure Rust NSH engine starts cleanly");
+        .map_err(|err| format!("Pure Rust NSH engine failed to start: {err:?}"))?;
 
         let control = engine.control();
         let mut host = HostState {
@@ -1282,7 +1284,9 @@ mod host {
             let st = Arc::clone(&shared);
             tokio::spawn(async move {
                 let svc = service_fn(move |req| handle_request(req, Arc::clone(&st)));
-                let _ = http1::Builder::new().serve_connection(io, svc).await;
+                if let Err(err) = http1::Builder::new().serve_connection(io, svc).await {
+                    eprintln!("[nsh_preview] HTTP connection error: {err}");
+                }
             });
         }
     }

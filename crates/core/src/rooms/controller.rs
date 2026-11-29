@@ -277,7 +277,9 @@ impl RoomController {
 
     pub async fn leave(&mut self) -> Result<(), String> {
         self.connected = false;
-        let _ = self.send_wire_message(RoomWireMessage::Leave).await;
+        if let Err(err) = self.send_wire_message(RoomWireMessage::Leave).await {
+            log::debug!("room leave send failed: {err}");
+        }
         if let Some(ws) = self.ws.as_mut() {
             ws.close().await;
         }
@@ -458,5 +460,7 @@ pub fn wire_h2_room_events(
     tx: mpsc::UnboundedSender<RoomStateSnapshot>,
     controller: &RoomController,
 ) {
-    let _ = tx.send(controller.snapshot());
+    if tx.send(controller.snapshot()).is_err() {
+        log::debug!("room event receiver closed");
+    }
 }

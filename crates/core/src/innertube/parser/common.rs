@@ -13,18 +13,24 @@ pub fn extract_visitor_data(resp: &Value) -> Option<String> {
 
 /// Parses duration strings like `"3:45"` or `"1:02:10"` into milliseconds.
 pub fn parse_duration_text(text: &str) -> u64 {
-    let parts: Vec<u64> = text
-        .trim()
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
+    let parts: Vec<u64> = trimmed
         .split(':')
         .filter_map(|p| p.trim().parse::<u64>().ok())
         .collect();
     let secs = match parts.as_slice() {
-        [m, s] => m * 60 + s,
-        [h, m, s] => h * 3600 + m * 60 + s,
+        [m, s] => m.saturating_mul(60).saturating_add(*s),
+        [h, m, s] => h
+            .saturating_mul(3600)
+            .saturating_add(m.saturating_mul(60))
+            .saturating_add(*s),
         [s] => *s,
         _ => 0,
     };
-    secs * 1000
+    secs.saturating_mul(1000)
 }
 
 pub(crate) fn join_runs(v: &Value) -> String {

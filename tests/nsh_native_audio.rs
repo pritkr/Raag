@@ -6,6 +6,13 @@
 //! `Seek`, `Set`, `Close`) against Resonance's Loopback HTTP Proxy URLs, and that
 //! native `AudioEvent`s (`Progress`, `Ended`, `Load`) flow back into the UI.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

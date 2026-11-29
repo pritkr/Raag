@@ -183,8 +183,10 @@ impl CastTransport for DlnaTransport {
         if payload.autoplay {
             self.play().await?;
         }
-        if payload.start_position_ms > 0 {
-            let _ = self.seek_ms(payload.start_position_ms).await;
+        if payload.start_position_ms > 0
+            && let Err(err) = self.seek_ms(payload.start_position_ms).await
+        {
+            log::debug!("DLNA initial seek failed: {err}");
         }
         Ok(())
     }
@@ -262,9 +264,12 @@ impl CastTransport for DlnaTransport {
     }
 
     async fn disconnect(&self) -> CoreResult<()> {
-        let _ = self
+        if let Err(err) = self
             .soap_call(AV_TRANSPORT_SERVICE, "Stop", "<InstanceID>0</InstanceID>")
-            .await;
+            .await
+        {
+            log::debug!("DLNA stop on disconnect failed: {err}");
+        }
         *self.control_url.lock().await = None;
         Ok(())
     }

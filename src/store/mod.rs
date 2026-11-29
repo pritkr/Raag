@@ -145,7 +145,9 @@ pub fn resolve_artwork_url(raw: Option<String>) -> Option<String> {
                 }
                 _ => {
                     use std::fmt::Write;
-                    let _ = write!(encoded, "%{b:02X}");
+                    if let Err(err) = write!(encoded, "%{b:02X}") {
+                        log::debug!("non-fatal error: {err}");
+                    }
                 }
             }
         }
@@ -222,9 +224,13 @@ pub(crate) fn apply_nsh_appearance(choice: ThemeChoice) {
         ThemeChoice::Light => Appearance::Light,
         ThemeChoice::Dark => Appearance::Dark,
     };
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         set_color_scheme(appearance);
-    }));
+    }))
+    .is_err()
+    {
+        log::debug!("set_color_scheme skipped outside active NSH frame");
+    }
 }
 
 pub(crate) fn sync_android_back_state() {
@@ -287,7 +293,11 @@ fn apply_live_update(update: LiveUpdate) {
                     .collect();
                 crate::platform::android::update_android_auto_tab("tab_home", home_tracks);
             }
-            catalog_signal().update(|c| c.apply_home_loaded(res));
+            let (recent, liked) = library_signal().with(|l| {
+                let recent: Vec<_> = l.history.iter().map(|h| h.track.clone()).collect();
+                (recent, l.liked_tracks.clone())
+            });
+            catalog_signal().update(|c| c.apply_home_loaded(res, &recent, &liked));
         }
         LiveUpdate::HomeMoodLoaded {
             mood,
@@ -308,7 +318,12 @@ fn apply_live_update(update: LiveUpdate) {
                     .collect();
                 crate::platform::android::update_android_auto_tab("tab_home", home_tracks);
             }
-            catalog_signal().update(|c| c.apply_home_mood_loaded(mood, chips, result));
+            let (recent, liked) = library_signal().with(|l| {
+                let recent: Vec<_> = l.history.iter().map(|h| h.track.clone()).collect();
+                (recent, l.liked_tracks.clone())
+            });
+            catalog_signal()
+                .update(|c| c.apply_home_mood_loaded(mood, chips, result, &recent, &liked));
         }
         LiveUpdate::ExplorePageLoaded(res) => {
             catalog_signal().update(|c| c.apply_explore_page(res));
@@ -335,7 +350,8 @@ fn apply_live_update(update: LiveUpdate) {
             result,
             plays,
         } => {
-            catalog_signal().update(|c| c.apply_search_loaded_gen(generation, &query, result, plays));
+            catalog_signal()
+                .update(|c| c.apply_search_loaded_gen(generation, &query, result, plays));
         }
         LiveUpdate::SearchSuggestionsLoaded {
             prefix,
@@ -353,7 +369,7 @@ fn apply_live_update(update: LiveUpdate) {
         LiveUpdate::CollectionLoaded { generation, result } => match result {
             Ok(playlist) => {
                 catalog_signal().update(|c| {
-                    let _ = c.apply_collection_loaded_gen(generation, playlist);
+                    let _applied = c.apply_collection_loaded_gen(generation, playlist);
                 });
             }
             Err(err) => {

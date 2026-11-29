@@ -6,6 +6,13 @@
 //!   `SAPISIDHASH` signing, SWR cache eviction, `MutationWorker` FIFO + ATR coalescing,
 //!   `401` session revocation + queue drain, `429` backoff, and secret redaction.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -85,8 +92,10 @@ struct MockInnerTubeServer {
 
 impl Drop for MockInnerTubeServer {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown.take()
+            && tx.send(()).is_err()
+        {
+            // Mock server task already exited.
         }
     }
 }
@@ -208,9 +217,12 @@ impl MockInnerTubeServer {
                                     )
                                 }
                             });
-                            let _ = hyper::server::conn::http1::Builder::new()
+                            if let Err(err) = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(io, svc)
-                                .await;
+                                .await
+                            {
+                                eprintln!("mock server connection ended with error: {err}");
+                            }
                         });
                     }
                 }

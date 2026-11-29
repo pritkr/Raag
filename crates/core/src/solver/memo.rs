@@ -36,13 +36,22 @@ impl EjsMemoCache {
     /// and promoting hits back into L1.
     pub fn get(&self, player_hash: &str, raw_n: &str) -> Option<String> {
         let key = (player_hash.to_owned(), raw_n.to_owned());
-        if let Some(hit) = self.mem.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+        if let Some(hit) = self
+            .mem
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        {
             return Some(hit);
         }
         if let Some(db) = &self.sqlite
             && let Ok(Some(hit)) = db.transient().get_ejs_memo(player_hash, raw_n)
         {
-            self.mem.lock().unwrap_or_else(|e| e.into_inner()).insert(key, hit.clone());
+            self.mem
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, hit.clone());
             return Some(hit);
         }
         None
@@ -60,17 +69,25 @@ impl EjsMemoCache {
             (player_hash.to_owned(), raw_n.to_owned()),
             solved_n.to_owned(),
         );
-        if let Some(db) = &self.sqlite {
-            let _ = db
-                .transient()
-                .put_ejs_memo(player_hash, raw_n, solved_n, ast_meta_json, unix_secs());
+        if let Some(db) = &self.sqlite
+            && let Err(err) = db.transient().put_ejs_memo(
+                player_hash,
+                raw_n,
+                solved_n,
+                ast_meta_json,
+                unix_secs(),
+            )
+        {
+            log::debug!("ejs memo sqlite put failed: {err}");
         }
     }
 
     pub fn clear(&self) {
         self.mem.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        if let Some(db) = &self.sqlite {
-            let _ = db.transient().clear_ejs_memo();
+        if let Some(db) = &self.sqlite
+            && let Err(err) = db.transient().clear_ejs_memo()
+        {
+            log::debug!("ejs memo sqlite clear failed: {err}");
         }
     }
 }

@@ -162,7 +162,9 @@ pub fn cast_picker_sheet(
                         .rounded(radius_card)
                         .bg(pill_glass_surface)
                         .transition()
-                        .duration(|| motion::transition_ms(motion::PRESS_MS, store::reduced_motion()))
+                        .duration(|| {
+                            motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+                        })
                         .ease_out()
                         .hover(|s| s.bg(pill_glass_hover))
                         .active(|s| {

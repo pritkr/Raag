@@ -297,17 +297,23 @@ fn write_atomic_private_file(path: &Path, payload: &[u8]) -> Result<(), AuthErro
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+            if let Err(err) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)) {
+                log::warn!("failed to set 0600 permissions on {}: {err}", tmp.display());
+            }
         }
         Ok(())
     })();
 
     if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
+        if let Err(err) = fs::remove_file(&tmp) {
+            log::debug!("cleanup failed for {}: {err}", tmp.display());
+        }
         return Err(e);
     }
     if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
+        if let Err(err) = fs::remove_file(&tmp) {
+            log::debug!("cleanup failed for {}: {err}", tmp.display());
+        }
         return Err(AuthError::Keystore(e.to_string()));
     }
     Ok(())
@@ -388,8 +394,10 @@ impl AuthStore for FileAuthStore {
         if self.path.exists() {
             fs::remove_file(&self.path).map_err(|e| AuthError::Keystore(e.to_string()))?;
         }
-        if self.key_path.exists() {
-            let _ = fs::remove_file(&self.key_path);
+        if self.key_path.exists()
+            && let Err(err) = fs::remove_file(&self.key_path)
+        {
+            log::debug!("failed to remove auth key file: {err}");
         }
         Ok(())
     }
@@ -447,10 +455,11 @@ impl EncryptedSecretFile {
         if self.path.exists() {
             fs::remove_file(&self.path).map_err(|e| AuthError::Keystore(e.to_string()))?;
         }
-        if self.key_path.exists() {
-            let _ = fs::remove_file(&self.key_path);
+        if self.key_path.exists()
+            && let Err(err) = fs::remove_file(&self.key_path)
+        {
+            log::debug!("failed to remove auth key file: {err}");
         }
         Ok(())
     }
 }
-

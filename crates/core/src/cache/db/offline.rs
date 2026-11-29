@@ -90,7 +90,9 @@ impl OfflineVaultRepo {
                 Ok(records)
             }
             Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK;");
+                if let Err(rb_err) = conn.execute_batch("ROLLBACK;") {
+                    log::warn!("sqlite rollback failed: {rb_err}");
+                }
                 Err(e)
             }
         }
@@ -162,7 +164,9 @@ impl OfflineVaultRepo {
                 Ok(())
             }
             Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK;");
+                if let Err(rb_err) = conn.execute_batch("ROLLBACK;") {
+                    log::warn!("sqlite rollback failed: {rb_err}");
+                }
                 Err(e)
             }
         }
@@ -206,9 +210,7 @@ impl OfflineVaultRepo {
                 })?;
             let tracks: Vec<Track> = tstmt
                 .query_map(params![&cid], |r| r.get::<_, String>(0))
-                .map_err(|e| {
-                    CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string()))
-                })?
+                .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?
                 .flatten()
                 .filter_map(|json| serde_json::from_str::<Track>(&json).ok())
                 .collect();
@@ -219,10 +221,11 @@ impl OfflineVaultRepo {
 
     pub fn delete_pinned_collection(&self, collection_id: &str) -> CoreResult<bool> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = conn.execute(
+        conn.execute(
             "DELETE FROM pinned_collection_tracks WHERE collection_id = ?1",
             params![collection_id],
-        );
+        )
+        .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?;
         let removed = conn
             .execute(
                 "DELETE FROM pinned_collections WHERE collection_id = ?1",
@@ -464,7 +467,9 @@ impl OfflineStore for OfflineVaultRepo {
                 Ok(existing)
             }
             Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK;");
+                if let Err(rb_err) = conn.execute_batch("ROLLBACK;") {
+                    log::warn!("sqlite rollback failed: {rb_err}");
+                }
                 Err(e)
             }
         }

@@ -60,7 +60,7 @@ async fn lan_cast_relay_enforces_ip_pinning_256bit_token_and_http_206_ranges() {
             let data = payload.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
-                let _ = hyper::server::conn::http1::Builder::new()
+                if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(
                         io,
                         service_fn(move |req: Request<hyper::body::Incoming>| {
@@ -87,7 +87,10 @@ async fn lan_cast_relay_enforces_ip_pinning_256bit_token_and_http_206_ranges() {
                             }
                         }),
                     )
-                    .await;
+                    .await
+                {
+                    eprintln!("mock proxy connection ended: {err}");
+                }
             });
         }
     });

@@ -1,3 +1,10 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
@@ -53,9 +60,12 @@ async fn spawn_mock_server(routes: RouteMap) -> (SocketAddr, oneshot::Sender<()>
                                 )
                             }
                         });
-                        let _ = hyper::server::conn::http1::Builder::new()
+                        if let Err(err) = hyper::server::conn::http1::Builder::new()
                             .serve_connection(io, svc)
-                            .await;
+                            .await
+                        {
+                            eprintln!("mock server connection ended: {err}");
+                        }
                     });
                 }
             }
@@ -233,7 +243,9 @@ async fn ejs_solver_evicts_old_player_bundles_keeping_latest_three() {
         .filter(|n| n.starts_with("raw_"))
         .collect();
     assert_eq!(remaining.len(), 3, "expected 3 bundles, got {remaining:?}");
-    let _ = shutdown.send(());
+    if shutdown.send(()).is_err() {
+        // Mock server already stopped.
+    }
 }
 
 #[tokio::test]
@@ -354,7 +366,9 @@ async fn account_probe_detects_premium_and_free_accounts_and_preserves_on_networ
     assert!(!free_profile.is_premium);
     assert_eq!(client.account_tier(), AccountTier::FreeSignedIn);
 
-    let _ = shutdown.send(());
+    if shutdown.send(()).is_err() {
+        // Mock server already stopped.
+    }
 }
 
 #[tokio::test]
@@ -443,7 +457,9 @@ async fn remote_config_accepts_valid_ed25519_signature_and_rejects_tampered_or_r
     );
     assert!(svc.sync_client_matrix(true).await.is_err());
 
-    let _ = shutdown.send(());
+    if shutdown.send(()).is_err() {
+        // Mock server already stopped.
+    }
 }
 
 #[tokio::test]
@@ -523,5 +539,7 @@ async fn remote_solver_manifest_downloads_and_verifies_sha256_before_hot_swap() 
         "0.5.1-test"
     );
 
-    let _ = shutdown.send(());
+    if shutdown.send(()).is_err() {
+        // Mock server already stopped.
+    }
 }

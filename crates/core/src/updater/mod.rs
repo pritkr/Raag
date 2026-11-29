@@ -21,8 +21,8 @@ use crate::updater::installer::{
 };
 use crate::updater::manifest::{
     DEFAULT_BETA_MANIFEST_URL, DEFAULT_STABLE_MANIFEST_URL, EMBEDDED_UPDATER_PUBKEY_HEX,
-    MAX_MANIFEST_BYTES, current_platform_target, parse_verifying_key_hex,
-    select_update_for_target, validate_updater_url, verify_and_parse_manifest,
+    MAX_MANIFEST_BYTES, current_platform_target, parse_verifying_key_hex, select_update_for_target,
+    validate_updater_url, verify_and_parse_manifest,
 };
 
 #[derive(Clone)]
@@ -286,8 +286,7 @@ mod tests {
         let bytes = serde_json::to_vec(&manifest).unwrap();
         let sig = signing.sign(&bytes);
 
-        let parsed =
-            verify_and_parse_manifest(&bytes, &sig.to_bytes(), &verifying, false).unwrap();
+        let parsed = verify_and_parse_manifest(&bytes, &sig.to_bytes(), &verifying, false).unwrap();
         assert_eq!(parsed.version, "0.2.0");
 
         let mut tampered = bytes.clone();

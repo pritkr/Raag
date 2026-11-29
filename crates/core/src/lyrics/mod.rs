@@ -121,7 +121,9 @@ impl LyricsProvider for CascadeLyricsProvider {
             if let Ok(doc) = serde_json::from_str::<LyricsDocument>(&raw) {
                 return Ok(Some(doc));
             }
-            let _ = self.cache.evict_metadata(&cache_key);
+            if let Err(err) = self.cache.evict_metadata(&cache_key) {
+                log::debug!("failed to evict corrupt lyrics cache: {err}");
+            }
         }
 
         // Cascade: try YTM internal lyrics, then LRCLIB (prefer synced), then Better Lyrics.
@@ -139,10 +141,11 @@ impl LyricsProvider for CascadeLyricsProvider {
         let chosen = synced_doc.or(ytm_doc);
         if let Some(doc) = &chosen
             && let Ok(serialized) = serde_json::to_string(doc)
-        {
-            let _ = self
+            && let Err(err) = self
                 .cache
-                .put_metadata(&cache_key, &serialized, TTL_LYRICS_SECS, now);
+                .put_metadata(&cache_key, &serialized, TTL_LYRICS_SECS, now)
+        {
+            log::debug!("failed to cache lyrics: {err}");
         }
         Ok(chosen)
     }

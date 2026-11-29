@@ -80,31 +80,29 @@ impl IntegrationsService {
     }
 
     pub fn status_snapshot(&self) -> IntegrationLiveStatus {
-        self.status
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.status.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     /// Publishes an active "Now Playing" update across all enabled external integrations.
     pub async fn notify_now_playing(&self, track: &Track, position_ms: u64, is_playing: bool) {
-        let cfg = self
-            .config
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let cfg = self.config.read().map(|g| g.clone()).unwrap_or_default();
 
-        if cfg.listenbrainz_connected && !cfg.listenbrainz_token.trim().is_empty() && is_playing {
-            let _ = self
+        if cfg.listenbrainz_connected
+            && !cfg.listenbrainz_token.trim().is_empty()
+            && is_playing
+            && let Err(err) = self
                 .submit_listenbrainz(&cfg.listenbrainz_token, track, "playing_now")
-                .await;
+                .await
+        {
+            log::debug!("ListenBrainz playing_now failed: {err}");
         }
 
-        if cfg.lastfm_connected && is_playing {
-            if let Ok(mut st) = self.status.write() {
-                st.lastfm_scrobbles_queued = st.lastfm_scrobbles_queued.saturating_add(1);
-                st.last_event_summary = format!("Last.fm now playing: {}", track.title);
-            }
+        if cfg.lastfm_connected
+            && is_playing
+            && let Ok(mut st) = self.status.write()
+        {
+            st.lastfm_scrobbles_queued = st.lastfm_scrobbles_queued.saturating_add(1);
+            st.last_event_summary = format!("Last.fm now playing: {}", track.title);
         }
 
         if cfg.discord_rpc_enabled {
@@ -122,22 +120,18 @@ impl IntegrationsService {
 
     /// Submits a completed listen scrobble to ListenBrainz (`POST /1/submit-listens`).
     pub async fn submit_scrobble(&self, track: &Track) {
-        let cfg = self
-            .config
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let cfg = self.config.read().map(|g| g.clone()).unwrap_or_default();
 
-        if cfg.listenbrainz_connected && !cfg.listenbrainz_token.trim().is_empty() {
-            if self
+        if cfg.listenbrainz_connected
+            && !cfg.listenbrainz_token.trim().is_empty()
+            && self
                 .submit_listenbrainz(&cfg.listenbrainz_token, track, "single")
                 .await
                 .is_ok()
-                && let Ok(mut st) = self.status.write()
-            {
-                st.listenbrainz_scrobbles_sent = st.listenbrainz_scrobbles_sent.saturating_add(1);
-                st.last_event_summary = format!("Scrobbled to ListenBrainz: {}", track.title);
-            }
+            && let Ok(mut st) = self.status.write()
+        {
+            st.listenbrainz_scrobbles_sent = st.listenbrainz_scrobbles_sent.saturating_add(1);
+            st.last_event_summary = format!("Scrobbled to ListenBrainz: {}", track.title);
         }
     }
 

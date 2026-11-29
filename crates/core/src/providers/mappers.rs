@@ -10,24 +10,7 @@ use resonance_contract::{
 
 /// Parses `"mm:ss"` or `"hh:mm:ss"` duration strings into milliseconds.
 pub fn parse_duration_str_ms(raw: &str) -> u64 {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return 0;
-    }
-    let parts: Vec<u64> = trimmed
-        .split(':')
-        .filter_map(|p| p.trim().parse::<u64>().ok())
-        .collect();
-    let secs = match parts.as_slice() {
-        [s] => *s,
-        [m, s] => m.saturating_mul(60).saturating_add(*s),
-        [h, m, s] => h
-            .saturating_mul(3600)
-            .saturating_add(m.saturating_mul(60))
-            .saturating_add(*s),
-        _ => 0,
-    };
-    secs.saturating_mul(1000)
+    crate::innertube::parser::parse_duration_text(raw)
 }
 
 /// Deduplicates tracks in order by `track.id`.

@@ -115,12 +115,17 @@ impl QuickJsRuntime {
                                 match load_quickjs_context(&script_path, STEADY_STATE_HEAP_BYTES) {
                                     Ok((rt, ctx)) => loaded = Some((script_path, rt, ctx)),
                                     Err(e) => {
-                                        let _ = reply.send(Err(e));
+                                        drop(reply.send(Err(e)));
                                         continue;
                                     }
                                 }
                             }
-                            let (_, rt, ctx) = loaded.as_ref().unwrap();
+                            let Some((_, rt, ctx)) = loaded.as_ref() else {
+                                drop(reply.send(Err(CoreError::Solver(
+                                    "QuickJS solver context unavailable".to_owned(),
+                                ))));
+                                continue;
+                            };
                             let deadline = Instant::now() + JS_WATCHDOG_TIMEOUT;
                             rt.set_interrupt_handler(Some(Box::new(move || {
                                 Instant::now() >= deadline
@@ -130,7 +135,7 @@ impl QuickJsRuntime {
                             if res.is_err() {
                                 loaded = None;
                             }
-                            let _ = reply.send(res);
+                            drop(reply.send(res));
                         }
                         Ok(WorkerJob::Jsc {
                             bundle_path,
@@ -156,7 +161,7 @@ impl QuickJsRuntime {
                                         }
                                         Err(e) => Err(e),
                                     };
-                                let _ = reply.send(res);
+                                drop(reply.send(res));
                             } else {
                                 if loaded.as_ref().is_none_or(|(p, _, _)| *p != bundle_path) {
                                     loaded = None;
@@ -166,12 +171,17 @@ impl QuickJsRuntime {
                                     ) {
                                         Ok((rt, ctx)) => loaded = Some((bundle_path, rt, ctx)),
                                         Err(e) => {
-                                            let _ = reply.send(Err(e));
+                                            drop(reply.send(Err(e)));
                                             continue;
                                         }
                                     }
                                 }
-                                let (_, rt, ctx) = loaded.as_ref().unwrap();
+                                let Some((_, rt, ctx)) = loaded.as_ref() else {
+                                    drop(reply.send(Err(CoreError::Solver(
+                                        "QuickJS jsc context unavailable".to_owned(),
+                                    ))));
+                                    continue;
+                                };
                                 let deadline = Instant::now() + JS_WATCHDOG_TIMEOUT;
                                 rt.set_interrupt_handler(Some(Box::new(move || {
                                     Instant::now() >= deadline
@@ -181,7 +191,7 @@ impl QuickJsRuntime {
                                 if res.is_err() {
                                     loaded = None;
                                 }
-                                let _ = reply.send(res);
+                                drop(reply.send(res));
                             }
                         }
                         Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return,
@@ -421,32 +431,31 @@ impl DenoSidecarRuntime {
         use tokio::io::AsyncWriteExt;
 
         let deno_bin = self.deno_binary.clone();
-        let fut = async move {
-            let mut child = tokio::process::Command::new(&deno_bin)
-                .args(Self::build_stdin_sandbox_args())
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .kill_on_drop(true)
-                .spawn()
-                .map_err(|e| CoreError::Solver(format!("failed to spawn deno sidecar: {e}")))?;
+        let fut =
+            async move {
+                let mut child = tokio::process::Command::new(&deno_bin)
+                    .args(Self::build_stdin_sandbox_args())
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .map_err(|e| CoreError::Solver(format!("failed to spawn deno sidecar: {e}")))?;
 
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin
-                    .write_all(script.as_bytes())
-                    .await
-                    .map_err(|e| CoreError::Solver(format!("failed to write deno stdin: {e}")))?;
-                stdin
-                    .shutdown()
-                    .await
-                    .map_err(|e| CoreError::Solver(format!("failed to close deno stdin: {e}")))?;
-            }
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(script.as_bytes()).await.map_err(|e| {
+                        CoreError::Solver(format!("failed to write deno stdin: {e}"))
+                    })?;
+                    stdin.shutdown().await.map_err(|e| {
+                        CoreError::Solver(format!("failed to close deno stdin: {e}"))
+                    })?;
+                }
 
-            child
-                .wait_with_output()
-                .await
-                .map_err(|e| CoreError::Solver(format!("deno sidecar wait error: {e}")))
-        };
+                child
+                    .wait_with_output()
+                    .await
+                    .map_err(|e| CoreError::Solver(format!("deno sidecar wait error: {e}")))
+            };
 
         tokio::time::timeout(self.timeout, fut)
             .await

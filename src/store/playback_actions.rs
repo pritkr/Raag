@@ -3,12 +3,9 @@
 use std::sync::{OnceLock, RwLock};
 
 use nsh_core::prelude::SharedString;
-use resonance_contract::{
-    AudioTelemetry, LyricsDocument, PlayerSnapshot, RepeatMode, Track,
-};
+use resonance_contract::{AudioTelemetry, LyricsDocument, PlayerSnapshot, RepeatMode, Track};
 use resonance_core::palette::{
-    AmbientPalette, cache_extracted_palette, has_extracted_palette,
-    palette_for_track_with_artwork,
+    AmbientPalette, cache_extracted_palette, has_extracted_palette, palette_for_track_with_artwork,
 };
 
 use crate::live_engine::{self, EngineCommand};
@@ -25,10 +22,7 @@ fn last_active_palette() -> &'static RwLock<AmbientPalette> {
 }
 
 fn read_last_active_palette() -> AmbientPalette {
-    last_active_palette()
-        .read()
-        .map(|g| *g)
-        .unwrap_or_default()
+    last_active_palette().read().map(|g| *g).unwrap_or_default()
 }
 
 fn store_last_active_palette(palette: AmbientPalette) {
@@ -263,8 +257,7 @@ pub fn previous_track() {
     playback_signal().update(|p| {
         let was_past_threshold = p.player.position_ms > 3_000;
         moved = p.previous_track(live, proxy_stream_url);
-        sought_to_start =
-            moved.is_none() && was_past_threshold && p.player.current_track.is_some();
+        sought_to_start = moved.is_none() && was_past_threshold && p.player.current_track.is_some();
     });
     if live {
         if moved.is_some() {

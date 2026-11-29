@@ -25,24 +25,24 @@ use resonance_contract::{
     CastDevice, CastSessionState, DownloadRecord, EventBus, ExplorePage, HomeSection,
     LibraryCollectionRef, LibrarySnapshot, LikeAction, LocalFolderRoot, LocalScanProgress,
     LocalTrackRecord, LyricsDocument, MoodCategory, MutationCommand, MutationReceipt,
-    PlayerSnapshot, Playlist, PlaylistEditOp, PlaylistPrivacy, PoTokenDiagnostics,
-    QueuePermission, RemoteConfigStatus, RepeatMode, SearchCategory, SearchResults, SettingsV1,
-    SleepTimerState, Track, TrackId, UpdateChannel, UpdateInfo, UpdatePhase, WatchtimeReport,
+    PlayerSnapshot, Playlist, PlaylistEditOp, PlaylistPrivacy, PoTokenDiagnostics, QueuePermission,
+    RemoteConfigStatus, RepeatMode, SearchCategory, SearchResults, SettingsV1, SleepTimerState,
+    Track, TrackId, UpdateChannel, UpdateInfo, UpdatePhase, WatchtimeReport,
 };
 use resonance_core::audio_dsp::DspConfig;
 use resonance_core::auth_flows::TvOAuthTokenManager;
+use resonance_core::cache::{ArtworkCache, ChunkCache, SqliteCacheStore};
 pub use resonance_core::cache::{
     load_cached_library_snapshot, load_persisted_settings, save_persisted_settings,
 };
-use resonance_core::cache::{ArtworkCache, ChunkCache, SqliteCacheStore};
 use resonance_core::casting::{CastDiscoveryService, CastManager};
 use resonance_core::innertube::{MutationWorker, RemoteConfigSyncService};
 use resonance_core::integrations::{IntegrationsConfig, IntegrationsService};
 use resonance_core::local_media::LocalMediaStore;
 use resonance_core::offline::{OfflineVault, PinnedCollection, PinnedCollectionKind};
 use resonance_core::playback::PlaybackController;
-pub use resonance_core::providers::refresh_library_snapshot;
 use resonance_core::providers::HybridMusicProvider;
+pub use resonance_core::providers::refresh_library_snapshot;
 use resonance_core::rooms::RoomStateSnapshot;
 use resonance_core::solver::PlayerScriptFetcher;
 use resonance_core::updater::UpdaterService;
@@ -383,7 +383,9 @@ pub struct AppEngine {
 
 enum EngineSlot {
     Uninitialized,
-    Booting { queued: Vec<EngineCommand> },
+    Booting {
+        queued: Vec<EngineCommand>,
+    },
     Ready(Arc<AppEngine>),
     #[allow(dead_code)]
     Failed(String),
@@ -445,7 +447,7 @@ fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
     }
 
     if should_spawn {
-        let _ = std::thread::Builder::new()
+        if let Err(err) = std::thread::Builder::new()
             .name("raag-engine-boot".into())
             .spawn(|| match AppEngine::boot() {
                 Ok(engine) => {
@@ -473,33 +475,42 @@ fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
                         }
                     };
                     let (early_tx, _) = early_updates();
-                    let _ = early_tx.send(LiveUpdate::StatusBanner(format!(
-                        "Engine startup failed: {err}"
-                    )));
+                    let _sent = early_tx
+                        .send(LiveUpdate::StatusBanner(format!(
+                            "Engine startup failed: {err}"
+                        )))
+                        .is_ok();
                     for queued_cmd in pending {
                         match queued_cmd {
                             EngineCommand::LoadHome | EngineCommand::LoadHomeWithMood { .. } => {
-                                let _ = early_tx.send(LiveUpdate::HomeMoodLoaded {
-                                    mood: None,
-                                    chips: Vec::new(),
-                                    result: Err(err.clone()),
-                                });
+                                let _sent = early_tx
+                                    .send(LiveUpdate::HomeMoodLoaded {
+                                        mood: None,
+                                        chips: Vec::new(),
+                                        result: Err(err.clone()),
+                                    })
+                                    .is_ok();
                             }
                             EngineCommand::Search {
                                 generation, query, ..
                             } => {
-                                let _ = early_tx.send(LiveUpdate::SearchLoaded {
-                                    generation,
-                                    query,
-                                    result: Err(err.clone()),
-                                    plays: HashMap::new(),
-                                });
+                                let _sent = early_tx
+                                    .send(LiveUpdate::SearchLoaded {
+                                        generation,
+                                        query,
+                                        result: Err(err.clone()),
+                                        plays: HashMap::new(),
+                                    })
+                                    .is_ok();
                             }
                             _ => {}
                         }
                     }
                 }
-            });
+            })
+        {
+            log::error!("failed to spawn raag-engine-boot thread: {err}");
+        }
     }
 }
 

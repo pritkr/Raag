@@ -337,28 +337,28 @@ impl BrowseDelegate for RustyPipeBrowseAdapter {
         let (charts_res, new_albums_res) = tokio::join!(q.music_charts(None), q.music_new_albums());
 
         let mut sections = charts_res.map(map::map_charts).unwrap_or_default();
-        if let Ok(albums) = new_albums_res {
-            if !albums.is_empty() {
-                sections.insert(
-                    0,
-                    HomeSection {
-                        id: "rp-new-releases".to_owned(),
-                        title: "New releases".to_owned(),
-                        items: albums
-                            .into_iter()
-                            .map(|a| {
-                                let pl = map::map_album_item(a);
-                                HomeItem::Collection {
-                                    browse_id: pl.id,
-                                    title: pl.title,
-                                    subtitle: pl.subtitle.unwrap_or_default(),
-                                    artwork_url: pl.artwork_url,
-                                }
-                            })
-                            .collect(),
-                    },
-                );
-            }
+        if let Ok(albums) = new_albums_res
+            && !albums.is_empty()
+        {
+            sections.insert(
+                0,
+                HomeSection {
+                    id: "rp-new-releases".to_owned(),
+                    title: "New releases".to_owned(),
+                    items: albums
+                        .into_iter()
+                        .map(|a| {
+                            let pl = map::map_album_item(a);
+                            HomeItem::Collection {
+                                browse_id: pl.id,
+                                title: pl.title,
+                                subtitle: pl.subtitle.unwrap_or_default(),
+                                artwork_url: pl.artwork_url,
+                            }
+                        })
+                        .collect(),
+                },
+            );
         }
 
         if sections.is_empty() {

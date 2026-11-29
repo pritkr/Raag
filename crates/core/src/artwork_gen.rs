@@ -5,8 +5,7 @@
 //! artist banners instead of bare letter squares — while live signed-in sessions seamlessly
 //! load real YouTube Music artwork URLs.
 
-const BASE64_TABLE: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 fn encode_base64(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -74,25 +73,75 @@ struct ArtPalette {
 
 const ART_PALETTES: [ArtPalette; 10] = [
     // Deep Crimson Velvet (Tera Mera Rishta / Bollywood Romance)
-    ArtPalette { c1: "#3d090b", c2: "#8a161f", c3: "#c9352b", accent: "#ff8c69" },
+    ArtPalette {
+        c1: "#3d090b",
+        c2: "#8a161f",
+        c3: "#c9352b",
+        accent: "#ff8c69",
+    },
     // Golden Amber & Espresso (Ishq-e-Jaan / Acoustic Warmth)
-    ArtPalette { c1: "#2a1b08", c2: "#6e4713", c3: "#c47d1f", accent: "#ffd27d" },
+    ArtPalette {
+        c1: "#2a1b08",
+        c2: "#6e4713",
+        c3: "#c47d1f",
+        accent: "#ffd27d",
+    },
     // Cyan Stage Spotlight (Arijit Singh Live / Concert)
-    ArtPalette { c1: "#06212e", c2: "#0a5c78", c3: "#14a8c4", accent: "#6df2ff" },
+    ArtPalette {
+        c1: "#06212e",
+        c2: "#0a5c78",
+        c3: "#14a8c4",
+        accent: "#6df2ff",
+    },
     // Neon Magenta Pop (I-Pop Hits / Charts)
-    ArtPalette { c1: "#2d0b3a", c2: "#8f1b8c", c3: "#e0389b", accent: "#ff99df" },
+    ArtPalette {
+        c1: "#2d0b3a",
+        c2: "#8f1b8c",
+        c3: "#e0389b",
+        accent: "#ff99df",
+    },
     // Lush Emerald Canopy (Coke Studio / Indie Acoustic)
-    ArtPalette { c1: "#092418", c2: "#125c39", c3: "#22a065", accent: "#7ef5ba" },
+    ArtPalette {
+        c1: "#092418",
+        c2: "#125c39",
+        c3: "#22a065",
+        accent: "#7ef5ba",
+    },
     // Sunset Vermilion & Indigo (Bollywood Party / Desi Hits)
-    ArtPalette { c1: "#1c0f38", c2: "#6b1f6e", c3: "#e35336", accent: "#ffc266" },
+    ArtPalette {
+        c1: "#1c0f38",
+        c2: "#6b1f6e",
+        c3: "#e35336",
+        accent: "#ffc266",
+    },
     // Midnight Tokyo Violet (Synthwave / Late Night)
-    ArtPalette { c1: "#0d1230", c2: "#2b388f", c3: "#6b47e6", accent: "#a8c7ff" },
+    ArtPalette {
+        c1: "#0d1230",
+        c2: "#2b388f",
+        c3: "#6b47e6",
+        accent: "#a8c7ff",
+    },
     // Terracotta & Teal Cinema (Romantic Classics)
-    ArtPalette { c1: "#0c2529", c2: "#1d5b66", c3: "#c75d32", accent: "#ffb88c" },
+    ArtPalette {
+        c1: "#0c2529",
+        c2: "#1d5b66",
+        c3: "#c75d32",
+        accent: "#ffb88c",
+    },
     // Rose Gold Nocturne (Unplugged / Melodies)
-    ArtPalette { c1: "#29101c", c2: "#732345", c3: "#c95b7a", accent: "#ffd1dc" },
+    ArtPalette {
+        c1: "#29101c",
+        c2: "#732345",
+        c3: "#c95b7a",
+        accent: "#ffd1dc",
+    },
     // Electric Cobalt & Gold (Workout / Adrenaline)
-    ArtPalette { c1: "#0a1733", c2: "#17408c", c3: "#2575e6", accent: "#ffe066" },
+    ArtPalette {
+        c1: "#0a1733",
+        c2: "#17408c",
+        c3: "#2575e6",
+        accent: "#ffe066",
+    },
 ];
 
 /// Generates a crisp 320x320 studio-grade editorial album/playlist cover data URI.
@@ -187,7 +236,10 @@ pub fn cover_art_uri(seed: &str, title: &str, subtitle: &str) -> String {
         sub = short_sub
     );
 
-    format!("data:image/svg+xml;base64,{}", encode_base64(svg.as_bytes()))
+    format!(
+        "data:image/svg+xml;base64,{}",
+        encode_base64(svg.as_bytes())
+    )
 }
 
 /// Generates a wide 1200x420 concert-stage atmospheric artist hero banner matching `09_artist_detail_1.png`.
@@ -243,7 +295,10 @@ pub fn artist_banner_uri(seed: &str, artist_name: &str) -> String {
         acc = pal.accent
     );
 
-    format!("data:image/svg+xml;base64,{}", encode_base64(svg.as_bytes()))
+    format!(
+        "data:image/svg+xml;base64,{}",
+        encode_base64(svg.as_bytes())
+    )
 }
 
 /// Generates a crisp 240x240 circular artist portrait avatar data URI.
@@ -278,5 +333,8 @@ pub fn artist_avatar_uri(seed: &str, artist_name: &str) -> String {
         init = initial
     );
 
-    format!("data:image/svg+xml;base64,{}", encode_base64(svg.as_bytes()))
+    format!(
+        "data:image/svg+xml;base64,{}",
+        encode_base64(svg.as_bytes())
+    )
 }

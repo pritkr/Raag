@@ -309,12 +309,17 @@ impl OfflineVault {
             match self.verify_track_on_disk(&rec.video_id) {
                 Ok(_) => verified_count += 1,
                 Err(_) => {
-                    let _ = self.db.mark_download_failed(
+                    if let Err(err) = self.db.mark_download_failed(
                         &rec.video_id,
                         DownloadStatus::Failed,
                         Some("File corrupted — ready to re-download"),
                         unix_secs(),
-                    );
+                    ) {
+                        log::warn!(
+                            "failed to mark corrupted offline track {}: {err}",
+                            rec.video_id
+                        );
+                    }
                     corrupted_video_ids.push(rec.video_id);
                 }
             }

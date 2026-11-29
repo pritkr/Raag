@@ -9,6 +9,13 @@
 //!   fields + `SleepTimerController::sync_from_authoritative`.
 //! - `EventBus` capacity floor and `LocalMediaStore::add_root` rejection of raw `content://` URIs.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -57,7 +64,7 @@ fn file_auth_store_encrypts_at_rest_and_rejects_tampering() {
 
     let raw_bytes = std::fs::read(dir.path().join("keystore_session.json")).unwrap();
     assert!(
-        raw_bytes.starts_with(b"RAAGV1\0\0"),
+        raw_bytes.starts_with(b"RAAGV1\x00\x01"),
         "stored session must use RAAGV1 encrypted envelope"
     );
     let raw_lossy = String::from_utf8_lossy(&raw_bytes);
@@ -100,7 +107,7 @@ fn encrypted_secret_file_round_trips_and_detects_tampering() {
     file.save_bytes(secret).unwrap();
 
     let on_disk = std::fs::read(dir.path().join("tv_oauth.vault")).unwrap();
-    assert!(on_disk.starts_with(b"RAAGV1\0\0"));
+    assert!(on_disk.starts_with(b"RAAGV1\x00\x01"));
     assert!(!String::from_utf8_lossy(&on_disk).contains("very_secret_refresh_token"));
 
     let restored = file.load_bytes().unwrap().expect("secret loads");

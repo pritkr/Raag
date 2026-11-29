@@ -142,7 +142,9 @@ impl DownloadManager {
                         .map(|vid| !known_ids.contains(vid))
                         .unwrap_or(true);
                     if is_orphan {
-                        let _ = fs::remove_file(&path);
+                        if let Err(err) = fs::remove_file(&path) {
+                            log::debug!("non-fatal error: {err}");
+                        }
                     }
                 }
             }
@@ -226,9 +228,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            let _ = h.cancel_tx.send(MODE_PAUSE);
+            drop(h.cancel_tx.send(MODE_PAUSE));
             if let Some(join) = h.join.take() {
-                let _ = join.await;
+                drop(join.await);
             }
             return Ok(());
         }
@@ -313,9 +315,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            let _ = h.cancel_tx.send(MODE_CANCEL);
+            drop(h.cancel_tx.send(MODE_CANCEL));
             if let Some(join) = h.join.take() {
-                let _ = join.await;
+                drop(join.await);
             }
             return Ok(());
         }
@@ -344,9 +346,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            let _ = h.cancel_tx.send(MODE_CANCEL);
+            drop(h.cancel_tx.send(MODE_CANCEL));
             if let Some(join) = h.join.take() {
-                let _ = join.await;
+                drop(join.await);
             }
         }
 
@@ -355,7 +357,9 @@ impl DownloadManager {
             if let Some(rel) = removed.relative_path.as_deref()
                 && let Ok(final_path) = resolve_confined_path(&root, rel)
             {
-                let _ = fs::remove_file(final_path);
+                if let Err(err) = fs::remove_file(final_path) {
+                    log::debug!("non-fatal error: {err}");
+                }
             }
             self.remove_part_file(&removed);
         }
@@ -371,7 +375,9 @@ impl DownloadManager {
         if let Ok(fname) = final_filename(&rec.video_id, rec.itag, rec.codec, &rec.mime_type)
             && let Ok(part_path) = resolve_confined_path(&root, &part_filename(&fname))
         {
-            let _ = fs::remove_file(part_path);
+            if let Err(err) = fs::remove_file(part_path) {
+                log::debug!("non-fatal error: {err}");
+            }
         }
     }
 
@@ -500,11 +506,12 @@ impl DownloadManager {
             record.status = DownloadStatus::Downloading;
             record.updated_at_unix_secs = unix_secs();
             record.error_message = None;
-            let _ = self.offline.upsert_download(&record);
+            if let Err(err) = self.offline.upsert_download(&record) {
+                log::debug!("non-fatal error: {err}");
+            }
             self.bus.publish(AppEvent::DownloadUpdated(record.clone()));
 
-            let Ok(fname) =
-                final_filename(&video_id, stream.itag, stream.codec, &stream.mime_type)
+            let Ok(fname) = final_filename(&video_id, stream.itag, stream.codec, &stream.mime_type)
             else {
                 self.mark_failed_and_emit(
                     &video_id,
@@ -581,8 +588,10 @@ impl DownloadManager {
                 }
 
                 // Tier 1 ChunkCache reuse (zero network I/O, non-blocking).
-                if let Ok(Some((bytes, chunk_total))) =
-                    self.chunks.read_chunk_async(&video_id, stream.itag, chunk_idx).await
+                if let Ok(Some((bytes, chunk_total))) = self
+                    .chunks
+                    .read_chunk_async(&video_id, stream.itag, chunk_idx)
+                    .await
                 {
                     if total_bytes == 0 && chunk_total > 0 {
                         total_bytes = chunk_total;
@@ -618,7 +627,9 @@ impl DownloadManager {
                     ChunkFetch::Data(b) => b,
                     ChunkFetch::StreamChanged(new_stream) => {
                         drop(file);
-                        let _ = tokio::fs::remove_file(&part_path).await;
+                        if let Err(err) = tokio::fs::remove_file(&part_path).await {
+                            log::debug!("non-fatal error: {err}");
+                        }
                         if restart_count >= 1 {
                             self.mark_failed_and_emit(
                                 &video_id,
@@ -638,18 +649,24 @@ impl DownloadManager {
                         return;
                     }
                     ChunkFetch::Paused(err_msg) => {
-                        let _ = file.flush().await;
-                        let _ = file.sync_all().await;
+                        if let Err(err) = file.flush().await {
+                            log::debug!("non-fatal error: {err}");
+                        }
+                        if let Err(err) = file.sync_all().await {
+                            log::debug!("non-fatal error: {err}");
+                        }
                         drop(file);
                         record.bytes_downloaded = offset;
                         record.total_bytes = total_bytes;
-                        let _ = self.offline.update_download_progress(
+                        if let Err(err) = self.offline.update_download_progress(
                             &video_id,
                             DownloadStatus::Paused,
                             offset,
                             total_bytes,
                             unix_secs(),
-                        );
+                        ) {
+                            log::debug!("non-fatal error: {err}");
+                        }
                         self.mark_failed_and_emit(
                             &video_id,
                             DownloadStatus::Paused,
@@ -718,13 +735,15 @@ impl DownloadManager {
         record.bytes_downloaded = offset;
         record.total_bytes = total_bytes.max(offset);
         record.updated_at_unix_secs = now;
-        let _ = self.offline.update_download_progress(
+        if let Err(err) = self.offline.update_download_progress(
             &video_id,
             DownloadStatus::Tagging,
             record.bytes_downloaded,
             record.total_bytes,
             now,
-        );
+        ) {
+            log::debug!("non-fatal error: {err}");
+        }
         self.bus.publish(AppEvent::DownloadUpdated(record.clone()));
 
         // 8. Best-effort artwork & lyrics fetch (5s timeout each).
@@ -776,7 +795,9 @@ impl DownloadManager {
         let (tags_embedded, sha256_hex, final_len) = match tag_and_hash {
             Ok(Ok(v)) => v,
             Ok(Err(e)) => {
-                let _ = fs::remove_file(&part_path);
+                if let Err(err) = fs::remove_file(&part_path) {
+                    log::debug!("non-fatal error: {err}");
+                }
                 let msg = redact_error_message(&e.to_string());
                 self.mark_failed_and_emit(&video_id, DownloadStatus::Failed, Some(&msg));
                 return;
@@ -803,7 +824,9 @@ impl DownloadManager {
         }
         #[cfg(unix)]
         if let Ok(dir_f) = fs::File::open(&root) {
-            let _ = dir_f.sync_all();
+            if let Err(err) = dir_f.sync_all() {
+                log::debug!("non-fatal error: {err}");
+            }
         }
 
         // 13. Mark completed & emit event.
@@ -972,7 +995,9 @@ impl DownloadManager {
         if bytes.is_empty() || bytes.len() > tagger::MAX_EMBEDDED_ARTWORK_BYTES {
             return None;
         }
-        let _ = self.artwork.put(url, 512, bytes.clone());
+        if let Err(err) = self.artwork.put(url, 512, bytes.clone()) {
+            log::debug!("non-fatal error: {err}");
+        }
         Some(bytes)
     }
 
@@ -987,13 +1012,15 @@ impl DownloadManager {
         {
             let now = unix_secs();
             record.updated_at_unix_secs = now;
-            let _ = self.offline.update_download_progress(
+            if let Err(err) = self.offline.update_download_progress(
                 &record.video_id,
                 DownloadStatus::Downloading,
                 record.bytes_downloaded,
                 record.total_bytes,
                 now,
-            );
+            ) {
+                log::debug!("non-fatal error: {err}");
+            }
             self.bus.publish(AppEvent::DownloadUpdated(record.clone()));
             *last_reported_bytes = record.bytes_downloaded;
             *last_report_time = Instant::now();
@@ -1003,7 +1030,9 @@ impl DownloadManager {
     async fn handle_abort(&self, record: &DownloadRecord, mode: u8, part_path: Option<&PathBuf>) {
         if mode == MODE_CANCEL {
             if let Some(p) = part_path {
-                let _ = fs::remove_file(p);
+                if let Err(err) = fs::remove_file(p) {
+                    log::debug!("non-fatal error: {err}");
+                }
             } else {
                 self.remove_part_file(record);
             }
@@ -1013,13 +1042,15 @@ impl DownloadManager {
                 .and_then(|p| fs::metadata(p).ok().map(|m| m.len()))
                 .unwrap_or(record.bytes_downloaded);
             let now = unix_secs();
-            let _ = self.offline.update_download_progress(
+            if let Err(err) = self.offline.update_download_progress(
                 &record.video_id,
                 DownloadStatus::Paused,
                 bytes,
                 record.total_bytes,
                 now,
-            );
+            ) {
+                log::debug!("non-fatal error: {err}");
+            }
             if let Ok(Some(updated)) = self.offline.get_download(&record.video_id) {
                 self.bus.publish(AppEvent::DownloadUpdated(updated));
             }
@@ -1028,9 +1059,12 @@ impl DownloadManager {
 
     fn mark_failed_and_emit(&self, video_id: &str, status: DownloadStatus, err: Option<&str>) {
         let now = unix_secs();
-        let _ = self
+        if let Err(err) = self
             .offline
-            .mark_download_failed(video_id, status, err, now);
+            .mark_download_failed(video_id, status, err, now)
+        {
+            log::debug!("non-fatal error: {err}");
+        }
         if let Ok(Some(updated)) = self.offline.get_download(video_id) {
             self.bus.publish(AppEvent::DownloadUpdated(updated));
         }

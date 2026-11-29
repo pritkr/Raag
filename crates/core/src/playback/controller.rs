@@ -132,7 +132,9 @@ impl PlaybackController {
     }
 
     fn publish_and_persist(&self, fsm: &PlaybackFsm) {
-        let _ = self.cache.save_queue(&fsm.snapshot.queue);
+        if let Err(err) = self.cache.save_queue(&fsm.snapshot.queue) {
+            log::debug!("non-fatal error: {err}");
+        }
         self.bus
             .publish(AppEvent::PlayerUpdated(fsm.snapshot.clone()));
     }
@@ -213,7 +215,9 @@ impl PlaybackController {
         }
         if should_stop_audio {
             let _load_guard = self.load_lock.lock().await;
-            let _ = self.audio.stop().await;
+            if let Err(err) = self.audio.stop().await {
+                log::debug!("non-fatal error: {err}");
+            }
         }
         Ok(())
     }
@@ -224,7 +228,9 @@ impl PlaybackController {
         self.proxy.advance_generation();
         {
             let _load_guard = self.load_lock.lock().await;
-            let _ = self.audio.stop().await;
+            if let Err(err) = self.audio.stop().await {
+                log::debug!("non-fatal error: {err}");
+            }
         }
         let mut fsm = self.fsm.lock().await;
         fsm.clear_to_idle();
@@ -507,13 +513,17 @@ impl PlaybackController {
             if self.play_generation.load(Ordering::SeqCst) != my_gen {
                 let queue_empty = self.fsm.lock().await.snapshot.current_track.is_none();
                 if queue_empty {
-                    let _ = self.audio.stop().await;
+                    if let Err(err) = self.audio.stop().await {
+                        log::debug!("non-fatal error: {err}");
+                    }
                 }
                 return Ok(());
             }
 
             if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
-                let _ = self.audio.pause().await;
+                if let Err(err) = self.audio.pause().await {
+                    log::debug!("non-fatal error: {err}");
+                }
                 let mut fsm = self.fsm.lock().await;
                 if self.play_generation.load(Ordering::SeqCst) == my_gen {
                     fsm.enter_paused();
@@ -523,15 +533,19 @@ impl PlaybackController {
             }
 
             if resume_ms > 0 {
-                let _ = self.audio.seek_ms(resume_ms).await;
+                if let Err(err) = self.audio.seek_ms(resume_ms).await {
+                    log::debug!("non-fatal error: {err}");
+                }
             }
 
             self.audio.update_now_playing(meta, true, resume_ms).await;
 
-            let _ = self.cache.record_history(&HistoryEntry {
+            if let Err(err) = self.cache.record_history(&HistoryEntry {
                 track: track.clone(),
                 played_at_unix_secs: unix_secs(),
-            });
+            }) {
+                log::debug!("non-fatal error: {err}");
+            }
 
             {
                 let mut fsm = self.fsm.lock().await;
@@ -625,11 +639,11 @@ impl PlaybackController {
                         fsm.sponsor_segments = segs;
                     }
                 }
-                let _ = done_tx.send(());
+                drop(done_tx.send(()));
             });
             // Brief grace window so cached/in-memory providers finish synchronously while slow
             // network requests never block track startup.
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(15), done_rx).await;
+            drop(tokio::time::timeout(std::time::Duration::from_millis(15), done_rx).await);
         }
 
         Ok(())
@@ -867,7 +881,9 @@ impl PlaybackController {
         if position_ms.abs_diff(last_persist) >= 5_000 {
             self.last_resume_persist_ms
                 .store(position_ms, Ordering::SeqCst);
-            let _ = self.cache.save_queue(&fsm.snapshot.queue);
+            if let Err(err) = self.cache.save_queue(&fsm.snapshot.queue) {
+                log::debug!("non-fatal error: {err}");
+            }
         }
         self.bus
             .publish(AppEvent::PlayerUpdated(fsm.snapshot.clone()));
@@ -919,7 +935,9 @@ impl PlaybackController {
             AudioTelemetry::StateChanged { state, .. } => {
                 let mut fsm = self.fsm.lock().await;
                 if fsm.snapshot.current_track.is_some() {
-                    let _ = fsm.snapshot.state.transition(state);
+                    if let Err(err) = fsm.snapshot.state.transition(state) {
+                        log::debug!("non-fatal error: {err}");
+                    }
                     self.publish_and_persist(&fsm);
                 }
                 Ok(())
@@ -928,9 +946,13 @@ impl PlaybackController {
                 let mut fsm = self.fsm.lock().await;
                 if fsm.snapshot.current_track.is_some() {
                     if buffering {
-                        let _ = fsm.snapshot.state.transition(PlayerState::Buffering);
+                        if let Err(err) = fsm.snapshot.state.transition(PlayerState::Buffering) {
+                            log::debug!("non-fatal error: {err}");
+                        }
                     } else if fsm.snapshot.state == PlayerState::Buffering {
-                        let _ = fsm.snapshot.state.transition(PlayerState::Playing);
+                        if let Err(err) = fsm.snapshot.state.transition(PlayerState::Playing) {
+                            log::debug!("non-fatal error: {err}");
+                        }
                     }
                     self.publish_and_persist(&fsm);
                 }

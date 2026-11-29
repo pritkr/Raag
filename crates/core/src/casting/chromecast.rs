@@ -332,36 +332,46 @@ impl CastTransport for ChromecastTransport {
                     _ = &mut shutdown_rx => break,
                     Some(msg) = outbound_rx.recv() => {
                         if write_cast_frame(&mut writer, &msg).await.is_err() {
-                            let _ = events_tx.send(CastEvent::Disconnected("write error".into()));
+                            let _receivers = events_tx
+                                .send(CastEvent::Disconnected("write error".into()))
+                                .unwrap_or(0);
                             break;
                         }
                     }
                     _ = hb_interval.tick() => {
                         let missed = missed_ref.fetch_add(1, Ordering::Relaxed);
                         if missed >= MAX_MISSED_PONGS {
-                            let _ = events_tx.send(CastEvent::Disconnected("heartbeat timeout".into()));
+                            let _receivers = events_tx
+                                .send(CastEvent::Disconnected("heartbeat timeout".into()))
+                                .unwrap_or(0);
                             break;
                         }
-                        let _ = tx_for_heartbeat.try_send(CastMessage::utf8(
+                        if let Err(err) = tx_for_heartbeat.try_send(CastMessage::utf8(
                             CASTV2_RECEIVER_ID,
                             CASTV2_NS_HEARTBEAT,
                             json!({ "type": "PING" }).to_string(),
-                        ));
+                        )) {
+                            log::debug!("CastV2 heartbeat PING enqueue skipped: {err}");
+                        }
                     }
                     frame_res = read_cast_frame(&mut reader) => {
                         let Ok(frame) = frame_res else {
-                            let _ = events_tx.send(CastEvent::Disconnected("eof".into()));
+                            let _receivers = events_tx
+                                .send(CastEvent::Disconnected("eof".into()))
+                                .unwrap_or(0);
                             break;
                         };
                         if frame.namespace == CASTV2_NS_HEARTBEAT
                             && let Some(ref payload) = frame.payload_utf8
                         {
                             if payload.contains("\"PING\"") {
-                                let _ = tx_for_heartbeat.try_send(CastMessage::utf8(
+                                if let Err(err) = tx_for_heartbeat.try_send(CastMessage::utf8(
                                     CASTV2_RECEIVER_ID,
                                     CASTV2_NS_HEARTBEAT,
                                     json!({ "type": "PONG" }).to_string(),
-                                ));
+                                )) {
+                                    log::debug!("CastV2 heartbeat PONG enqueue skipped: {err}");
+                                }
                             } else if payload.contains("\"PONG\"") {
                                 missed_ref.store(0, Ordering::Relaxed);
                             }
@@ -374,12 +384,14 @@ impl CastTransport for ChromecastTransport {
                             let newly_acquired = guard.as_deref() != Some(tid);
                             *guard = Some(tid.to_owned());
                             drop(guard);
-                            if newly_acquired {
-                                let _ = tx_for_heartbeat.try_send(CastMessage::utf8(
+                            if newly_acquired
+                                && let Err(err) = tx_for_heartbeat.try_send(CastMessage::utf8(
                                     tid,
                                     CASTV2_NS_CONNECTION,
                                     json!({ "type": "CONNECT" }).to_string(),
-                                ));
+                                ))
+                            {
+                                log::debug!("CastV2 transport CONNECT enqueue skipped: {err}");
                             }
                         } else if frame.namespace == CASTV2_NS_MEDIA
                             && let Some(ref payload) = frame.payload_utf8
@@ -396,7 +408,8 @@ impl CastTransport for ChromecastTransport {
                             let idle_reason = st["idleReason"].as_str().unwrap_or("");
                             playing_ref.store(pstate == "PLAYING" || pstate == "BUFFERING", Ordering::Relaxed);
                             if pstate == "IDLE" && idle_reason == "FINISHED" {
-                                let _ = events_tx.send(CastEvent::TrackFinished);
+                                let _receivers =
+                                    events_tx.send(CastEvent::TrackFinished).unwrap_or(0);
                             }
                         }
                     }
@@ -543,10 +556,11 @@ impl CastTransport for ChromecastTransport {
 
     async fn disconnect(&self) -> CoreResult<()> {
         let mut guard = self.session.lock().await;
-        if let Some(mut sess) = guard.take() {
-            if let Some(tx) = sess.shutdown_tx.take() {
-                let _ = tx.send(());
-            }
+        if let Some(mut sess) = guard.take()
+            && let Some(tx) = sess.shutdown_tx.take()
+            && tx.send(()).is_err()
+        {
+            log::debug!("CastV2 background task already stopped before disconnect");
         }
         Ok(())
     }

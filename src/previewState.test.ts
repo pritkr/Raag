@@ -12,6 +12,10 @@ import {
   overlayAnimationClass,
   previewReducer,
   resolveAmbientPlaybackRate,
+  resolveInputHints,
+  resolveScrollPolicy,
+  resolveStageGlow,
+  resolveThemeColor,
   shouldDismissSheetSwipe,
   type NshTreeResponse,
 } from './previewState';
@@ -151,5 +155,77 @@ test('overlayAnimationClass applies origin-aware popovers, mobile drawers, and r
   );
   assert.equal(overlayAnimationClass('global-status-toast', false, false), 'nsh-toast-enter');
   assert.equal(overlayAnimationClass('modal-sheet-panel', true, true), undefined);
+});
+
+test('resolveInputHints maps search, url, and room inputs to native mobile keyboards', () => {
+  const search = resolveInputHints({
+    testId: 'search-input',
+    inputPlaceholder: 'Search songs, albums, artists',
+    a11yLabel: 'Search library',
+  });
+  assert.equal(search.type, 'search');
+  assert.equal(search.inputMode, 'search');
+  assert.equal(search.enterKeyHint, 'search');
+  assert.equal(search.autoCapitalize, 'none');
+  assert.equal(search.autoCorrect, 'off');
+
+  const url = resolveInputHints({
+    testId: 'relay-url-input',
+    inputPlaceholder: 'https://relay.example.com',
+    a11yLabel: 'Relay URL',
+  });
+  assert.equal(url.type, 'url');
+  assert.equal(url.enterKeyHint, 'go');
+
+  const room = resolveInputHints({
+    testId: 'room-code-input',
+    inputPlaceholder: 'Enter room code',
+    a11yLabel: null,
+  });
+  assert.equal(room.enterKeyHint, 'send');
+  assert.equal(room.autoCapitalize, 'none');
+});
+
+test('resolveThemeColor syncs status bar to scheme and live cover-art ambient base', () => {
+  assert.equal(resolveThemeColor('dark'), '#09090b');
+  assert.equal(resolveThemeColor('light'), '#faf9f7');
+  assert.equal(
+    resolveThemeColor('dark', { base: 'rgb(28, 16, 42)', dynamicEnabled: true }),
+    '#1c102a',
+  );
+  assert.equal(
+    resolveThemeColor('light', { base: 'rgb(28, 16, 42)', dynamicEnabled: false }),
+    '#faf9f7',
+  );
+});
+
+test('resolveScrollPolicy isolates horizontal carousels with pan-y touch-action', () => {
+  const horiz = resolveScrollPolicy(true);
+  assert.equal(horiz.touchAction, 'pan-y');
+  assert.equal(horiz.overscrollBehaviorX, 'contain');
+  assert.ok(horiz.className.includes('nsh-scroll-x'));
+
+  const vert = resolveScrollPolicy(false);
+  assert.equal(vert.touchAction, 'pan-y');
+  assert.equal(vert.overscrollBehaviorY, 'contain');
+  assert.ok(vert.className.includes('nsh-scroll-y'));
+});
+
+test('resolveStageGlow emits subtle dual-orb radial aura when dynamic ambient is active', () => {
+  const glow = resolveStageGlow('dark', {
+    accent: 'rgb(235, 122, 60)',
+    complementary: 'rgb(88, 130, 224)',
+    dynamicEnabled: true,
+  });
+  assert.ok(glow && glow.includes('radial-gradient'));
+  assert.ok(glow && glow.includes('235, 122, 60'));
+  assert.equal(
+    resolveStageGlow('dark', {
+      accent: 'rgb(235, 122, 60)',
+      complementary: 'rgb(88, 130, 224)',
+      dynamicEnabled: false,
+    }),
+    undefined,
+  );
 });
 

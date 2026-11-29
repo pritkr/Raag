@@ -19,9 +19,7 @@ pub(in crate::live_engine) async fn run_playback_actor(
     provider: Arc<HybridMusicProvider>,
     cast: Arc<CastManager>,
     tx: Sender<LiveUpdate>,
-    #[cfg(target_os = "android")] android_bridge: Arc<
-        crate::platform::android::AndroidMediaBridge,
-    >,
+    #[cfg(target_os = "android")] android_bridge: Arc<crate::platform::android::AndroidMediaBridge>,
 ) {
     while let Some(cmd) = rx.recv().await {
         match cmd {
@@ -30,9 +28,11 @@ pub(in crate::live_engine) async fn run_playback_actor(
                 if let Err(e) = controller.play_track(track).await {
                     surface_error(&tx, "Playback failed", &e);
                 }
-                let _ = tx.send(LiveUpdate::PoTokenDiagnostics(
-                    provider.po_token_diagnostics(),
-                ));
+                let _ignored = tx
+                    .send(LiveUpdate::PoTokenDiagnostics(
+                        provider.po_token_diagnostics(),
+                    ))
+                    .is_ok();
                 // Offload autoplay/related fetches so they never stall subsequent playback commands.
                 let ctrl_bg = controller.clone();
                 let prov_bg = provider.clone();
@@ -56,9 +56,11 @@ pub(in crate::live_engine) async fn run_playback_actor(
                 if shuffle {
                     controller.set_shuffle(true).await;
                 }
-                let _ = tx.send(LiveUpdate::PoTokenDiagnostics(
-                    provider.po_token_diagnostics(),
-                ));
+                let _ignored = tx
+                    .send(LiveUpdate::PoTokenDiagnostics(
+                        provider.po_token_diagnostics(),
+                    ))
+                    .is_ok();
                 let ctrl_bg = controller.clone();
                 let prov_bg = provider.clone();
                 let tx_bg = tx.clone();
@@ -138,7 +140,9 @@ pub(in crate::live_engine) async fn run_playback_actor(
                     };
                     match res {
                         Ok(()) => {
-                            let _ = tx.send(LiveUpdate::CastSessionUpdated(cast.state().await));
+                            let _ignored = tx
+                                .send(LiveUpdate::CastSessionUpdated(cast.state().await))
+                                .is_ok();
                         }
                         Err(e) => surface_error(&tx, "Cast playback toggle failed", &e),
                     }
@@ -153,7 +157,9 @@ pub(in crate::live_engine) async fn run_playback_actor(
                     if let Err(e) = cast.seek_ms(position_ms).await {
                         surface_error(&tx, "Cast seek failed", &e);
                     } else {
-                        let _ = tx.send(LiveUpdate::CastSessionUpdated(cast.state().await));
+                        let _ignored = tx
+                            .send(LiveUpdate::CastSessionUpdated(cast.state().await))
+                            .is_ok();
                     }
                     continue;
                 }
@@ -180,7 +186,7 @@ pub(in crate::live_engine) async fn run_playback_actor(
             }
             EngineCommand::SetSleepTimer(state) => {
                 controller.set_sleep_timer(state).await;
-                let _ = tx.send(LiveUpdate::SleepTimerUpdated(state));
+                let _ignored = tx.send(LiveUpdate::SleepTimerUpdated(state)).is_ok();
             }
             EngineCommand::SetPlaybackSpeed {
                 speed,

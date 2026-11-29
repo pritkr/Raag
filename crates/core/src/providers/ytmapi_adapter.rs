@@ -20,7 +20,7 @@ use ytmapi_rs::parse::{Lyrics, SearchResultAlbum, TableListUploadSong};
 use ytmapi_rs::query::playlist::additems::DuplicateHandlingMode;
 use ytmapi_rs::query::playlist::{AddPlaylistItemsQuery, PrivacyStatus};
 use ytmapi_rs::query::search::{
-    AlbumsFilter, ArtistsFilter, CommunityPlaylistsFilter, PodcastsFilter, SongsFilter,
+    AlbumsFilter, ArtistsFilter, BasicSearch, CommunityPlaylistsFilter, PodcastsFilter, SongsFilter,
 };
 use ytmapi_rs::query::{
     CreatePlaylistQuery, GetAlbumQuery, GetArtistQuery, GetHistoryQuery, GetLibraryAlbumsQuery,
@@ -100,7 +100,9 @@ impl YtmapiBrowseAdapter {
             Ok(Some((json, is_fresh))) => match serde_json::from_str::<T>(&json) {
                 Ok(val) => (Some(val), is_fresh),
                 Err(_) => {
-                    let _ = self.cache.evict_metadata(key);
+                    if let Err(err) = self.cache.evict_metadata(key) {
+                        log::debug!("failed to evict corrupt ytmapi cache key {key}: {err}");
+                    }
                     (None, false)
                 }
             },
@@ -109,8 +111,10 @@ impl YtmapiBrowseAdapter {
     }
 
     fn write_swr<T: Serialize>(&self, key: &str, val: &T, ttl_secs: u64) {
-        if let Ok(json) = serde_json::to_string(val) {
-            let _ = self.cache.put_metadata(key, &json, ttl_secs, unix_secs());
+        if let Ok(json) = serde_json::to_string(val)
+            && let Err(err) = self.cache.put_metadata(key, &json, ttl_secs, unix_secs())
+        {
+            log::debug!("failed to persist ytmapi cache key {key}: {err}");
         }
     }
 
@@ -216,10 +220,8 @@ impl BrowseDelegate for YtmapiBrowseAdapter {
     async fn browse_collection(&self, browse_id: &str) -> CoreResult<Playlist> {
         let cache_key = format!("ytmapi:collection:{browse_id}");
         let (cached, is_fresh) = self.read_swr::<Playlist>(&cache_key);
-        if is_fresh {
-            if let Some(pl) = cached {
-                return Ok(pl);
-            }
+        if is_fresh && let Some(pl) = cached {
+            return Ok(pl);
         }
 
         let res: CoreResult<Playlist> =
@@ -308,10 +310,8 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
     async fn explore(&self) -> CoreResult<ExplorePage> {
         let cache_key = "ytmapi:explore:v1";
         let (cached, is_fresh) = self.read_swr::<ExplorePage>(cache_key);
-        if is_fresh {
-            if let Some(page) = cached {
-                return Ok(page);
-            }
+        if is_fresh && let Some(page) = cached {
+            return Ok(page);
         }
 
         let res = run_any_query!(self, &GetMoodCategoriesQuery);
@@ -332,10 +332,8 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
     async fn mood_playlists(&self, params: &str) -> CoreResult<Vec<LibraryCollectionRef>> {
         let cache_key = format!("ytmapi:mood:{params}");
         let (cached, is_fresh) = self.read_swr::<Vec<LibraryCollectionRef>>(&cache_key);
-        if is_fresh {
-            if let Some(list) = cached {
-                return Ok(list);
-            }
+        if is_fresh && let Some(list) = cached {
+            return Ok(list);
         }
 
         let query = GetMoodPlaylistsQuery::new(MoodCategoryParams::from_raw(params));
@@ -367,15 +365,13 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
 
         let cache_key = format!("ytmapi:search:{category:?}:{trimmed}");
         let (cached, is_fresh) = self.read_swr::<SearchResults>(&cache_key);
-        if is_fresh {
-            if let Some(res) = cached {
-                return Ok(res);
-            }
+        if is_fresh && let Some(res) = cached {
+            return Ok(res);
         }
 
         let res: CoreResult<SearchResults> = match category {
             SearchCategory::All => {
-                let q = SearchQuery::new(trimmed);
+                let q = SearchQuery::<BasicSearch>::from(trimmed);
                 let raw = run_any_query!(self, &q)?;
                 let mut tracks: Vec<Track> = raw
                     .songs
@@ -410,7 +406,7 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
                 })
             }
             SearchCategory::Songs => {
-                let q = SearchQuery::new(trimmed).with_filter(SongsFilter);
+                let q = SearchQuery::new_filtered(trimmed, SongsFilter);
                 let songs = run_any_query!(self, &q)?;
                 Ok(SearchResults {
                     query: trimmed.to_owned(),
@@ -422,7 +418,7 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
                 })
             }
             SearchCategory::Albums => {
-                let q = SearchQuery::new(trimmed).with_filter(AlbumsFilter);
+                let q = SearchQuery::new_filtered(trimmed, AlbumsFilter);
                 let albums = run_any_query!(self, &q)?;
                 Ok(SearchResults {
                     query: trimmed.to_owned(),
@@ -434,7 +430,7 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
                 })
             }
             SearchCategory::Artists => {
-                let q = SearchQuery::new(trimmed).with_filter(ArtistsFilter);
+                let q = SearchQuery::new_filtered(trimmed, ArtistsFilter);
                 let artists = run_any_query!(self, &q)?;
                 Ok(SearchResults {
                     query: trimmed.to_owned(),
@@ -446,7 +442,7 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
                 })
             }
             SearchCategory::Playlists => {
-                let q = SearchQuery::new(trimmed).with_filter(CommunityPlaylistsFilter);
+                let q = SearchQuery::new_filtered(trimmed, CommunityPlaylistsFilter);
                 let playlists = run_any_query!(self, &q)?;
                 Ok(SearchResults {
                     query: trimmed.to_owned(),
@@ -461,7 +457,7 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
                 })
             }
             SearchCategory::Podcasts => {
-                let q = SearchQuery::new(trimmed).with_filter(PodcastsFilter);
+                let q = SearchQuery::new_filtered(trimmed, PodcastsFilter);
                 let podcasts = run_any_query!(self, &q)?;
                 Ok(SearchResults {
                     query: trimmed.to_owned(),
@@ -500,10 +496,8 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
     async fn fetch_library_snapshot(&self) -> CoreResult<LibrarySnapshot> {
         let cache_key = "ytmapi:library_snapshot:v1";
         let (cached, is_fresh) = self.read_swr::<LibrarySnapshot>(cache_key);
-        if is_fresh {
-            if let Some(snap) = cached {
-                return Ok(snap);
-            }
+        if is_fresh && let Some(snap) = cached {
+            return Ok(snap);
         }
 
         if !self.is_authenticated().await {
@@ -589,10 +583,8 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
     async fn fetch_artist(&self, channel_id: &str) -> CoreResult<ArtistDetail> {
         let cache_key = format!("ytmapi:artist:{channel_id}");
         let (cached, is_fresh) = self.read_swr::<ArtistDetail>(&cache_key);
-        if is_fresh {
-            if let Some(detail) = cached {
-                return Ok(detail);
-            }
+        if is_fresh && let Some(detail) = cached {
+            return Ok(detail);
         }
 
         let query = GetArtistQuery::new(ArtistChannelID::from_raw(channel_id));
@@ -609,10 +601,8 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
     async fn fetch_album(&self, browse_id: &str) -> CoreResult<AlbumDetail> {
         let cache_key = format!("ytmapi:album:{browse_id}");
         let (cached, is_fresh) = self.read_swr::<AlbumDetail>(&cache_key);
-        if is_fresh {
-            if let Some(detail) = cached {
-                return Ok(detail);
-            }
+        if is_fresh && let Some(detail) = cached {
+            return Ok(detail);
         }
 
         let query = GetAlbumQuery::new(AlbumID::from_raw(browse_id));
@@ -642,11 +632,11 @@ impl CatalogExtProvider for YtmapiBrowseAdapter {
                 .map(|id| VideoID::from_raw(id.as_str()))
                 .collect();
             let add_q = AddPlaylistItemsQuery::new_from_videos(
-                playlist_id.into(),
+                playlist_id,
                 vids,
                 DuplicateHandlingMode::ReturnError,
             );
-            let _ = run_logged_in_query!(self, &add_q)?;
+            let _added = run_logged_in_query!(self, &add_q)?;
         }
         Ok(raw_id)
     }

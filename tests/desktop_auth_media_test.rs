@@ -1,6 +1,13 @@
 //! Offline verification tests for Desktop Keyring Auth Persistence, Media Controls
 //! (`souvlaki` projection + command dispatch), secret redaction, and SAPISIDHASH isolation.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

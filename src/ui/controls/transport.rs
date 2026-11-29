@@ -32,10 +32,13 @@ fn btn_press_scale() -> f32 {
 }
 
 fn trigger_panel_layout_animation() {
-    if !store::reduced_motion() {
-        let _ = std::panic::catch_unwind(|| {
+    if !store::reduced_motion()
+        && std::panic::catch_unwind(|| {
             animate_layout(nsh_core::LayoutAnimation::EASE_IN_EASE_OUT);
-        });
+        })
+        .is_err()
+    {
+        log::debug!("panel layout animation skipped outside active NSH frame");
     }
 }
 
@@ -134,41 +137,38 @@ pub fn desktop_player_bar() -> impl IntoElement {
         .border_color(glass_hairline)
         // Thin full-width interactive progress bar flush along the top edge
         .child(
-            view()
-                .test_id("mini-player-progress")
-                .w_full()
-                .child(
-                    slider()
-                        .value(move || {
-                            let snap = store::player_snapshot();
-                            let d = snap.duration_ms as f64;
-                            if d <= 0.0 {
-                                Some(SliderValue::Single(0.0))
-                            } else {
-                                Some(SliderValue::Single((snap.position_ms as f64).clamp(0.0, d)))
-                            }
-                        })
-                        .min(0.0)
-                        .max(move || {
-                            let d = store::player_snapshot().duration_ms as f64;
-                            if d <= 0.0 { 1000.0 } else { d }
-                        })
-                        .step(500.0)
-                        .accessibility_label("Desktop Playback Seek Bar")
-                        .track_class("w-full h-1 justify-start")
-                        .indicator_class("w-full h-0.5 bg-muted")
-                        .range_class("h-0.5")
-                        .range_style(|s| {
-                            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
-                        })
-                        .thumb_class("size-0 rounded-full")
-                        .thumb_style(|s| {
-                            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
-                        })
-                        .on_change(|v: &SliderValue| {
-                            store::seek_ms(v.start().max(0.0).round() as u64);
-                        }),
-                ),
+            view().test_id("mini-player-progress").w_full().child(
+                slider()
+                    .value(move || {
+                        let snap = store::player_snapshot();
+                        let d = snap.duration_ms as f64;
+                        if d <= 0.0 {
+                            Some(SliderValue::Single(0.0))
+                        } else {
+                            Some(SliderValue::Single((snap.position_ms as f64).clamp(0.0, d)))
+                        }
+                    })
+                    .min(0.0)
+                    .max(move || {
+                        let d = store::player_snapshot().duration_ms as f64;
+                        if d <= 0.0 { 1000.0 } else { d }
+                    })
+                    .step(500.0)
+                    .accessibility_label("Desktop Playback Seek Bar")
+                    .track_class("w-full h-1 justify-start")
+                    .indicator_class("w-full h-0.5 bg-muted")
+                    .range_class("h-0.5")
+                    .range_style(|s| {
+                        s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                    })
+                    .thumb_class("size-0 rounded-full")
+                    .thumb_style(|s| {
+                        s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                    })
+                    .on_change(|v: &SliderValue| {
+                        store::seek_ms(v.start().max(0.0).round() as u64);
+                    }),
+            ),
         )
         .child(
             view()
@@ -980,11 +980,7 @@ pub fn mini_player_bar(
                         .hover(|s| s.opacity(0.92))
                         .active(|s| s.scale(btn_press_scale).opacity(0.86))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                        .child(animated_play_pause_icon(
-                            is_playing,
-                            18.0,
-                            color_control_fg,
-                        )),
+                        .child(animated_play_pause_icon(is_playing, 18.0, color_control_fg)),
                 )
                 .child(svg_icon_button(
                     IconKind::SkipForward,

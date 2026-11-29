@@ -1,5 +1,10 @@
 //! Shared microcopy, pluralization, typographic quotation, and recoverable error helpers.
 
+/// Formats a byte count in megabytes with one decimal place (`"12.5 MB"`).
+pub fn format_mb(bytes: u64) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
 /// Formats a grammatically correct singular or plural count (`"1 song"` vs `"4 songs"`).
 pub fn pluralize(count: usize, singular: &str, plural: &str) -> String {
     if count == 1 {
@@ -54,6 +59,12 @@ pub fn format_recoverable_error(context: &str, raw_err: &str, next_step: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_megabytes_with_one_decimal_place() {
+        assert_eq!(format_mb(0), "0.0 MB");
+        assert_eq!(format_mb(5 * 1024 * 1024), "5.0 MB");
+    }
 
     #[test]
     fn pluralizes_singular_and_plural_counts() {

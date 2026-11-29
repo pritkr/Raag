@@ -86,10 +86,12 @@ impl PrefetchCoordinator {
                     return;
                 }
                 tokio::spawn(async move {
-                    if let Ok(stream_info) = provider.resolve_stream(&video_id).await {
-                        let _ = proxy
+                    if let Ok(stream_info) = provider.resolve_stream(&video_id).await
+                        && let Err(err) = proxy
                             .warm_next_track(stream_info, NEXT_TRACK_PREWARM_CHUNKS)
-                            .await;
+                            .await
+                    {
+                        log::debug!("prefetch warm_next_track failed for {video_id}: {err}");
                     }
                 });
             }

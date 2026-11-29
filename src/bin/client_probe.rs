@@ -17,7 +17,7 @@ use resonance_core::solver::{ChallengeInput, QuickJsSolver};
 use resonance_core::unix_secs;
 
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
     let offline_sim = args.iter().any(|a| a == "--offline-sim");
     let verify_canary = args.iter().any(|a| a == "--verify-canary");
@@ -27,11 +27,10 @@ async fn main() {
         .map(|w| PathBuf::from(&w[1]))
         .unwrap_or_else(|| PathBuf::from("config/client_matrix.json"));
 
-    let mut matrix = ClientMatrix::embedded_default().expect("valid baseline client_matrix.json");
+    let mut matrix = ClientMatrix::embedded_default()?;
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .build()
-        .expect("reqwest client");
+        .build()?;
 
     let mut passed_clients = 0usize;
     for entry in &mut matrix.clients {
@@ -118,7 +117,11 @@ async fn main() {
     let mut ejs_smoke_ok = true;
     if !offline_sim {
         let solver_dir = std::env::temp_dir().join("raag_client_probe_ejs");
-        let _ = std::fs::remove_dir_all(&solver_dir);
+        if solver_dir.exists()
+            && let Err(err) = std::fs::remove_dir_all(&solver_dir)
+        {
+            eprintln!("warning: could not clear temp solver dir: {err}");
+        }
         let solver = QuickJsSolver::new(&solver_dir);
         let manifest = solver.active_ejs_manifest();
         let probe_js = r#"
@@ -169,29 +172,25 @@ async fn main() {
 
     if verify_canary {
         if passed_clients == 0 {
-            eprintln!("CANARY_GATE_FAILED: 0 clients passed");
-            std::process::exit(1);
+            return Err("CANARY_GATE_FAILED: 0 clients passed".into());
         }
         if !ejs_smoke_ok {
-            eprintln!("CANARY_GATE_FAILED: rquickjs EJS solver smoke test failed");
-            std::process::exit(1);
+            return Err("CANARY_GATE_FAILED: rquickjs EJS solver smoke test failed".into());
         }
         for entry in &matrix.clients {
             if matches!(entry.kind.as_str(), "android_vr" | "ios")
                 && (entry.auth_mode != "anonymous_only" || entry.probe_pass_cookies_on)
             {
-                eprintln!(
+                return Err(format!(
                     "CANARY_GATE_FAILED: {} violated anonymous_only isolation",
                     entry.kind
-                );
-                std::process::exit(1);
+                )
+                .into());
             }
         }
     }
 
-    matrix
-        .save_atomic(&output_path)
-        .expect("write client_matrix.json atomically");
+    matrix.save_atomic(&output_path)?;
 
     println!(
         "client_probe finished ({}) | active_clients={passed_clients}/{} | output={}",
@@ -199,4 +198,5 @@ async fn main() {
         matrix.clients.len(),
         output_path.display()
     );
+    Ok(())
 }

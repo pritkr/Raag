@@ -42,7 +42,7 @@ pub struct NshAudioBus {
 
 impl NshAudioBus {
     pub fn send_control(&self, cmd: NshAudioControl) {
-        let _ = self.control_tx.send(cmd);
+        let _ignored = self.control_tx.send(cmd).is_ok();
         if let Some(w) = self
             .control_waker
             .lock()
@@ -84,7 +84,7 @@ impl NshAudioBus {
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
         {
-            let _ = tx.send(event);
+            let _ignored = tx.send(event).is_ok();
         }
     }
 }
@@ -647,7 +647,7 @@ impl NshAudioBackend {
             .unwrap_or_else(|e| e.into_inner())
             .is_none()
         {
-            let _ = self.control_tx.send(cmd.clone());
+            let _ignored = self.control_tx.send(cmd.clone()).is_ok();
         }
         nsh_audio_bus().send_control(cmd);
     }

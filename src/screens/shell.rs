@@ -22,9 +22,7 @@ use crate::screens::{
     lyrics, now_playing, queue, search, settings,
     settings_updater_card::updater_top_banner,
 };
-use crate::store::{
-    self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist,
-};
+use crate::store::{self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist};
 use crate::ui::controls::{
     active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop, animated_play_pause_icon,
     artwork_box, back_button, cast_picker_sheet, confirm_destructive, desktop_player_bar,
@@ -58,13 +56,16 @@ fn shell_press_scale() -> f32 {
 }
 
 fn trigger_shell_layout_animation() {
-    if !store::reduced_motion() && !last_interaction_was_keyboard() {
-        let _ = std::panic::catch_unwind(|| {
+    if !store::reduced_motion()
+        && !last_interaction_was_keyboard()
+        && std::panic::catch_unwind(|| {
             animate_layout(nsh_core::LayoutAnimation::EASE_IN_EASE_OUT);
-        });
+        })
+        .is_err()
+    {
+        log::debug!("shell layout animation skipped outside active NSH frame");
     }
 }
-
 
 fn side_panel_queue_artwork(
     track: Memo<Option<resonance_contract::Track>>,
@@ -244,8 +245,10 @@ fn mobile_nav_item(tab_kind: AppTab, label: &'static str, icon_kind: IconKind) -
         .py_1()
         .rounded(radius_card)
         .style_when(selected, |s| s.bg(sidebar_active_surface))
+        .transition()
+        .duration(shell_transition_ms)
         .hover(|s| s.bg(pill_glass_surface))
-        .active(|s| s.opacity(0.75))
+        .active(|s| s.scale(shell_press_scale).opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .child(icon(icon_kind, 20.0, move || {
             if selected() {
@@ -273,7 +276,11 @@ fn has_active_entity_screen() -> bool {
     store::current_entity_route().is_some()
 }
 
-fn entity_loading_or_error_view(kind_label: &'static str, id: String, is_album: bool) -> AnyElement {
+fn entity_loading_or_error_view(
+    kind_label: &'static str,
+    id: String,
+    is_album: bool,
+) -> AnyElement {
     let err = store::entity_error();
     let id_retry = id.clone();
     view()
@@ -508,9 +515,7 @@ fn status_toast() -> impl IntoElement {
             || store::status_banner().is_none(),
             |s| s.pointer_events(PointerEvents::None),
         )
-        .style_when(desktop, |s| {
-            s.right_5().bottom(px(86.0)).max_w(px(400.0))
-        })
+        .style_when(desktop, |s| s.right_5().bottom(px(86.0)).max_w(px(400.0)))
         .style_when(
             move || !desktop(),
             |s| s.left_3().right_3().bottom(px(134.0)),
@@ -976,42 +981,43 @@ fn search_suggestions_dropdown(header_query: Signal<String>) -> impl IntoElement
                     .take(3)
                     .collect();
 
-                let mut list_col = view().gap_0p5().children(items.into_iter().take(5).map(
-                    move |suggestion| {
-                        let s_click = suggestion.clone();
-                        let s_label = suggestion.clone();
-                        button()
-                            .accessibility_label(s_label)
-                            .w_full()
-                            .min_h(px(36.0))
-                            .px_3()
-                            .flex_row()
-                            .items_center()
-                            .gap_2p5()
-                            .rounded(radius_card)
-                            .hover(|s| s.bg(pill_glass_hover))
-                            .active(|s| s.opacity(0.8))
-                            .focus_visible(|s| {
-                                s.outline(px(2.0)).outline_color(move || theme().ring)
-                            })
-                            .on_press(move || {
-                                header_query.set(s_click.clone());
-                                store::set_search_dropdown_open(false);
-                                store::run_search(&s_click);
-                                store::set_tab(AppTab::Search);
-                            })
-                            .child(icon(IconKind::Search, 14.0, move || {
-                                theme().muted_foreground
-                            }))
-                            .child(
-                                text(suggestion)
-                                    .flex_1()
-                                    .number_of_lines(1)
-                                    .text_sm()
-                                    .text_color(move || theme().foreground),
-                            )
-                    },
-                ));
+                let mut list_col =
+                    view()
+                        .gap_0p5()
+                        .children(items.into_iter().take(5).map(move |suggestion| {
+                            let s_click = suggestion.clone();
+                            let s_label = suggestion.clone();
+                            button()
+                                .accessibility_label(s_label)
+                                .w_full()
+                                .min_h(px(36.0))
+                                .px_3()
+                                .flex_row()
+                                .items_center()
+                                .gap_2p5()
+                                .rounded(radius_card)
+                                .hover(|s| s.bg(pill_glass_hover))
+                                .active(|s| s.opacity(0.8))
+                                .focus_visible(|s| {
+                                    s.outline(px(2.0)).outline_color(move || theme().ring)
+                                })
+                                .on_press(move || {
+                                    header_query.set(s_click.clone());
+                                    store::set_search_dropdown_open(false);
+                                    store::run_search(&s_click);
+                                    store::set_tab(AppTab::Search);
+                                })
+                                .child(icon(IconKind::Search, 14.0, move || {
+                                    theme().muted_foreground
+                                }))
+                                .child(
+                                    text(suggestion)
+                                        .flex_1()
+                                        .number_of_lines(1)
+                                        .text_sm()
+                                        .text_color(move || theme().foreground),
+                                )
+                        }));
 
                 if !entity_tracks.is_empty() {
                     list_col = list_col
@@ -1198,147 +1204,135 @@ fn desktop_top_header() -> impl IntoElement {
                 )
                 // Center: Pill-shaped search bar + floating live suggestions dropdown
                 .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .items_center()
-                        .child(
-                            view()
-                                .relative()
-                                .w_full()
-                                .max_w(px(520.0))
-                                .child(
-                                    view()
-                                        .w_full()
-                                        .h(px(40.0))
-                                        .px_3()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .rounded(radius_pill)
-                                        .bg(move || {
-                                            if store::search_dropdown_open() {
-                                                pill_glass_hover()
-                                            } else {
-                                                pill_glass_surface()
-                                            }
-                                        })
-                                        .border_1()
-                                        .border_color(move || theme().input)
-                                        .child(
-                                            button()
-                                                .test_id("nav-search")
-                                                .accessibility_label("Open Search")
-                                                .w(px(28.0))
-                                                .h(px(28.0))
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded_full()
-                                                .transition()
-                                                .duration(shell_transition_ms)
-                                                .ease_out()
-                                                .hover(|s| s.bg(pill_glass_hover))
-                                                .active(|s| s.scale(shell_press_scale))
-                                                .focus_visible(|s| {
-                                                    s.outline(px(2.0))
-                                                        .outline_color(move || theme().ring)
-                                                })
-                                                .on_press(move || {
-                                                    store::set_search_dropdown_open(false);
-                                                    store::run_search(&header_query.get_untracked());
+                    view().flex_1().min_w(px(0.0)).items_center().child(
+                        view()
+                            .relative()
+                            .w_full()
+                            .max_w(px(520.0))
+                            .child(
+                                view()
+                                    .w_full()
+                                    .h(px(40.0))
+                                    .px_3()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .rounded(radius_pill)
+                                    .bg(move || {
+                                        if store::search_dropdown_open() {
+                                            pill_glass_hover()
+                                        } else {
+                                            pill_glass_surface()
+                                        }
+                                    })
+                                    .border_1()
+                                    .border_color(move || theme().input)
+                                    .child(
+                                        button()
+                                            .test_id("nav-search")
+                                            .accessibility_label("Open Search")
+                                            .w(px(28.0))
+                                            .h(px(28.0))
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_full()
+                                            .transition()
+                                            .duration(shell_transition_ms)
+                                            .ease_out()
+                                            .hover(|s| s.bg(pill_glass_hover))
+                                            .active(|s| s.scale(shell_press_scale))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
+                                            .on_press(move || {
+                                                store::set_search_dropdown_open(false);
+                                                store::run_search(&header_query.get_untracked());
+                                                store::set_tab(AppTab::Search);
+                                            })
+                                            .child(icon(IconKind::Search, 16.0, move || {
+                                                theme().muted_foreground
+                                            })),
+                                    )
+                                    .child(
+                                        input()
+                                            .test_id("header-search-input")
+                                            .value(move || header_query.get())
+                                            .on_focus(|| {
+                                                crate::ui::controls::set_text_input_focused(true);
+                                                store::set_search_dropdown_open(true);
+                                            })
+                                            .on_blur(|| {
+                                                crate::ui::controls::set_text_input_focused(false);
+                                            })
+                                            .on_change(move |txt: &str| {
+                                                header_query.set(txt.to_owned());
+                                                store::fetch_search_suggestions(txt);
+                                                store::set_search_dropdown_open(true);
+                                                store::run_search(txt);
+                                                if !txt.trim().is_empty()
+                                                    && store::active_tab() != AppTab::Search
+                                                {
                                                     store::set_tab(AppTab::Search);
-                                                })
-                                                .child(icon(IconKind::Search, 16.0, move || {
-                                                    theme().muted_foreground
-                                                })),
-                                        )
-                                        .child(
-                                            input()
-                                                .test_id("header-search-input")
-                                                .value(move || header_query.get())
-                                                .on_focus(|| {
-                                                    crate::ui::controls::set_text_input_focused(
-                                                        true,
-                                                    );
-                                                    store::set_search_dropdown_open(true);
-                                                })
-                                                .on_blur(|| {
-                                                    crate::ui::controls::set_text_input_focused(
-                                                        false,
-                                                    );
-                                                })
-                                                .on_change(move |txt: &str| {
-                                                    header_query.set(txt.to_owned());
-                                                    store::fetch_search_suggestions(txt);
-                                                    store::set_search_dropdown_open(true);
-                                                    store::run_search(txt);
-                                                    if !txt.trim().is_empty()
-                                                        && store::active_tab() != AppTab::Search
-                                                    {
-                                                        store::set_tab(AppTab::Search);
-                                                    }
-                                                })
-                                                .on_submit(move |txt: &str| {
-                                                    header_query.set(txt.to_owned());
+                                                }
+                                            })
+                                            .on_submit(move |txt: &str| {
+                                                header_query.set(txt.to_owned());
+                                                store::set_search_dropdown_open(false);
+                                                store::run_search(txt);
+                                                store::set_tab(AppTab::Search);
+                                            })
+                                            .placeholder("Search songs, albums, artists, podcasts")
+                                            .placeholder_color(|| color(theme().muted_foreground))
+                                            .caret_color(|| color(theme().primary))
+                                            .return_key_type(ReturnKeyType::Search)
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .text_sm()
+                                            .text_color(move || theme().foreground),
+                                    )
+                                    .child(when(
+                                        move || !header_query.get().trim().is_empty(),
+                                        move || {
+                                            svg_icon_button(
+                                                IconKind::Close,
+                                                15.0,
+                                                28.0,
+                                                "Clear Search",
+                                                true,
+                                                move || theme().muted_foreground,
+                                                move || {
+                                                    header_query.set(String::new());
                                                     store::set_search_dropdown_open(false);
-                                                    store::run_search(txt);
-                                                    store::set_tab(AppTab::Search);
-                                                })
-                                                .placeholder(
-                                                    "Search songs, albums, artists, podcasts",
-                                                )
-                                                .placeholder_color(|| {
-                                                    color(theme().muted_foreground)
-                                                })
-                                                .caret_color(|| color(theme().primary))
-                                                .return_key_type(ReturnKeyType::Search)
-                                                .flex_1()
-                                                .min_w(px(0.0))
-                                                .text_sm()
-                                                .text_color(move || theme().foreground),
-                                        )
-                                        .child(when(
-                                            move || !header_query.get().trim().is_empty(),
-                                            move || {
-                                                svg_icon_button(
-                                                    IconKind::Close,
-                                                    15.0,
-                                                    28.0,
-                                                    "Clear Search",
-                                                    true,
-                                                    move || theme().muted_foreground,
-                                                    move || {
-                                                        header_query.set(String::new());
-                                                        store::set_search_dropdown_open(false);
-                                                        store::run_search("");
-                                                    },
-                                                )
-                                            },
-                                        ))
-                                        .child(
-                                            button()
-                                                .accessibility_label("Audio Search")
-                                                .w(px(28.0))
-                                                .h(px(28.0))
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded_full()
-                                                .hover(|s| s.bg(pill_glass_hover))
-                                                .focus_visible(|s| {
-                                                    s.outline(px(2.0))
-                                                        .outline_color(move || theme().ring)
-                                                })
-                                                .on_press(|| {
-                                                    store::set_search_dropdown_open(false);
-                                                    store::set_tab(AppTab::Search);
-                                                })
-                                                .child(icon(IconKind::Headphones, 16.0, move || {
-                                                    theme().muted_foreground
-                                                })),
-                                        ),
-                                )
-                                .child(search_suggestions_dropdown(header_query)),
-                        ),
+                                                    store::run_search("");
+                                                },
+                                            )
+                                        },
+                                    ))
+                                    .child(
+                                        button()
+                                            .accessibility_label("Audio Search")
+                                            .w(px(28.0))
+                                            .h(px(28.0))
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_full()
+                                            .hover(|s| s.bg(pill_glass_hover))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
+                                            .on_press(|| {
+                                                store::set_search_dropdown_open(false);
+                                                store::set_tab(AppTab::Search);
+                                            })
+                                            .child(icon(IconKind::Headphones, 16.0, move || {
+                                                theme().muted_foreground
+                                            })),
+                                    ),
+                            )
+                            .child(search_suggestions_dropdown(header_query)),
+                    ),
                 )
                 // Right: Keyboard Shortcuts `?` Popover + Circular User Profile Avatar -> Settings > Account
                 .child(
@@ -1380,9 +1374,8 @@ fn desktop_top_header() -> impl IntoElement {
                                                 } else {
                                                     "Raag".into()
                                                 };
-                                                let mut chars = source
-                                                    .chars()
-                                                    .filter(|c| c.is_alphanumeric());
+                                                let mut chars =
+                                                    source.chars().filter(|c| c.is_alphanumeric());
                                                 let initials: String = chars
                                                     .by_ref()
                                                     .take(1)
@@ -2057,25 +2050,20 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
             .shadow_2xl()
             .overflow_hidden()
             .child(
-                view()
-                    .w_full()
-                    .h(px(2.0))
-                    .bg(move || theme().muted)
-                    .child(
-                        view()
-                            .h_full()
-                            .w(move || {
-                                let snap = store::player_snapshot();
-                                let ratio = if snap.duration_ms > 0 {
-                                    (snap.position_ms as f32 / snap.duration_ms as f32)
-                                        .clamp(0.0, 1.0)
-                                } else {
-                                    0.0
-                                };
-                                percentage(ratio)
-                            })
-                            .bg(|| ambient_progress_color(store::active_ambient_palette())),
-                    ),
+                view().w_full().h(px(2.0)).bg(move || theme().muted).child(
+                    view()
+                        .h_full()
+                        .w(move || {
+                            let snap = store::player_snapshot();
+                            let ratio = if snap.duration_ms > 0 {
+                                (snap.position_ms as f32 / snap.duration_ms as f32).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            percentage(ratio)
+                        })
+                        .bg(|| ambient_progress_color(store::active_ambient_palette())),
+                ),
             )
             .child(
                 view()
@@ -2276,12 +2264,10 @@ fn desktop_volume_popover() -> impl IntoElement {
                         move || theme().foreground,
                     )),
             )
-            .child(
-                view().flex_1().child(volume_slider(
-                    || f64::from(store::player_snapshot().volume),
-                    store::set_volume,
-                )),
-            )
+            .child(view().flex_1().child(volume_slider(
+                || f64::from(store::player_snapshot().volume),
+                store::set_volume,
+            )))
             .child(
                 text(move || {
                     let pct = (store::player_snapshot().volume * 100.0).round() as u32;
@@ -2306,56 +2292,52 @@ pub fn app_shell() -> impl IntoElement {
         // Full-window dynamic moving blurred-glass ambient backdrop (outside all virtual lists)
         .child(ambient_shell_backdrop())
         .child(
-            view()
-                .relative()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(
-                    when(desktop, || {
-                        view()
-                            .flex_1()
-                            .min_h(px(0.0))
-                            .child(
-                                view()
-                                    .flex_1()
-                                    .min_h(px(0.0))
-                                    .flex_row()
-                                    // Full-window Now Playing slides over the left sidebar (matching ytm-rs)
-                                    .child(when(
-                                        move || store::active_tab() != AppTab::NowPlaying,
-                                        desktop_sidebar,
-                                    ))
-                                    .child(
-                                        view()
-                                            .relative()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .min_h(px(0.0))
-                                            .child(desktop_top_header())
-                                            .child(dynamic(move || {
-                                                updater_top_banner(
-                                                    store::updater_available(),
-                                                    Rc::new(|| store::set_tab(AppTab::Settings)),
-                                                    Rc::new(store::dismiss_updater_banner),
-                                                )
-                                                .into_element()
-                                            }))
-                                            .child(active_screen()),
-                                    )
-                                    .child(desktop_side_panel()),
-                            )
-                            .child(desktop_player_bar())
-                    })
-                    .otherwise(|| {
-                        view()
-                            .flex_1()
-                            .pt_safe_area()
-                            .child(mobile_top_header())
-                            .child(active_screen())
-                            .child(persistent_mini_player())
-                            .child(mobile_bottom_nav())
-                    }),
-                ),
+            view().relative().flex_1().min_h(px(0.0)).child(
+                when(desktop, || {
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(
+                            view()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .flex_row()
+                                // Full-window Now Playing slides over the left sidebar (matching ytm-rs)
+                                .child(when(
+                                    move || store::active_tab() != AppTab::NowPlaying,
+                                    desktop_sidebar,
+                                ))
+                                .child(
+                                    view()
+                                        .relative()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .min_h(px(0.0))
+                                        .child(desktop_top_header())
+                                        .child(dynamic(move || {
+                                            updater_top_banner(
+                                                store::updater_available(),
+                                                Rc::new(|| store::set_tab(AppTab::Settings)),
+                                                Rc::new(store::dismiss_updater_banner),
+                                            )
+                                            .into_element()
+                                        }))
+                                        .child(active_screen()),
+                                )
+                                .child(desktop_side_panel()),
+                        )
+                        .child(desktop_player_bar())
+                })
+                .otherwise(|| {
+                    view()
+                        .flex_1()
+                        .pt_safe_area()
+                        .child(mobile_top_header())
+                        .child(active_screen())
+                        .child(persistent_mini_player())
+                        .child(mobile_bottom_nav())
+                }),
+            ),
         )
         .child(status_toast())
         .child(floating_miniplayer_overlay())
@@ -2388,18 +2370,16 @@ pub fn app_shell() -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .child(
-                    view().w_full().max_w(px(420.0)).child(dynamic(|| {
-                        cast_picker_sheet(
-                            store::cast_devices(),
-                            store::cast_session(),
-                            store::select_cast_device,
-                            store::disconnect_cast,
-                            store::set_cast_volume,
-                            || store::set_cast_sheet_open(false),
-                        )
-                        .into_element()
-                    })),
-                )
+                .child(view().w_full().max_w(px(420.0)).child(dynamic(|| {
+                    cast_picker_sheet(
+                        store::cast_devices(),
+                        store::cast_session(),
+                        store::select_cast_device,
+                        store::disconnect_cast,
+                        store::set_cast_volume,
+                        || store::set_cast_sheet_open(false),
+                    )
+                    .into_element()
+                })))
         }))
 }

@@ -70,7 +70,7 @@ impl AppEngine {
                     {
                         surface_error(&tx, "Pin failed", &e);
                     } else if let Ok(list) = vault.list_pinned_collections() {
-                        let _ = tx.send(LiveUpdate::PinnedCollectionsLoaded(list));
+                        let _ignored = tx.send(LiveUpdate::PinnedCollectionsLoaded(list)).is_ok();
                     }
                 });
             }
@@ -80,7 +80,7 @@ impl AppEngine {
                         surface_error(&tx, "Unpin failed", &e);
                     }
                     if let Ok(list) = vault.list_pinned_collections() {
-                        let _ = tx.send(LiveUpdate::PinnedCollectionsLoaded(list));
+                        let _ignored = tx.send(LiveUpdate::PinnedCollectionsLoaded(list)).is_ok();
                     }
                 });
             }
@@ -90,9 +90,12 @@ impl AppEngine {
 
     pub(in crate::live_engine) fn dispatch_local_media(&self, cmd: EngineCommand) {
         let Some(store) = self.local_media.clone() else {
-            let _ = self.tx.send(LiveUpdate::StatusBanner(
-                "Local music database unavailable".into(),
-            ));
+            let _ignored = self
+                .tx
+                .send(LiveUpdate::StatusBanner(
+                    "Local music database unavailable".into(),
+                ))
+                .is_ok();
             return;
         };
         let artwork = Some(self.artwork.clone());
@@ -103,7 +106,9 @@ impl AppEngine {
                 self.rt.spawn(async move {
                     let roots = store.list_roots().unwrap_or_default();
                     let tracks = store.list_tracks().unwrap_or_default();
-                    let _ = tx.send(LiveUpdate::LocalMediaLoaded { roots, tracks });
+                    let _ignored = tx
+                        .send(LiveUpdate::LocalMediaLoaded { roots, tracks })
+                        .is_ok();
                 });
             }
             EngineCommand::AddLocalFolder(path) => {
@@ -112,7 +117,9 @@ impl AppEngine {
                         Ok(added) => {
                             let tx_prog = tx.clone();
                             let cb = Arc::new(move |prog| {
-                                let _ = tx_prog.send(LiveUpdate::LocalScanProgressUpdated(prog));
+                                let _ignored = tx_prog
+                                    .send(LiveUpdate::LocalScanProgressUpdated(prog))
+                                    .is_ok();
                             });
                             let root_pb = std::path::PathBuf::from(&added.path);
                             if let Err(e) =
@@ -124,10 +131,14 @@ impl AppEngine {
                             let roots = store.list_roots().unwrap_or_default();
                             let tracks = store.list_tracks().unwrap_or_default();
                             let count = tracks.len();
-                            let _ = tx.send(LiveUpdate::LocalMediaLoaded { roots, tracks });
-                            let _ = tx.send(LiveUpdate::StatusBanner(format!(
-                                "Indexed local folder ({count} total local tracks)"
-                            )));
+                            let _ignored = tx
+                                .send(LiveUpdate::LocalMediaLoaded { roots, tracks })
+                                .is_ok();
+                            let _ignored = tx
+                                .send(LiveUpdate::StatusBanner(format!(
+                                    "Indexed local folder ({count} total local tracks)"
+                                )))
+                                .is_ok();
                         }
                         Err(e) => surface_error(&tx, "Couldn't add folder", &e),
                     }
@@ -140,27 +151,37 @@ impl AppEngine {
                     }
                     let roots = store.list_roots().unwrap_or_default();
                     let tracks = store.list_tracks().unwrap_or_default();
-                    let _ = tx.send(LiveUpdate::LocalMediaLoaded { roots, tracks });
-                    let _ = tx.send(LiveUpdate::StatusBanner(format!(
-                        "Removed local folder: {root_path}"
-                    )));
+                    let _ignored = tx
+                        .send(LiveUpdate::LocalMediaLoaded { roots, tracks })
+                        .is_ok();
+                    let _ignored = tx
+                        .send(LiveUpdate::StatusBanner(format!(
+                            "Removed local folder: {root_path}"
+                        )))
+                        .is_ok();
                 });
             }
             EngineCommand::RescanLocalMedia => {
                 self.rt.spawn(async move {
                     let tx_prog = tx.clone();
                     let cb = Arc::new(move |prog| {
-                        let _ = tx_prog.send(LiveUpdate::LocalScanProgressUpdated(prog));
+                        let _ignored = tx_prog
+                            .send(LiveUpdate::LocalScanProgressUpdated(prog))
+                            .is_ok();
                     });
                     match scan_all_roots(store.clone(), artwork, proxy_base, Some(cb)).await {
                         Ok(prog) => {
                             let roots = store.list_roots().unwrap_or_default();
                             let tracks = store.list_tracks().unwrap_or_default();
-                            let _ = tx.send(LiveUpdate::LocalMediaLoaded { roots, tracks });
-                            let _ = tx.send(LiveUpdate::StatusBanner(format!(
-                                "Scanned local library: {} indexed, {} unchanged",
-                                prog.files_indexed, prog.files_skipped_unchanged
-                            )));
+                            let _ignored = tx
+                                .send(LiveUpdate::LocalMediaLoaded { roots, tracks })
+                                .is_ok();
+                            let _ignored = tx
+                                .send(LiveUpdate::StatusBanner(format!(
+                                    "Scanned local library: {} indexed, {} unchanged",
+                                    prog.files_indexed, prog.files_skipped_unchanged
+                                )))
+                                .is_ok();
                         }
                         Err(e) => surface_error(&tx, "Local rescan failed", &e),
                     }

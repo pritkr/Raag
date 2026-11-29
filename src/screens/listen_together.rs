@@ -3,6 +3,7 @@
 //! - `Start a jam` translucent glass card: `Your name` row + hairline divider + `Host a jam` row with white `Start` pill
 //! - `Join a jam` translucent glass card: uppercase `ABC234` code input + white `Join` pill
 //! - Plus optional `Radio Mix` quick action and full active-room controls when hosting/joined
+//!
 //! Zero raw color literals — 100% semantic `theme.json` & `src/ui/tokens` tokens.
 
 use std::sync::Arc;

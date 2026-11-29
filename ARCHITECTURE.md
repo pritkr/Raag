@@ -9,10 +9,10 @@ NSH's Rust path (`=0.7.0`) provides **native `nsh/audio`** (`nsh_core::prelude::
   1. **Locked-Screen Playback & Notification Controls:** Native `nsh/audio` (`platform/nsh_audio.rs`) + `souvlaki` MPRIS/SMTC media keys on Desktop; thin Kotlin Media3 ExoPlayer + `MediaSessionService` host shim (`platform/android/PlaybackForegroundService.kt`) with `AudioFocus`, `ACTION_AUDIO_BECOMING_NOISY` (`RECEIVER_NOT_EXPORTED`), and scoped `network_security_config.xml` (`127.0.0.1` loopback only) for Android background/lock-screen playback.
   2. **WebView Cookie Capture:** Android WebView shim stripping `; wv` and `Version/X.Y` (`PlaybackForegroundService.configureGoogleSignInWebView`) to bypass `403: disallowed_useragent`, capturing `SAPISID` / `__Secure-3PAPISID` and destroying the WebView immediately.
   3. **Hardware-Backed Keystore Secret Storage:** `AndroidKeyStore` + `AES/GCM/NoPadding` 256-bit shim (`platform/android/KeystoreBridge.kt`) on Android; OS Keychain / encrypted store on Desktop.
-  4. **Native QuickJS-NG (`rquickjs >= 0.12.0`) EJS Solver Execution:** Verified execution on a dedicated worker thread with 10s interrupt watchdog.
+  4. **Native QuickJS-NG (`rquickjs = "0.9"`) EJS Solver Execution:** Verified execution on a dedicated worker thread with 10s interrupt watchdog.
 
 ## 2. Updatable `yt-dlp-ejs` Solver Bundle (NOT Raw `base.js`)
-- Raw `base.js` evaluation fails against modern YouTube players. Resonance embeds an **updatable `yt-dlp-ejs` asset manifest** (`assets/ejs/solver_manifest.json`, AST extraction via `meriyah` / SWC, `min_quickjs_ng_version: "0.12.0"`).
+- Raw `base.js` evaluation fails against modern YouTube players. Resonance embeds an **updatable `yt-dlp-ejs` asset manifest** (`assets/ejs/solver_manifest.json`, AST extraction via `meriyah` / SWC).
 - Hot-updatable at runtime via `QuickJsSolver::install_ejs_bundle_update` with SHA-256 verification so player churn (e.g. `"found 0 sig function possibilities"`) is remediated without recompiling the app.
 - **Proactive Signed-In Solving & Per-Player-ID `n`-Param Cache:** Signed-in `WEB_REMIX` playback invokes EJS proactively, and solved `n`-parameters are cached in memory keyed by `(player_id, raw_n)` to eliminate duplicate JS evaluations across tracks.
 
@@ -27,7 +27,7 @@ NSH's Rust path (`=0.7.0`) provides **native `nsh/audio`** (`nsh_core::prelude::
 
 ## 4. License Policy & `MusicProvider` Reuse Seam
 - **App License:** `GPL-3.0-or-later` (see [LICENSE](LICENSE)).
-- **Reuse Over Hand-Written Parsers:** `crates/core/src/innertube/provider_adapter.rs` provides `CompositeMusicProvider` separating `BrowseDelegate` (designed to wrap MIT-licensed `ytmapi-rs` for browse/search/home/library) from Resonance's owned `PlaybackResolver` (`ClientMatrix` + `yt-dlp-ejs` + `LoopbackProxy`).
+- **Reuse Over Hand-Written Parsers:** `crates/core/src/providers/hybrid.rs` (`HybridMusicProvider::from_delegates`) + `crates/core/src/innertube/provider_adapter.rs` separate `BrowseDelegate` (`ytmapi-rs` / `rustypipe`) from Resonance's owned `PlaybackResolver` (`ClientMatrix` + `yt-dlp-ejs` + `LoopbackProxy`).
 - **Study Isolation:** `_refs/` is marked strictly study-only and gitignored.
 
 ## 5. Performance Budgets & 50% Next-Track Pre-Resolution

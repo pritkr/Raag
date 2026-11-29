@@ -221,7 +221,7 @@ async fn webview_attestation_rejects_untrusted_interpreter_hosts() {
     tokio::spawn(async move {
         if let Ok((stream, _)) = listener.accept().await {
             let io = TokioIo::new(stream);
-            let _ = hyper::server::conn::http1::Builder::new()
+            if let Err(err) = hyper::server::conn::http1::Builder::new()
                 .serve_connection(
                     io,
                     service_fn(|_req: Request<hyper::body::Incoming>| async move {
@@ -243,7 +243,10 @@ async fn webview_attestation_rejects_untrusted_interpreter_hosts() {
                         )
                     }),
                 )
-                .await;
+                .await
+            {
+                eprintln!("mock attestation connection ended: {err}");
+            }
         }
     });
 
@@ -311,7 +314,7 @@ async fn sign_config_and_probe_canary_enforce_ed25519_and_anonymous_isolation() 
             let s_sig = manifest_sig.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
-                let _ = hyper::server::conn::http1::Builder::new()
+                if let Err(err) = hyper::server::conn::http1::Builder::new()
                     .serve_connection(
                         io,
                         service_fn(move |req: Request<hyper::body::Incoming>| {
@@ -338,7 +341,10 @@ async fn sign_config_and_probe_canary_enforce_ed25519_and_anonymous_isolation() 
                             }
                         }),
                     )
-                    .await;
+                    .await
+                {
+                    eprintln!("mock remote config connection ended: {err}");
+                }
             });
         }
     });

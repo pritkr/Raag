@@ -247,36 +247,47 @@ impl<P: PoTokenProvider + 'static> PoTokenProvider for CachingPoTokenProvider<P>
             return Err(backoff_err);
         }
 
+        enum FlightRole<'a> {
+            Leader(
+                watch::Sender<Option<Result<PoToken, PoTokenError>>>,
+                InflightGuard<'a>,
+            ),
+            Follower(watch::Receiver<Option<Result<PoToken, PoTokenError>>>),
+        }
+
         // Per-key cancel-safe single-flight via tokio::sync::watch + RAII guard
-        let (leader_tx, mut leader_guard, follower_rx) = {
+        let role = {
             let mut inflight = self.inflight.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(cached) = self.lookup_fresh_or_schedule_refresh(&key, req) {
                 return Ok(cached);
             }
             if let Some(existing_tx) = inflight.get(&key) {
-                (None, None, Some(existing_tx.subscribe()))
+                FlightRole::Follower(existing_tx.subscribe())
             } else {
                 let (tx, _rx) = watch::channel(None);
                 inflight.insert(key.clone(), tx.clone());
-                (
-                    Some(tx),
-                    Some(InflightGuard {
+                FlightRole::Leader(
+                    tx,
+                    InflightGuard {
                         map: &self.inflight,
                         key: Some(key.clone()),
-                    }),
-                    None,
+                    },
                 )
             }
         };
 
-        if let Some(mut rx) = follower_rx {
-            let _ = rx.wait_for(|v| v.is_some()).await;
-            return rx.borrow().as_ref().cloned().unwrap_or_else(|| {
-                Err(PoTokenError::Unavailable("single-flight cancelled".into()))
-            });
-        }
+        let (tx, mut leader_guard) = match role {
+            FlightRole::Follower(mut rx) => {
+                if rx.wait_for(|v| v.is_some()).await.is_err() {
+                    return Err(PoTokenError::Unavailable("single-flight cancelled".into()));
+                }
+                return rx.borrow().as_ref().cloned().unwrap_or_else(|| {
+                    Err(PoTokenError::Unavailable("single-flight cancelled".into()))
+                });
+            }
+            FlightRole::Leader(tx, guard) => (tx, guard),
+        };
 
-        let tx = leader_tx.expect("leader sender");
         let mint_epoch = self
             .state
             .read()
@@ -322,10 +333,10 @@ impl<P: PoTokenProvider + 'static> PoTokenProvider for CachingPoTokenProvider<P>
             }
         }
 
-        if let Some(mut guard) = leader_guard.take() {
-            guard.disarm();
+        leader_guard.disarm();
+        if tx.send(Some(res.clone())).is_err() {
+            log::debug!("po token single-flight broadcast had no waiting followers");
         }
-        let _ = tx.send(Some(res.clone()));
         res
     }
 

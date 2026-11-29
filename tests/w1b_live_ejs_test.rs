@@ -3,6 +3,13 @@
 //! - PlayerScriptFetcher SSRF host allowlist & HTTPS enforcement
 //! - RemoteConfigSyncService 304 Not Modified ETag preservation & strict Ed25519
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
@@ -74,9 +81,12 @@ async fn spawn_mock_server(routes: RouteMap) -> (SocketAddr, oneshot::Sender<()>
                                 )
                             }
                         });
-                        let _ = hyper::server::conn::http1::Builder::new()
+                        if let Err(err) = hyper::server::conn::http1::Builder::new()
                             .serve_connection(io, svc)
-                            .await;
+                            .await
+                        {
+                            eprintln!("mock server connection ended: {err}");
+                        }
                     });
                 }
             }
@@ -218,5 +228,7 @@ async fn remote_config_304_not_modified_preserves_cached_matrix() {
         "etag-verified"
     );
 
-    let _ = shutdown.send(());
+    if shutdown.send(()).is_err() {
+        // Mock server task already stopped.
+    }
 }

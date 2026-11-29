@@ -18,7 +18,9 @@ pub fn set_android_app_paths(files_dir: PathBuf, cache_dir: PathBuf) {
         data_dir: files_dir,
         cache_dir,
     };
-    let _ = ANDROID_APP_PATHS.set(paths);
+    if ANDROID_APP_PATHS.set(paths).is_err() {
+        log::debug!("Android app paths already initialized");
+    }
 }
 
 fn cache_err(err: impl std::fmt::Display) -> CoreError {
@@ -170,7 +172,9 @@ pub fn migrate_legacy_temp_dir_from(legacy_dir: &Path, paths: &AppPaths) -> Core
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&auth_dst, fs::Permissions::from_mode(0o600));
+            if let Err(err) = fs::set_permissions(&auth_dst, fs::Permissions::from_mode(0o600)) {
+                log::warn!("failed to tighten permissions on migrated auth session: {err}");
+            }
         }
         migrated_any = true;
     }

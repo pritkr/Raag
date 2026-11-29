@@ -202,8 +202,8 @@ pub enum DesktopSidePanel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum NowPlayingTab {
     #[default]
-    UpNext,
     Lyrics,
+    UpNext,
     Related,
 }
 
@@ -293,7 +293,7 @@ impl Default for UiSlice {
             sidebar_collapsed: false,
             desktop_side_panel_open: false,
             desktop_side_panel: DesktopSidePanel::Queue,
-            now_playing_tab: NowPlayingTab::UpNext,
+            now_playing_tab: NowPlayingTab::Lyrics,
             settings_section: SettingsSection::Account,
             settings_search_query: String::new(),
             search_dropdown_open: false,

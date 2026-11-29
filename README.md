@@ -10,7 +10,7 @@
 
 - **Pure Rust UI & Reactivity:** Built with `nsh-core` / `nsh-base` (`=0.7.0`), adaptive Desktop sidebar & Mobile bottom-navigation layouts, Light/Dark semantic theming ([`theme.json`](theme.json)), and `>= 48dp` touch targets.
 - **In-Process Loopback HTTP Proxy (`127.0.0.1`):** Incrementally streams audio through a local Rust proxy with a 256 KB atomic chunk cache, SQLite WAL metadata cache, artwork LRU cache, monotonic request cancellation, zero-network local/offline playback, and transparent mid-stream HTTP `403` URL re-resolution.
-- **Native QuickJS-NG EJS Solver:** Uses `rquickjs` (`0.12.0`) on a dedicated worker thread with a 10s interrupt watchdog, SHA-256 verified hot-updatable `yt-dlp-ejs` manifests ([`assets/ejs/solver_manifest.json`](assets/ejs/solver_manifest.json)), and per-player `n`-parameter memoization.
+- **Native QuickJS-NG EJS Solver:** Uses `rquickjs` (`0.9`) on a dedicated worker thread with a 10s interrupt watchdog, SHA-256 verified hot-updatable `yt-dlp-ejs` manifests ([`assets/ejs/solver_manifest.json`](assets/ejs/solver_manifest.json)), and per-player `n`-parameter memoization.
 - **Data-Driven InnerTube Client Matrix & Hybrid Providers:** Configured via [`config/client_matrix.json`](config/client_matrix.json) with explicit `AuthMode` isolation (`ANDROID_VR` never receives browser cookies), `PoTokenPolicy`, default `ytmapi-rs` + `rustypipe` failover, decoder-driven format selection, and a standalone `client_probe` binary.
 - **Rich Playback & Social Experience:** 50% next-track pre-resolution, synced karaoke lyrics cascade (YouTube Music → LRCLIB → Better Lyrics), SponsorBlock auto-skip, Album & Artist entity pages, Local Media folder scanning, Listen Together rooms, LAN Casting, signed auto-updater, and deterministic `--fixture` QA mode.
 - **Platform Bridges:** Native `nsh/audio` (`platform/nsh_audio.rs`), optional Desktop MPRIS/SMTC media keys (`desktop-mpris`), and thin Android Kotlin shims for Media3 `PlaybackForegroundService` (with DSP audio processor & Android Auto browse tree), `AndroidKeyStore` AES-256-GCM, SAF folder picking, and `; wv`-stripped WebView sign-in.
@@ -22,19 +22,21 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and performance budge
 ```text
 ├── crates/
 │   ├── contract/        # Frozen Phase 0 traits, domain types, PlayerState, EventBus
-│   └── core/            # InnerTube ClientMatrix, rquickjs solver, 3-tier cache, LoopbackProxy, PlaybackController
+│   ├── core/            # InnerTube ClientMatrix, rquickjs solver, 3-tier cache, LoopbackProxy, PlaybackController, DSP, offline vault, updater
+│   └── room-relay/      # Listen Together WebSocket + HTTP long-poll relay server
 ├── src/
 │   ├── lib.rs           # NSH root App() component & native module registration
-│   ├── store.rs         # Reactive NSH UI state (non-blocking engine thread)
-│   ├── live_engine.rs   # Dedicated Tokio runtime & PlaybackController bridge
-│   ├── ui/              # Semantic theme tokens, SVG icons, and reusable controls
-│   ├── screens/         # Home, Search, Queue, Now Playing, Lyrics, Library, Shell
+│   ├── store/           # Domain-scoped reactive NSH UI slices (non-blocking engine thread)
+│   ├── live_engine/     # Dedicated Tokio runtime & PlaybackController bridge
+│   ├── ui/              # Semantic theme tokens, SVG icons, text helpers, and reusable controls
+│   ├── screens/         # Home, Explore, Search, Queue, Now Playing, Lyrics, Library, Album, Artist, Local Files, Rooms, Settings, Shell
 │   ├── main.rs          # Desktop engine entrypoint (--fixture, --self-check)
-│   └── bin/             # client_probe & nsh_preview binaries
+│   └── bin/             # client_probe, nsh_preview, and sign_config binaries
 ├── platform/
 │   ├── nsh_audio.rs     # Native nsh/audio AudioPlayer driver
 │   ├── desktop.rs       # Desktop fallback & media controls
-│   └── android/         # Kotlin Media3 ForegroundService, KeystoreBridge, MainActivity
+│   ├── android.rs       # Android JNI bridge & keystore/Media3 bindings
+│   └── android/         # Kotlin Media3 ForegroundService, DSP, Auto, Keystore, WebView, SAF host
 ├── config/              # client_matrix.json
 ├── assets/ejs/          # solver_manifest.json
 └── tests/               # Integration, headless NSH UI, proxy fault, and QA gate suites

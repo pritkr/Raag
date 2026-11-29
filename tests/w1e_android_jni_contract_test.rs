@@ -3,12 +3,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use resonance::platform::android::{
-    AndroidMediaBridge, AndroidTelemetryEvent, BridgeCall, CMD_AUDIO_FOCUS_GAINED,
-    CMD_AUDIO_FOCUS_LOST_TRANSIENT, CMD_BECOMING_NOISY, CMD_NEXT, CMD_PAUSE, CMD_PLAY,
-    CMD_PREVIOUS, CMD_SEEK_MS, CMD_STOP, CMD_TOGGLE_PLAY_PAUSE, MockAndroidBridgeInvoker,
-    STATE_BUFFERING, STATE_ENDED, STATE_ERROR, STATE_IDLE, STATE_PAUSED, STATE_PLAYING,
-    STATE_READY, handle_inbound_auth_cancelled, handle_inbound_back_pressed, is_loopback_http_url,
-    set_android_back_can_pop,
+    AndroidMediaBridge, BridgeCall, CMD_AUDIO_FOCUS_GAINED, CMD_AUDIO_FOCUS_LOST_TRANSIENT,
+    CMD_BECOMING_NOISY, CMD_NEXT, CMD_PAUSE, CMD_PLAY, CMD_PREVIOUS, CMD_SEEK_MS, CMD_STOP,
+    CMD_TOGGLE_PLAY_PAUSE, MockAndroidBridgeInvoker, STATE_BUFFERING, STATE_ENDED, STATE_ERROR,
+    STATE_IDLE, STATE_PAUSED, STATE_PLAYING, STATE_READY, handle_inbound_auth_cancelled,
+    handle_inbound_back_pressed, is_loopback_http_url, set_android_back_can_pop,
 };
 use resonance_contract::{AudioBackend, NowPlayingMetadata};
 

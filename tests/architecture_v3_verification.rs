@@ -11,6 +11,13 @@
 //!   single-flight range coalescing, lock-free SPSC ring buffer + ReplayGain/EQ/Silence/
 //!   Crossfade DSP pipeline, First-Class Offline Vault isolated from transient cache eviction).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -702,7 +709,11 @@ async fn arch3_offline_vault_isolates_pinned_collections_from_lru_cache_eviction
     assert_eq!(pinned_list.len(), 1);
     assert_eq!(pinned_list[0].id, "MPRE_album_pinned");
     assert_eq!(pinned_list[0].kind, PinnedCollectionKind::Album);
-    assert!(db.offline_vault().is_track_pinned(&pinned_track.id).unwrap());
+    assert!(
+        db.offline_vault()
+            .is_track_pinned(&pinned_track.id)
+            .unwrap()
+    );
     assert_eq!(
         vault.track_state(&pinned_track.id).unwrap(),
         Some(DownloadStatus::Completed)

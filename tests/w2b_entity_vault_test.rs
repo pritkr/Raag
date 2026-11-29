@@ -1,6 +1,13 @@
 //! Deterministic offline verification for W2B — Dedicated Artist & Album Entity Screens
 //! and First-Class Offline Vault (ref-counted unpin, quota/Wi-Fi guard, SHA-256 audit).
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;

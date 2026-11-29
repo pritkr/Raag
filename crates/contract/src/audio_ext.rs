@@ -16,7 +16,10 @@ pub enum AudioDspCapability {
 
 impl AudioDspCapability {
     pub fn is_active(self) -> bool {
-        matches!(self, Self::NativePcmPipeline | Self::AndroidAudioProcessorJni)
+        matches!(
+            self,
+            Self::NativePcmPipeline | Self::AndroidAudioProcessorJni
+        )
     }
 
     pub fn badge_label(self) -> &'static str {

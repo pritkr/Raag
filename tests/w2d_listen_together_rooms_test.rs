@@ -84,15 +84,11 @@ fn three_zone_hysteresis_controller_respects_deadband_slew_and_seek_cooldown() {
         ctrl.evaluate(&playback, 11_180, 51_000, 0, true),
         ThreeZoneDriftAction::Nominal
     );
-    match ctrl.evaluate(&playback, 11_680, 51_500, 0, true) {
-        ThreeZoneDriftAction::Slew(ratio) => {
-            assert!(
-                (ratio - 0.988).abs() < 0.002,
-                "expected slew ~0.988 for +180ms drift, got {ratio}"
-            );
-        }
-        other => panic!("expected Slew on 3rd tick, got {other:?}"),
-    }
+    let action = ctrl.evaluate(&playback, 11_680, 51_500, 0, true);
+    assert!(
+        matches!(action, ThreeZoneDriftAction::Slew(ratio) if (ratio - 0.988).abs() < 0.002),
+        "expected Slew ~0.988 on 3rd tick, got {action:?}"
+    );
     assert!(ctrl.is_slewing());
 
     // Drops to 15 ms (< 20 ms exit threshold) -> exits slew cleanly

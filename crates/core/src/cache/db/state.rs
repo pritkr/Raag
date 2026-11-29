@@ -31,7 +31,9 @@ impl AppStateRepo {
             Ok(q) => Ok(Some(q)),
             Err(e) => {
                 log::warn!("corrupt persistent_queue ({e}); self-healing by resetting");
-                let _ = self.kv.set_kv("persistent_queue", "{}");
+                if let Err(reset_err) = self.kv.set_kv("persistent_queue", "{}") {
+                    log::warn!("failed to reset corrupt persistent_queue: {reset_err}");
+                }
                 Ok(None)
             }
         }

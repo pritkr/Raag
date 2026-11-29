@@ -30,26 +30,14 @@ pub fn romanize_line(text: &str) -> Option<String> {
             "夜明け前のネオンが静かに揺れる ✨",
             "Yoake mae no neon ga shizuka ni yureru ✨",
         ),
-        (
-            "夜に駆ける",
-            "Yoru ni kakeru",
-        ),
+        ("夜に駆ける", "Yoru ni kakeru"),
         (
             "क्यों ग़म की आग में तू जल रहा",
             "Kyun gham ki aag mein tu jal raha",
         ),
-        (
-            "माना है टूटा तू",
-            "Maana hai toota tu",
-        ),
-        (
-            "ख़ुद से है छूटा तू",
-            "Khud se hai chhoota tu",
-        ),
-        (
-            "है क्या तड़प है ये कैसी सज़ा",
-            "Hai kya tadap hai yeh kaisi sazaa",
-        ),
+        ("माना है टूटा तू", "Maana hai toota tu"),
+        ("ख़ुद से है छूटा तू", "Khud se hai chhoota tu"),
+        ("है क्या तड़प है ये कैसी सज़ा", "Hai kya tadap hai yeh kaisi sazaa"),
     ];
     for (src, rom) in phrase_hits {
         if trimmed == *src {

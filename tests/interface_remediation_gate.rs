@@ -4,6 +4,13 @@
 //! plus live `nsh_testing::Headless` end-to-end checks for destructive confirmation dialogs,
 //! Escape dismissal, and 320px compact-viewport reflow across Light and Dark themes.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::let_underscore_must_use
+)]
+
 use std::fs;
 use std::path::Path;
 
@@ -12,7 +19,7 @@ use nsh_testing::{DialogAnswer, Headless};
 
 fn collect_rs_files(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
-    for entry in fs::read_dir(dir).unwrap_or_else(|e| panic!("read dir {}: {e}", dir.display())) {
+    for entry in fs::read_dir(dir).expect("read source directory") {
         let path = entry.expect("dir entry").path();
         if path.is_dir() {
             files.extend(collect_rs_files(&path));
@@ -37,8 +44,8 @@ fn zero_raw_colors_and_primitives_exports() {
         }
     }
 
-    let primitives = fs::read_to_string(root.join("src/ui/controls/primitives.rs"))
-        .expect("read primitives.rs");
+    let primitives =
+        fs::read_to_string(root.join("src/ui/controls/primitives.rs")).expect("read primitives.rs");
     for required in [
         "pub fn confirm_destructive(",
         "pub fn destructive_button(",
@@ -98,8 +105,8 @@ fn no_hidden_horizontal_scrollbars_or_truncated_errors_or_uk_spelling() {
         "shell.rs toast must allow wrapping up to 3 lines"
     );
 
-    let media_rows = fs::read_to_string(root.join("src/ui/controls/media_rows.rs"))
-        .expect("read media_rows.rs");
+    let media_rows =
+        fs::read_to_string(root.join("src/ui/controls/media_rows.rs")).expect("read media_rows.rs");
     assert!(
         media_rows.contains("color_status_ok"),
         "media_rows.rs must use semantic color_status_ok for completed downloads"
