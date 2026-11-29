@@ -80,16 +80,30 @@ fn collection_detail_view() -> impl IntoElement {
                         .find(|c| c.is_alphanumeric())
                         .map(|c| c.to_uppercase().to_string())
                         .unwrap_or_else(|| "♫".into());
+                    let loading = store::collection_loading();
                     let song_count = playlist.tracks.len();
                     let songs_label = pluralize(song_count, "song", "songs");
                     let total_mins = format_total_minutes(&playlist.tracks);
-                    let owner_line = playlist
-                        .subtitle
-                        .as_deref()
-                        .filter(|s| !s.is_empty())
-                        .map(|sub| format!("{sub} • {songs_label}"))
-                        .unwrap_or_else(|| songs_label.clone());
-                    let stats_line = format!("{songs_label} • {total_mins} min");
+                    let owner_line = if loading && song_count == 0 {
+                        playlist
+                            .subtitle
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .map(|sub| sub.to_owned())
+                            .unwrap_or_else(|| "Playlist".to_owned())
+                    } else {
+                        playlist
+                            .subtitle
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .map(|sub| format!("{sub} • {songs_label}"))
+                            .unwrap_or_else(|| songs_label.clone())
+                    };
+                    let stats_line = if loading && song_count == 0 {
+                        "Loading tracks…".to_owned()
+                    } else {
+                        format!("{songs_label} • {total_mins} min")
+                    };
 
                     let tracks_for_play_all = playlist.tracks.clone();
                     let tracks_for_shuffle = playlist.tracks.clone();
@@ -392,6 +406,30 @@ fn collection_detail_view() -> impl IntoElement {
 
                             if filtered.is_empty() {
                                 if query.is_empty() {
+                                    if store::collection_loading() {
+                                        return view()
+                                            .gap_2()
+                                            .child(skeleton_row())
+                                            .child(skeleton_row())
+                                            .child(skeleton_row())
+                                            .child(skeleton_row())
+                                            .child(skeleton_row())
+                                            .child(skeleton_row())
+                                            .into_element();
+                                    }
+                                    if let Some(err) = store::collection_error() {
+                                        return status_card(
+                                            "Unable to load playlist",
+                                            SharedString::from(format_recoverable_error(
+                                                "Could not load playlist tracks",
+                                                &err,
+                                                "Check your internet connection and select Retry.",
+                                            )),
+                                            Some("Retry"),
+                                            Some(Box::new(store::retry_collection)),
+                                        )
+                                        .into_element();
+                                    }
                                     return status_card(
                                         "Playlist has no tracks",
                                         "Tracks will appear here once loaded.",

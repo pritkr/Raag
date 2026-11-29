@@ -627,6 +627,11 @@ pub fn search_screen() -> impl IntoElement {
                     !albums.is_empty() && (filter == SearchFilter::All || collection_only);
 
                 if tracks.is_empty() && (!show_albums || albums.is_empty()) {
+                    if scope == SearchScope::YtMusic
+                        && (store::is_search_loading() || store::search_error().is_some())
+                    {
+                        return view().into_element();
+                    }
                     if scope == SearchScope::Uploads {
                         return status_card(
                             "No uploads match",

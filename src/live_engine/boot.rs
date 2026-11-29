@@ -546,17 +546,22 @@ fn spawn_event_bus_forwarder(
                             {
                                 let art_cache = artwork.clone();
                                 let track_id = cur.id.clone();
+                                let title = cur.title.clone();
                                 let url = art_url.clone();
                                 let pal_tx = ui_tx.clone();
                                 tokio::spawn(async move {
-                                    if let Some(palette) =
-                                        art_cache.extract_palette_for_url(&track_id, &url).await
-                                    {
-                                        let _ = pal_tx.send(LiveUpdate::PaletteExtracted {
-                                            track_id,
-                                            palette,
+                                    let palette = art_cache
+                                        .extract_palette_for_url(&track_id, &url)
+                                        .await
+                                        .unwrap_or_else(|| {
+                                            resonance_core::palette::palette_for_track(
+                                                &track_id, &title,
+                                            )
                                         });
-                                    }
+                                    let _ = pal_tx.send(LiveUpdate::PaletteExtracted {
+                                        track_id,
+                                        palette,
+                                    });
                                 });
                             }
                         } else if let Some(ref cur) = snap.current_track {

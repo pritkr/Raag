@@ -217,22 +217,22 @@ fn ambient_shader_palette_triple_for_scheme(
 
     let mut c2 = accent;
     if is_dark {
-        c2.s = (c2.s * 1.24).clamp(0.58, 0.92);
-        c2.l = c2.l.clamp(0.36, 0.52);
+        c2.s = (c2.s * 1.28).clamp(0.62, 0.96);
+        c2.l = c2.l.clamp(0.42, 0.58);
     } else {
-        c2.s = (c2.s * 1.20).clamp(0.38, 0.74);
-        c2.l = c2.l.clamp(0.74, 0.86);
+        c2.s = (c2.s * 1.24).clamp(0.42, 0.78);
+        c2.l = c2.l.clamp(0.72, 0.85);
     }
     c2.a = 1.0;
 
     // Real cover-art secondary accent for lush dual-color ytm-rs glass depth
     let mut c3 = secondary;
     if is_dark {
-        c3.s = (c3.s * 1.16).clamp(0.48, 0.88);
-        c3.l = c3.l.clamp(0.30, 0.46);
+        c3.s = (c3.s * 1.20).clamp(0.54, 0.92);
+        c3.l = c3.l.clamp(0.36, 0.52);
     } else {
-        c3.s = (c3.s * 1.12).clamp(0.32, 0.68);
-        c3.l = c3.l.clamp(0.76, 0.88);
+        c3.s = (c3.s * 1.16).clamp(0.36, 0.72);
+        c3.l = c3.l.clamp(0.74, 0.86);
     }
     c3.a = 1.0;
 
@@ -364,10 +364,10 @@ pub fn frosted_bar_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return color_player_surface();
     }
-    theme()
-        .color("glass-bar")
-        .unwrap_or(theme().card)
-        .opacity(0.44)
+    AdaptiveColor::new(
+        color(theme().color("glass-bar").unwrap_or(theme().card)).opacity(0.64),
+        color(theme().color("glass-bar").unwrap_or(theme().card)).opacity(0.28),
+    )
 }
 
 /// Calibrated translucent frosted glass surface for the Left Sidebar over the moving ambient backdrop.
@@ -376,10 +376,10 @@ pub fn frosted_sidebar_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return color_sidebar_surface();
     }
-    theme()
-        .color("glass-sidebar")
-        .unwrap_or(theme().card)
-        .opacity(0.12)
+    AdaptiveColor::new(
+        color(theme().color("glass-sidebar").unwrap_or(theme().card)).opacity(0.56),
+        color(theme().color("glass-sidebar").unwrap_or(theme().card)).opacity(0.14),
+    )
 }
 
 /// Calibrated translucent frosted glass surface for the Right `Up next` Queue / Lyrics drawer.
@@ -387,10 +387,10 @@ pub fn frosted_drawer_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return theme().card;
     }
-    theme()
-        .color("glass-drawer")
-        .unwrap_or(theme().card)
-        .opacity(0.56)
+    AdaptiveColor::new(
+        color(theme().color("glass-drawer").unwrap_or(theme().card)).opacity(0.68),
+        color(theme().color("glass-drawer").unwrap_or(theme().card)).opacity(0.34),
+    )
 }
 
 /// Calibrated translucent frosted glass surface for the sticky Desktop Top Header.
@@ -398,10 +398,10 @@ pub fn frosted_header_surface() -> AdaptiveColor {
     if !crate::store::dynamic_background() {
         return theme().background;
     }
-    theme()
-        .color("glass-header")
-        .unwrap_or(theme().background)
-        .opacity(0.05)
+    AdaptiveColor::new(
+        color(theme().color("glass-header").unwrap_or(theme().background)).opacity(0.52),
+        color(theme().color("glass-header").unwrap_or(theme().background)).opacity(0.10),
+    )
 }
 
 /// Calibrated translucent glass card surface for Settings cards, Listen Together cards, and Search Top Result.
@@ -410,13 +410,13 @@ pub fn frosted_settings_card() -> AdaptiveColor {
         return theme().card;
     }
     AdaptiveColor::new(
-        color(theme().card).opacity(0.84),
+        color(theme().card).opacity(0.72),
         color(
             theme()
                 .color("glass-settings-card")
                 .unwrap_or(theme().foreground),
         )
-        .opacity(0.065),
+        .opacity(0.085),
     )
 }
 
@@ -426,8 +426,8 @@ pub fn frosted_card_surface() -> AdaptiveColor {
         return theme().card;
     }
     AdaptiveColor::new(
-        color(theme().card).opacity(0.88),
-        color(theme().color("glass-card").unwrap_or(theme().foreground)).opacity(0.085),
+        color(theme().card).opacity(0.74),
+        color(theme().color("glass-card").unwrap_or(theme().foreground)).opacity(0.11),
     )
 }
 

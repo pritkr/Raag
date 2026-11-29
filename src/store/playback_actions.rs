@@ -1,11 +1,14 @@
 //! Playback, Queue, Shortcuts & Native Audio actions operating on `playback_signal()`.
 
+use std::sync::{OnceLock, RwLock};
+
 use nsh_core::prelude::SharedString;
 use resonance_contract::{
     AudioTelemetry, LyricsDocument, PlayerSnapshot, RepeatMode, Track,
 };
 use resonance_core::palette::{
-    AmbientPalette, cache_extracted_palette, palette_for_track_with_artwork,
+    AmbientPalette, cache_extracted_palette, has_extracted_palette,
+    palette_for_track_with_artwork,
 };
 
 use crate::live_engine::{self, EngineCommand};
@@ -16,16 +19,52 @@ use super::{
     toggle_like_current, ui_signal,
 };
 
+fn last_active_palette() -> &'static RwLock<AmbientPalette> {
+    static LAST: OnceLock<RwLock<AmbientPalette>> = OnceLock::new();
+    LAST.get_or_init(|| RwLock::new(AmbientPalette::default()))
+}
+
+fn read_last_active_palette() -> AmbientPalette {
+    last_active_palette()
+        .read()
+        .map(|g| *g)
+        .unwrap_or_default()
+}
+
+fn store_last_active_palette(palette: AmbientPalette) {
+    if let Ok(mut guard) = last_active_palette().write() {
+        *guard = palette;
+    }
+}
+
 /// Returns the cached artwork-driven ambient palette for the currently playing track.
 /// Subscribes to `palette_revision` so the ambient shader reactively cross-fades as soon
 /// as off-UI-thread cover-art extraction completes.
+///
+/// While a live track's remote cover art is still being fetched/extracted, holds the
+/// previous track's palette so switching songs never flashes a random hash-fallback color.
 pub fn active_ambient_palette() -> AmbientPalette {
     playback_signal().with(|p| {
         let _rev = p.palette_revision;
-        match p.player.current_track.as_ref() {
-            Some(t) => palette_for_track_with_artwork(&t.id, &t.title, t.artwork_url.as_deref()),
+        let palette = match p.player.current_track.as_ref() {
+            Some(t) => {
+                let is_inline_svg = t
+                    .artwork_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("data:image/svg+xml"));
+                let waiting_for_artwork = !is_fixture_mode()
+                    && t.artwork_url.is_some()
+                    && !is_inline_svg
+                    && !has_extracted_palette(&t.id);
+                if waiting_for_artwork {
+                    return read_last_active_palette();
+                }
+                palette_for_track_with_artwork(&t.id, &t.title, t.artwork_url.as_deref())
+            }
             None => AmbientPalette::default(),
-        }
+        };
+        store_last_active_palette(palette);
+        palette
     })
 }
 

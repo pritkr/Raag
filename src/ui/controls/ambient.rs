@@ -43,33 +43,40 @@ fn shade(uv: vec2f) -> vec4f {
     let aspect = vec2f(max(nsh.size.x / max(nsh.size.y, 1.0), 0.5), 1.0);
     let p = (uv - vec2f(0.5, 0.5)) * aspect;
 
-    // Calm, fluid ytm-rs blurred-glass orbital drift (organic Lissajous trajectories)
-    let phase = nsh.time * 0.24;
-    let center1 = vec2f(-0.22 + sin(phase * 0.71) * 0.36, -0.16 + cos(phase * 0.53) * 0.30) * aspect;
-    let center2 = vec2f(0.26 + cos(phase * 0.61 + 2.1) * 0.38, 0.14 + sin(phase * 0.47 + 1.4) * 0.32) * aspect;
-    let center3 = vec2f(-0.06 + sin(phase * 0.45 + 4.0) * 0.36, 0.22 + cos(phase * 0.63 + 3.2) * 0.28) * aspect;
-    let center4 = vec2f(0.18 + cos(phase * 0.39 + 0.9) * 0.34, -0.22 + sin(phase * 0.57 + 2.6) * 0.26) * aspect;
+    // Organic liquid domain-warped aurora motion (calm, clearly visible ytm-rs / Apple Music drift)
+    let phase = nsh.time * 0.58;
+    let warp = vec2f(
+        sin(p.y * 2.2 + phase * 0.85) * 0.11 + cos(p.x * 1.7 - phase * 0.62) * 0.07,
+        cos(p.x * 2.0 - phase * 0.78) * 0.11 + sin(p.y * 1.8 + phase * 0.54) * 0.07,
+    );
+    let wp = p + warp;
 
-    let d1 = length(p - center1);
-    let d2 = length(p - center2);
-    let d3 = length(p - center3);
-    let d4 = length(p - center4);
+    let center1 = vec2f(-0.28 + sin(phase * 0.73) * 0.42, -0.18 + cos(phase * 0.57) * 0.34) * aspect;
+    let center2 = vec2f(0.30 + cos(phase * 0.61 + 2.1) * 0.44, 0.16 + sin(phase * 0.49 + 1.4) * 0.36) * aspect;
+    let center3 = vec2f(-0.08 + sin(phase * 0.53 + 4.0) * 0.40, 0.24 + cos(phase * 0.67 + 3.2) * 0.32) * aspect;
+    let center4 = vec2f(0.20 + cos(phase * 0.43 + 0.9) * 0.38, -0.24 + sin(phase * 0.63 + 2.6) * 0.30) * aspect;
 
-    let breath = 0.96 + 0.10 * sin(phase * 0.85);
-    let w1 = exp(-d1 * d1 * 0.96) * 0.84 * breath;
-    let w2 = exp(-d2 * d2 * 1.04) * 0.74;
-    let w3 = exp(-d3 * d3 * 1.22) * 0.56;
-    let w4 = exp(-d4 * d4 * 1.38) * 0.44;
+    let d1 = length(wp - center1);
+    let d2 = length(wp - center2);
+    let d3 = length(wp - center3);
+    let d4 = length(wp - center4);
+
+    let breath1 = 0.94 + 0.12 * sin(phase * 0.90);
+    let breath2 = 0.94 + 0.10 * cos(phase * 0.72 + 1.3);
+    let w1 = exp(-d1 * d1 * 1.15) * 0.92 * breath1;
+    let w2 = exp(-d2 * d2 * 1.25) * 0.86 * breath2;
+    let w3 = exp(-d3 * d3 * 1.45) * 0.72;
+    let w4 = exp(-d4 * d4 * 1.65) * 0.58;
 
     var col = c1;
-    col = mix(col, c2, clamp(w1, 0.0, 0.82));
-    col = mix(col, c3, clamp(w2, 0.0, 0.72));
-    col = mix(col, mix(c2, c3, 0.52) * 1.12, clamp(w3, 0.0, 0.50));
-    col = mix(col, mix(c1, c2, 0.76) * 1.06, clamp(w4, 0.0, 0.40));
+    col = mix(col, c2, clamp(w1, 0.0, 0.90));
+    col = mix(col, c3, clamp(w2, 0.0, 0.84));
+    col = mix(col, mix(c2, c3, 0.48) * 1.18, clamp(w3, 0.0, 0.62));
+    col = mix(col, mix(c1, c2, 0.82) * 1.12, clamp(w4, 0.0, 0.50));
 
     // Gentle frosted-glass perimeter vignette so text and chrome remain crisp
-    let edge = clamp(length(uv - vec2f(0.48, 0.45)) * 1.04, 0.0, 1.0);
-    col = mix(col, c1 * 0.70, edge * edge * 0.36);
+    let edge = clamp(length(uv - vec2f(0.48, 0.46)) * 1.02, 0.0, 1.0);
+    col = mix(col, c1 * 0.74, edge * edge * 0.22);
 
     // Subtle triangular dithering eliminates 8-bit dark-mode gradient banding
     col = col + vec3f(tri_dither(uv * nsh.size));
@@ -208,6 +215,17 @@ fn update_ambient_mirror(
     }
 }
 
+fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    let t = t.clamp(0.0, 1.0);
+    let dh = (b.h - a.h + 1.5).rem_euclid(1.0) - 0.5;
+    Hsla {
+        h: (a.h + dh * t).rem_euclid(1.0),
+        s: a.s + (b.s - a.s) * t,
+        l: a.l + (b.l - a.l) * t,
+        a: a.a + (b.a - a.a) * t,
+    }
+}
+
 fn ambient_shader_layer(
     test_id_name: &'static str,
     always_drift_when_allowed: bool,
@@ -225,9 +243,12 @@ fn ambient_shader_layer(
     let initial = ambient_shader_palette_triple(initial_palette);
     let prev_colors = signal(initial);
     let next_colors = signal(initial);
+    let fade_progress: std::rc::Rc<std::cell::Cell<Option<(std::time::Instant, f32)>>> =
+        std::rc::Rc::new(std::cell::Cell::new(None));
     let blend = animated_value(1.0);
 
     let blend_effect = blend.clone();
+    let fade_progress_effect = fade_progress.clone();
     effect(move || {
         let palette = store::active_ambient_palette();
         let preset = store::appearance_preset();
@@ -244,14 +265,30 @@ fn ambient_shader_layer(
             playing,
         );
         let target = ambient_shader_palette_triple(palette);
-        let current = next_colors.get_untracked();
-        if current != target {
-            prev_colors.set(current);
+        let current_target = next_colors.get_untracked();
+        if current_target != target {
+            // Interpolate from the live mid-fade color so rapid track skips never snap or flash.
+            let raw_t = match fade_progress_effect.get() {
+                Some((started, dur_ms)) if dur_ms > 0.0 => {
+                    (started.elapsed().as_secs_f32() * 1000.0 / dur_ms).clamp(0.0, 1.0)
+                }
+                _ => 1.0,
+            };
+            let ease_t = raw_t * raw_t * (3.0 - 2.0 * raw_t);
+            let prev = prev_colors.get_untracked();
+            let live = (
+                lerp_hsla(prev.0, current_target.0, ease_t),
+                lerp_hsla(prev.1, current_target.1, ease_t),
+                lerp_hsla(prev.2, current_target.2, ease_t),
+            );
+            prev_colors.set(live);
             next_colors.set(target);
             let fade_ms = motion::transition_ms(motion::PALETTE_FADE_MS, reduced);
             if fade_ms <= 0.0 {
+                fade_progress_effect.set(None);
                 blend_effect.set(1.0);
             } else {
+                fade_progress_effect.set(Some((std::time::Instant::now(), fade_ms)));
                 blend_effect.set(0.0);
                 blend_effect.timing(1.0, fade_ms, Easing::EaseInOut);
             }
@@ -497,4 +534,35 @@ pub fn animated_like_heart(
                 }
             },
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambient_and_eq_shaders_compile() {
+        assert!(Shader::compile(AMBIENT_DRIFT_WGSL).is_ok());
+        assert!(Shader::compile(EQ_BARS_WGSL).is_ok());
+    }
+
+    #[test]
+    fn lerp_hsla_wraps_hue_along_shortest_arc() {
+        let a = Hsla {
+            h: 0.95,
+            s: 0.8,
+            l: 0.4,
+            a: 1.0,
+        };
+        let b = Hsla {
+            h: 0.05,
+            s: 0.6,
+            l: 0.6,
+            a: 1.0,
+        };
+        let mid = lerp_hsla(a, b, 0.5);
+        assert!((mid.h - 0.0).abs() < 1e-4 || (mid.h - 1.0).abs() < 1e-4);
+        assert!((mid.s - 0.7).abs() < 1e-4);
+        assert!((mid.l - 0.5).abs() < 1e-4);
+    }
 }

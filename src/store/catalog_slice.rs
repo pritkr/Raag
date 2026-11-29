@@ -128,6 +128,8 @@ pub struct CatalogSlice {
     pub search_loading: bool,
     pub search_error: Option<String>,
     pub selected_collection: Option<Playlist>,
+    pub collection_loading: bool,
+    pub collection_error: Option<String>,
     pub collection_search_query: String,
     pub collection_sort_asc: bool,
     pub entity_history: Vec<EntityRoute>,
@@ -186,6 +188,8 @@ impl CatalogSlice {
             search_loading: false,
             search_error: None,
             selected_collection: None,
+            collection_loading: false,
+            collection_error: None,
             collection_search_query: String::new(),
             collection_sort_asc: false,
             entity_history: Vec::new(),
@@ -569,6 +573,8 @@ impl CatalogSlice {
         artwork_url: Option<String>,
     ) {
         self.collection_generation = self.collection_generation.wrapping_add(1);
+        self.collection_loading = !fixture;
+        self.collection_error = None;
         self.collection_search_query.clear();
         self.collection_sort_asc = false;
         self.selected_collection = Some(Playlist {
@@ -588,12 +594,25 @@ impl CatalogSlice {
         if self.collection_generation != generation || self.selected_collection.is_none() {
             return false;
         }
+        self.collection_loading = false;
+        self.collection_error = None;
         self.selected_collection = Some(playlist);
+        true
+    }
+
+    pub fn apply_collection_error_gen(&mut self, generation: u64, err: String) -> bool {
+        if self.collection_generation != generation || self.selected_collection.is_none() {
+            return false;
+        }
+        self.collection_loading = false;
+        self.collection_error = Some(err);
         true
     }
 
     pub fn close_collection(&mut self) {
         self.collection_generation = self.collection_generation.wrapping_add(1);
+        self.collection_loading = false;
+        self.collection_error = None;
         self.selected_collection = None;
         self.collection_search_query.clear();
     }

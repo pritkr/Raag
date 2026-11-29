@@ -357,8 +357,9 @@ fn apply_live_update(update: LiveUpdate) {
                 });
             }
             Err(err) => {
-                let is_current = catalog_signal().with(|c| {
-                    c.collection_generation == generation && c.selected_collection.is_some()
+                let mut is_current = false;
+                catalog_signal().update(|c| {
+                    is_current = c.apply_collection_error_gen(generation, err.clone());
                 });
                 if is_current {
                     ui_signal()

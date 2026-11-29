@@ -682,6 +682,25 @@ pub fn selected_collection() -> Option<Playlist> {
     catalog_signal().with(|c| c.selected_collection.clone())
 }
 
+pub fn collection_loading() -> bool {
+    catalog_signal().with(|c| c.collection_loading)
+}
+
+pub fn collection_error() -> Option<String> {
+    catalog_signal().with(|c| c.collection_error.clone())
+}
+
+pub fn retry_collection() {
+    if let Some(col) = selected_collection() {
+        open_collection(
+            col.id,
+            col.title,
+            col.subtitle.unwrap_or_default(),
+            col.artwork_url,
+        );
+    }
+}
+
 pub fn open_collection(
     browse_id: String,
     title: String,
