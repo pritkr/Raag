@@ -10,6 +10,9 @@ use resonance_contract::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// Row as stored in `pinned_collections`, before its tracks are attached.
+type PinnedCollectionHeader = (String, String, String, Option<String>, Option<String>, u64);
+
 pub type PinnedCollectionRow = (
     String,
     String,
@@ -181,7 +184,7 @@ impl OfflineVaultRepo {
                  ORDER BY pinned_at DESC",
             )
             .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?;
-        let headers: Vec<(String, String, String, Option<String>, Option<String>, u64)> = stmt
+        let headers: Vec<PinnedCollectionHeader> = stmt
             .query_map([], |r| {
                 Ok((
                     r.get(0)?,

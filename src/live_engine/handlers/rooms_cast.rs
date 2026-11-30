@@ -165,11 +165,10 @@ impl AppEngine {
                                                 threshold: resp.threshold,
                                                 skipped: resp.skipped,
                                             }).is_ok();
-                                            if resp.skipped && room.snapshot().role == RoomRole::Host {
-                                                if let Err(e) = controller.next().await {
+                                            if resp.skipped && room.snapshot().role == RoomRole::Host
+                                                && let Err(e) = controller.next().await {
                                                     surface_error(&ui_tx, "Room skip failed", &e);
                                                 }
-                                            }
                                         }
                                         Err(e) => surface_error(&ui_tx, "Vote skip failed", &e),
                                     }
@@ -260,19 +259,16 @@ impl AppEngine {
                                             if let Err(err) = controller.resume().await {
                                                 log::debug!("non-fatal error: {err}");
                                             }
-                                        } else if !snap.playback.is_playing && local_snap.state.is_playing() {
-                                            if let Err(err) = controller.pause().await {
+                                        } else if !snap.playback.is_playing && local_snap.state.is_playing()
+                                            && let Err(err) = controller.pause().await {
                                                 log::debug!("non-fatal error: {err}");
                                             }
-                                        }
                                         let now_ms = unix_secs().saturating_mul(1000);
                                         if let ThreeZoneDriftAction::HardSeek(target_ms) =
                                             room.evaluate_guest_drift_three_zone(local_snap.position_ms, now_ms, false)
-                                        {
-                                            if let Err(err) = controller.seek_ms(target_ms).await {
+                                            && let Err(err) = controller.seek_ms(target_ms).await {
                                                 log::debug!("non-fatal error: {err}");
                                             }
-                                        }
                                     }
                                     let _ignored = ui_tx.send(LiveUpdate::RoomSnapshotUpdated(Some(snap))).is_ok();
                                 }

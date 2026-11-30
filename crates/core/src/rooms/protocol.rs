@@ -1,7 +1,7 @@
 //! Listen Together wire protocol helpers, Crockford Base32 room codes,
 //! TLS URL validation, local-track sync guard, and secret redaction (`H2.3`).
 
-use rand::Rng;
+use rand::RngExt;
 pub use resonance_contract::{
     AuthoritativePlaybackState, QueuePermission, RoomParticipant, RoomRole, RoomTrackRef,
     RoomWireMessage,

@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rand::Rng;
+use rand::RngExt;
 use resonance_contract::{
     AppEvent, EventBus, MutationCommand, PlayerSnapshot, PlayerState, WatchtimeReport,
 };

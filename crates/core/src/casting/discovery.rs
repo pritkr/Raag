@@ -139,7 +139,9 @@ impl CastDiscoveryService {
                     "MediaRenderer",
                     1,
                 ));
-                if let Ok(stream) = rupnp::discover(&search_target, Duration::from_secs(3)).await {
+                if let Ok(stream) =
+                    rupnp::discover(&search_target, Duration::from_secs(3), None).await
+                {
                     tokio::pin!(stream);
                     while let Some(res) = stream.next().await {
                         if *shutdown_rx.borrow() {
@@ -221,13 +223,18 @@ async fn emit_sorted(
     }
 }
 
-fn chromecast_from_mdns(info: &mdns_sd::ServiceInfo) -> Option<CastDevice> {
+fn chromecast_from_mdns(info: &mdns_sd::ResolvedService) -> Option<CastDevice> {
     let addr = info
         .get_addresses()
         .iter()
         .find(|a| a.is_ipv4())
-        .copied()
-        .or_else(|| info.get_addresses().iter().next().copied())?;
+        .map(mdns_sd::ScopedIp::to_ip_addr)
+        .or_else(|| {
+            info.get_addresses()
+                .iter()
+                .next()
+                .map(mdns_sd::ScopedIp::to_ip_addr)
+        })?;
     let props = info.get_properties();
     // Filter out non-audio groups if capability bitmask `ca` lacks audio-out (bit 2 = 0x04)
     if let Some(ca_val) = props.get_property_val_str("ca")
@@ -260,8 +267,12 @@ fn chromecast_from_mdns(info: &mdns_sd::ServiceInfo) -> Option<CastDevice> {
     })
 }
 
-fn airplay_from_mdns(info: &mdns_sd::ServiceInfo) -> Option<CastDevice> {
-    let addr = info.get_addresses().iter().next().copied()?;
+fn airplay_from_mdns(info: &mdns_sd::ResolvedService) -> Option<CastDevice> {
+    let addr = info
+        .get_addresses()
+        .iter()
+        .next()
+        .map(mdns_sd::ScopedIp::to_ip_addr)?;
     Some(CastDevice {
         id: format!("airplay:{}", info.get_fullname()),
         name: info

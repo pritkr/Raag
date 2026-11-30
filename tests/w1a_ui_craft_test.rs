@@ -254,6 +254,20 @@ fn keyboard_shortcuts_ignore_letter_keys_while_input_focused() {
     assert!(!is_shortcut_allowed("unknown_key", false));
 }
 
+/// Detects raw color literals (`rgb(..)`, `rgba(..)`, `0xFF..`) without flagging
+/// identifiers that merely end in `rgb`, such as `lin_to_srgb(` or `oklab_to_srgb(`.
+fn contains_raw_color_literal(src: &str) -> bool {
+    const NEEDLES: [&str; 3] = ["rgb(", "rgba(", "0xFF"];
+    NEEDLES.iter().any(|needle| {
+        src.match_indices(needle).any(|(idx, _)| {
+            !src[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    })
+}
+
 #[test]
 fn zero_raw_color_literals_and_no_settings_in_library() {
     let dirs = [Path::new("src/screens"), Path::new("src/ui/controls")];
@@ -264,13 +278,11 @@ fn zero_raw_color_literals_and_no_settings_in_library() {
                 continue;
             }
             let content = fs::read_to_string(&path).expect("read rs file");
-            for needle in ["rgb(", "rgba(", "0xFF"] {
-                assert!(
-                    !content.contains(needle),
-                    "raw color literal `{needle}` found in {}",
-                    path.display()
-                );
-            }
+            assert!(
+                !contains_raw_color_literal(&content),
+                "raw color literal found in {}",
+                path.display()
+            );
         }
     }
 

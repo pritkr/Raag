@@ -122,6 +122,7 @@ impl MutationSlice {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn apply_playlist_edit(
         &mut self,
         playlist_id: &str,

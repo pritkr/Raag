@@ -492,10 +492,10 @@ fn spawn_sleep_timer_pump(
         loop {
             interval.tick().await;
             let before = ctrl.sleep_timer().await;
-            if matches!(before, SleepTimerState::Countdown { .. }) {
-                if let Err(e) = ctrl.tick_sleep_timer(1).await {
-                    log::warn!("sleep timer tick error: {}", redact_secrets(&e.to_string()));
-                }
+            if matches!(before, SleepTimerState::Countdown { .. })
+                && let Err(e) = ctrl.tick_sleep_timer(1).await
+            {
+                log::warn!("sleep timer tick error: {}", redact_secrets(&e.to_string()));
             }
             let after = ctrl.sleep_timer().await;
             if after != last_state {
@@ -525,6 +525,7 @@ fn spawn_android_back_pump(rt: &Runtime, tx: &Sender<LiveUpdate>) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_event_bus_forwarder(
     rt: &Runtime,
     bus: &EventBus,
@@ -641,7 +642,7 @@ fn spawn_event_bus_forwarder(
                     } => {
                         // Suppress the "Session expired" toast only for matched user-initiated sign-outs.
                         let was_unexpected = explicit_sign_out_pending
-                            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                             .is_err();
                         if was_unexpected {
                             let _ignored = ui_tx

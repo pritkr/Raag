@@ -25,8 +25,24 @@ fn sample_meta() -> NowPlayingMetadata {
     }
 }
 
+/// `AndroidMediaBridge` keeps process-wide JNI state (active generation, reported
+/// position/duration, and the global command/telemetry/auth senders), so tests
+/// that construct or drive a bridge must not interleave with each other.
+static BRIDGE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn bridge_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    BRIDGE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+// The guard is a std mutex on purpose: each #[tokio::test] gets its own
+// runtime, so a tokio::sync::Mutex could not serialize across them. It is
+// never contended inside a runtime, only between test threads.
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn android_media_bridge_invokes_outbound_load_play_pause_seek_and_rejects_non_loopback() {
+    let _guard = bridge_test_guard();
     let invoker = Arc::new(MockAndroidBridgeInvoker::new());
     let bridge = AndroidMediaBridge::with_invoker(invoker.clone());
     let meta = sample_meta();
@@ -137,8 +153,13 @@ fn android_keystore_auth_store_encrypts_loads_falls_back_and_prevents_resurrecti
     assert_eq!(store.load_session().unwrap(), None);
 }
 
+// The guard is a std mutex on purpose: each #[tokio::test] gets its own
+// runtime, so a tokio::sync::Mutex could not serialize across them. It is
+// never contended inside a runtime, only between test threads.
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn android_inbound_jni_commands_and_telemetry_flow_into_playback_controller() {
+    let _guard = bridge_test_guard();
     let invoker = Arc::new(MockAndroidBridgeInvoker::new());
     let bridge = AndroidMediaBridge::with_invoker(invoker);
     let mut cmd_rx = bridge.take_command_receiver().unwrap();

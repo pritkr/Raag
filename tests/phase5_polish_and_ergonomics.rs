@@ -130,6 +130,20 @@ fn phase5_mini_player_now_playing_volume_lyrics_queue_and_offline_toast() -> Res
     Ok(())
 }
 
+/// Detects raw color literals (`rgb(..)`, `rgba(..)`, `0xFF..`) without flagging
+/// identifiers that merely end in `rgb`, such as `lin_to_srgb(` or `oklab_to_srgb(`.
+fn contains_raw_color_literal(src: &str) -> bool {
+    const NEEDLES: [&str; 3] = ["rgb(", "rgba(", "0xFF"];
+    NEEDLES.iter().any(|needle| {
+        src.match_indices(needle).any(|(idx, _)| {
+            !src[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    })
+}
+
 #[test]
 fn phase5_desktop_shortcuts_and_zero_raw_colors_in_controls() -> Result<(), String> {
     // Verify zero raw color literals across all atomic modules in src/ui/controls/
@@ -140,9 +154,7 @@ fn phase5_desktop_shortcuts_and_zero_raw_colors_in_controls() -> Result<(), Stri
         if path.extension().and_then(|s| s.to_str()) == Some("rs") {
             let controls_src = fs::read_to_string(&path).expect("read control module");
             assert!(
-                !controls_src.contains("rgb(")
-                    && !controls_src.contains("rgba(")
-                    && !controls_src.contains("0xFF"),
+                !contains_raw_color_literal(&controls_src),
                 "{} must use semantic theme tokens only",
                 path.display()
             );

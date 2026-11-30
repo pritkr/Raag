@@ -5,7 +5,9 @@
 //! before spawning to prevent CLI flag or shell metacharacter injection.
 
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::Stdio;
+#[cfg(not(target_os = "android"))]
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -13,12 +15,16 @@ use resonance_contract::{
     PoToken, PoTokenDiagnostics, PoTokenError, PoTokenHealthStatus, PoTokenProvider,
     PoTokenRequest, PoTokenScope,
 };
+#[cfg(not(target_os = "android"))]
 use serde::Deserialize;
 
+#[cfg(not(target_os = "android"))]
 use crate::innertube::auth::redact_secrets;
 use crate::unix_secs;
 
+#[cfg(not(target_os = "android"))]
 const BOTGUARD_TIMEOUT: Duration = Duration::from_secs(8);
+#[cfg(not(target_os = "android"))]
 const DEFAULT_BOTGUARD_TTL_SECS: u64 = 6 * 3600;
 
 /// Validates that a BotGuard binding (`video_id` or `visitorData`) contains only safe
@@ -45,6 +51,7 @@ pub fn validate_botguard_binding(binding: &str) -> Result<&str, PoTokenError> {
     Ok(binding)
 }
 
+#[cfg(not(target_os = "android"))]
 #[derive(Debug, Deserialize)]
 struct BotguardCliOutput {
     #[serde(alias = "poToken", alias = "po_token", alias = "token")]

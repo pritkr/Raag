@@ -230,7 +230,7 @@ pub fn extract_and_cache_from_rgb(track_id: &str, rgb_pixels: &[u8]) -> AmbientP
         all_entry.2 += b as u64 * weight;
         all_entry.3 += weight;
 
-        if luma >= 14 && luma <= 245 && chroma >= 12 {
+        if (14..=245).contains(&luma) && chroma >= 12 {
             let entry = chromatic_buckets.entry(key).or_insert((0, 0, 0, 0));
             entry.0 += r as u64 * weight;
             entry.1 += g as u64 * weight;
@@ -251,7 +251,7 @@ pub fn extract_and_cache_from_rgb(track_id: &str, rgb_pixels: &[u8]) -> AmbientP
         .filter(|v| v.3 > 0)
         .map(|(rs, gs, bs, w)| ([(rs / w) as u8, (gs / w) as u8, (bs / w) as u8], w))
         .collect();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1));
+    ranked.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     let primary = ranked.first().map(|(rgb, _)| *rgb).unwrap_or([180, 48, 68]);
 
@@ -284,37 +284,37 @@ pub fn extract_and_cache_from_image_bytes(track_id: &str, bytes: &[u8]) -> Optio
     }
 
     // 1. SVG XML text
-    if looks_like_svg(bytes) {
-        if let Ok(svg_text) = std::str::from_utf8(bytes) {
-            return extract_and_cache_from_svg_str(track_id, svg_text);
-        }
+    if looks_like_svg(bytes)
+        && let Ok(svg_text) = std::str::from_utf8(bytes)
+    {
+        return extract_and_cache_from_svg_str(track_id, svg_text);
     }
 
     // 2. Baseline JPEG (FF D8) — fast DC-coefficient MCU color extractor
-    if bytes[0] == 0xFF && bytes[1] == 0xD8 {
-        if let Some(rgb) = decode_jpeg_dc_rgb(bytes) {
-            if rgb.len() >= 3 {
-                return Some(extract_and_cache_from_rgb(track_id, &rgb));
-            }
-        }
+    if bytes[0] == 0xFF
+        && bytes[1] == 0xD8
+        && let Some(rgb) = decode_jpeg_dc_rgb(bytes)
+        && rgb.len() >= 3
+    {
+        return Some(extract_and_cache_from_rgb(track_id, &rgb));
     }
 
     // 3. Uncompressed 24/32-bit BMP
-    if bytes[0] == b'B' && bytes[1] == b'M' {
-        if let Some(rgb) = decode_bmp_rgb(bytes) {
-            if rgb.len() >= 3 {
-                return Some(extract_and_cache_from_rgb(track_id, &rgb));
-            }
-        }
+    if bytes[0] == b'B'
+        && bytes[1] == b'M'
+        && let Some(rgb) = decode_bmp_rgb(bytes)
+        && rgb.len() >= 3
+    {
+        return Some(extract_and_cache_from_rgb(track_id, &rgb));
     }
 
     // 4. PNG (`\x89PNG\r\n\x1a\n`) — full true-color, RGBA, grayscale, indexed & interlaced decode
-    if bytes.len() > 24 && bytes[0..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
-        if let Some(rgb) = decode_png_rgb(bytes) {
-            if rgb.len() >= 3 {
-                return Some(extract_and_cache_from_rgb(track_id, &rgb));
-            }
-        }
+    if bytes.len() > 24
+        && bytes[0..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]
+        && let Some(rgb) = decode_png_rgb(bytes)
+        && rgb.len() >= 3
+    {
+        return Some(extract_and_cache_from_rgb(track_id, &rgb));
     }
 
     None
@@ -349,27 +349,27 @@ fn extract_and_cache_from_svg_str(track_id: &str, svg: &str) -> Option<AmbientPa
     let bytes = svg.as_bytes();
     let mut i = 0usize;
     while i + 7 <= bytes.len() {
-        if bytes[i] == b'#' {
-            if let Some(rgb) = parse_hex_rgb(&bytes[i + 1..i + 7]) {
-                // Skip pure white/black scrim overlays and neutral grays in SVG motifs.
-                let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
-                let min_c = rgb[0].min(rgb[1]).min(rgb[2]);
-                let chroma = max_c - min_c;
-                if chroma >= 14 {
-                    // Weight gradient stop colors slightly higher than accent strokes.
-                    // Scan raw bytes to avoid UTF-8 char-boundary panics near multi-byte titles.
-                    let prefix_start = i.saturating_sub(18);
-                    let is_stop = bytes[prefix_start..i]
-                        .windows(b"stop-color".len())
-                        .any(|w| w == b"stop-color");
-                    let reps = if is_stop { 4 } else { 1 };
-                    for _ in 0..reps {
-                        rgb_samples.extend_from_slice(&rgb);
-                    }
+        if bytes[i] == b'#'
+            && let Some(rgb) = parse_hex_rgb(&bytes[i + 1..i + 7])
+        {
+            // Skip pure white/black scrim overlays and neutral grays in SVG motifs.
+            let max_c = rgb[0].max(rgb[1]).max(rgb[2]);
+            let min_c = rgb[0].min(rgb[1]).min(rgb[2]);
+            let chroma = max_c - min_c;
+            if chroma >= 14 {
+                // Weight gradient stop colors slightly higher than accent strokes.
+                // Scan raw bytes to avoid UTF-8 char-boundary panics near multi-byte titles.
+                let prefix_start = i.saturating_sub(18);
+                let is_stop = bytes[prefix_start..i]
+                    .windows(b"stop-color".len())
+                    .any(|w| w == b"stop-color");
+                let reps = if is_stop { 4 } else { 1 };
+                for _ in 0..reps {
+                    rgb_samples.extend_from_slice(&rgb);
                 }
-                i += 7;
-                continue;
             }
+            i += 7;
+            continue;
         }
         i += 1;
     }
@@ -463,15 +463,16 @@ pub fn calibrate_ambient_palette_pair(primary: [u8; 3], secondary: [u8; 3]) -> A
         s_h = (p_h + 38.0).rem_euclid(360.0);
     }
 
-    let tune_oklch = |l: f32, c: f32, h: f32, l_range: (f32, f32), c_range: (f32, f32)| -> [u8; 3] {
-        let target_l = l.clamp(l_range.0, l_range.1);
-        let target_c = if c < 0.02 {
-            c.min(0.03)
-        } else {
-            c.clamp(c_range.0, c_range.1)
+    let tune_oklch =
+        |l: f32, c: f32, h: f32, l_range: (f32, f32), c_range: (f32, f32)| -> [u8; 3] {
+            let target_l = l.clamp(l_range.0, l_range.1);
+            let target_c = if c < 0.02 {
+                c.min(0.03)
+            } else {
+                c.clamp(c_range.0, c_range.1)
+            };
+            oklch_to_rgb(target_l, target_c, h)
         };
-        oklch_to_rgb(target_l, target_c, h)
-    };
 
     // Perceptually uniform dark & light glows (yellow no longer over-brightens, blue stays rich)
     let dark_primary = tune_oklch(p_l, p_c, p_h, (0.48, 0.64), (0.11, 0.19));
@@ -547,31 +548,31 @@ fn rgb_to_oklab(rgb: [u8; 3]) -> (f32, f32, f32) {
     let g = srgb_to_linear(rgb[1] as f32 / 255.0);
     let b = srgb_to_linear(rgb[2] as f32 / 255.0);
 
-    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
 
     (
-        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
     )
 }
 
 fn oklab_to_linear_rgb(lab: (f32, f32, f32)) -> (f32, f32, f32) {
     let (l, a, b) = lab;
-    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
-    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
-    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
 
     let l3 = l_ * l_ * l_;
     let m3 = m_ * m_ * m_;
     let s3 = s_ * s_ * s_;
 
     (
-        4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3,
-        -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3,
-        -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3,
+        4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3,
+        -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3,
+        -0.0041960863 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3,
     )
 }
 
@@ -597,7 +598,9 @@ fn rgb_to_oklch(rgb: [u8; 3]) -> (f32, f32, f32) {
 
 fn in_srgb_gamut(r: f32, g: f32, b: f32) -> bool {
     const EPS: f32 = 1e-4;
-    r >= -EPS && r <= 1.0 + EPS && g >= -EPS && g <= 1.0 + EPS && b >= -EPS && b <= 1.0 + EPS
+    (-EPS..=1.0 + EPS).contains(&r)
+        && (-EPS..=1.0 + EPS).contains(&g)
+        && (-EPS..=1.0 + EPS).contains(&b)
 }
 
 /// Converts OKLCH to sRGB with chroma bisection to preserve perceived hue & lightness inside gamut.

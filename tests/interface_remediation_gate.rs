@@ -17,6 +17,20 @@ use std::path::Path;
 use nsh_engine::{ColorScheme, EngineConfig, Environment, Points, Root, Size};
 use nsh_testing::{DialogAnswer, Headless};
 
+/// Detects raw color literals (`rgb(..)`, `rgba(..)`, `0xFF..`) without flagging
+/// identifiers that merely end in `rgb`, such as `lin_to_srgb(` or `oklab_to_srgb(`.
+fn contains_raw_color_literal(src: &str) -> bool {
+    const NEEDLES: [&str; 3] = ["rgb(", "rgba(", "0xFF"];
+    NEEDLES.iter().any(|needle| {
+        src.match_indices(needle).any(|(idx, _)| {
+            !src[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    })
+}
+
 fn collect_rs_files(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir).expect("read source directory") {
@@ -37,7 +51,7 @@ fn zero_raw_colors_and_primitives_exports() {
         for path in collect_rs_files(&root.join(rel)) {
             let src = fs::read_to_string(&path).expect("read rs source");
             assert!(
-                !src.contains("rgb(") && !src.contains("rgba(") && !src.contains("0xFF"),
+                !contains_raw_color_literal(&src),
                 "raw color literal found in {}",
                 path.display()
             );

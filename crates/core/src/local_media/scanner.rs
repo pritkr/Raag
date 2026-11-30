@@ -306,7 +306,10 @@ fn index_single_file(
         .map(|title| AlbumRef { id: None, title });
 
     let embedded_lyrics = tag
-        .and_then(|t| t.get_string(&ItemKey::Lyrics))
+        .and_then(|t| {
+            t.get_string(ItemKey::Lyrics)
+                .or_else(|| t.get_string(ItemKey::UnsyncLyrics))
+        })
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .or_else(|| read_sidecar_lrc(path));

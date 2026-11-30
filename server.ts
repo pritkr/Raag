@@ -166,7 +166,7 @@ async function main(): Promise<void> {
   });
 
   // Proxy live Pure Rust NSH Engine MountBatch & Event API
-  app.all('/api/nsh/*', async (req, res) => {
+  app.all('/api/nsh/*splat', async (req, res) => {
     try {
       if (!(await isNshReady())) {
         await ensureNshPreviewRunning();
@@ -228,7 +228,7 @@ async function main(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.resolve('dist')));
-    app.get('*', (_req, res) => {
+    app.get('/{*splat}', (_req, res) => {
       res.sendFile(path.resolve('dist/index.html'));
     });
   }

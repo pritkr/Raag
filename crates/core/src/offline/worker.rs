@@ -141,10 +141,8 @@ impl DownloadManager {
                     let is_orphan = extract_video_id_from_temp(name)
                         .map(|vid| !known_ids.contains(vid))
                         .unwrap_or(true);
-                    if is_orphan {
-                        if let Err(err) = fs::remove_file(&path) {
-                            log::debug!("non-fatal error: {err}");
-                        }
+                    if is_orphan && let Err(err) = fs::remove_file(&path) {
+                        log::debug!("non-fatal error: {err}");
                     }
                 }
             }
@@ -228,7 +226,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            drop(h.cancel_tx.send(MODE_PAUSE));
+            if h.cancel_tx.send(MODE_PAUSE).is_err() {
+                log::debug!("offline worker: pause receiver already dropped");
+            }
             if let Some(join) = h.join.take() {
                 drop(join.await);
             }
@@ -315,7 +315,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            drop(h.cancel_tx.send(MODE_CANCEL));
+            if h.cancel_tx.send(MODE_CANCEL).is_err() {
+                log::debug!("offline worker: cancel receiver already dropped");
+            }
             if let Some(join) = h.join.take() {
                 drop(join.await);
             }
@@ -346,7 +348,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            drop(h.cancel_tx.send(MODE_CANCEL));
+            if h.cancel_tx.send(MODE_CANCEL).is_err() {
+                log::debug!("offline worker: cancel receiver already dropped");
+            }
             if let Some(join) = h.join.take() {
                 drop(join.await);
             }
@@ -356,10 +360,9 @@ impl DownloadManager {
             let root = self.offline.downloads_root();
             if let Some(rel) = removed.relative_path.as_deref()
                 && let Ok(final_path) = resolve_confined_path(&root, rel)
+                && let Err(err) = fs::remove_file(final_path)
             {
-                if let Err(err) = fs::remove_file(final_path) {
-                    log::debug!("non-fatal error: {err}");
-                }
+                log::debug!("non-fatal error: {err}");
             }
             self.remove_part_file(&removed);
         }
@@ -374,10 +377,9 @@ impl DownloadManager {
         let root = self.offline.downloads_root();
         if let Ok(fname) = final_filename(&rec.video_id, rec.itag, rec.codec, &rec.mime_type)
             && let Ok(part_path) = resolve_confined_path(&root, &part_filename(&fname))
+            && let Err(err) = fs::remove_file(part_path)
         {
-            if let Err(err) = fs::remove_file(part_path) {
-                log::debug!("non-fatal error: {err}");
-            }
+            log::debug!("non-fatal error: {err}");
         }
     }
 
@@ -823,10 +825,10 @@ impl DownloadManager {
             return;
         }
         #[cfg(unix)]
-        if let Ok(dir_f) = fs::File::open(&root) {
-            if let Err(err) = dir_f.sync_all() {
-                log::debug!("non-fatal error: {err}");
-            }
+        if let Ok(dir_f) = fs::File::open(&root)
+            && let Err(err) = dir_f.sync_all()
+        {
+            log::debug!("non-fatal error: {err}");
         }
 
         // 13. Mark completed & emit event.

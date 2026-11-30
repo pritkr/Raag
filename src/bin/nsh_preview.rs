@@ -32,7 +32,6 @@ mod host {
     use hyper::service::service_fn;
     use hyper::{Method, Request, Response, StatusCode, header};
     use hyper_util::rt::TokioIo;
-    use tokio::sync::{broadcast, mpsc};
     use nsh_core::audio::{AudioBackend as NshAudioTrait, AudioCommand, AudioEvent, AudioSink};
     use nsh_core::platform::Os;
     use nsh_core::{
@@ -45,6 +44,7 @@ mod host {
     };
     use serde::{Deserialize, Serialize};
     use tokio::net::TcpListener;
+    use tokio::sync::{broadcast, mpsc};
 
     /// Real-time wall-clock `nsh_core::audio::AudioBackend` for the interactive web preview.
     ///
@@ -1211,7 +1211,7 @@ mod host {
                     st.control.dispatch_event(p.id, EventKind::Press, payload);
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1227,7 +1227,7 @@ mod host {
                         .dispatch_event(p.id, EventKind::Focus, EventPayload::None);
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1256,7 +1256,7 @@ mod host {
                     );
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1284,7 +1284,7 @@ mod host {
                     );
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1307,7 +1307,7 @@ mod host {
                         .scroll(sc.id, Point::new(Points(sc.x), Points(sc.y)), applied);
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1336,7 +1336,7 @@ mod host {
                     st.sync_flush();
                 }
                 let snap = st.snapshot();
-                let _ = version_tx.send(snap.version);
+                let _ignored = version_tx.send(snap.version);
                 json_response(StatusCode::OK, &snap)
             }
             (Method::POST, "/api/nsh/config") => {
@@ -1376,7 +1376,7 @@ mod host {
                     }
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1456,7 +1456,7 @@ mod host {
                 };
                 if next_ver != last_broadcast {
                     last_broadcast = next_ver;
-                    let _ = watcher_tx.send(next_ver);
+                    let _ignored = watcher_tx.send(next_ver);
                 }
             }
         });
@@ -1475,8 +1475,7 @@ mod host {
             let st = Arc::clone(&shared);
             let vtx = version_tx.clone();
             tokio::spawn(async move {
-                let svc =
-                    service_fn(move |req| handle_request(req, Arc::clone(&st), vtx.clone()));
+                let svc = service_fn(move |req| handle_request(req, Arc::clone(&st), vtx.clone()));
                 if let Err(err) = http1::Builder::new().serve_connection(io, svc).await {
                     eprintln!("[nsh_preview] HTTP connection error: {err}");
                 }

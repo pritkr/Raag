@@ -42,10 +42,20 @@ jobs:
             --output target/dist/client_matrix.json
           cp assets/ejs/solver_manifest.json target/dist/solver_manifest.json
 
-      - name: Sign config artifacts with Ed25519
-        if: env.HAS_SIGNING_KEY == 'true'
+      - name: Detect signing key
+        id: signing
         env:
-          HAS_SIGNING_KEY: ${{ secrets.RESONANCE_CONFIG_ED25519_PRIVKEY_HEX != '' }}
+          RESONANCE_CONFIG_ED25519_PRIVKEY_HEX: ${{ secrets.RESONANCE_CONFIG_ED25519_PRIVKEY_HEX }}
+        run: |
+          if [ -n "$RESONANCE_CONFIG_ED25519_PRIVKEY_HEX" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sign config artifacts with Ed25519
+        if: steps.signing.outputs.present == 'true'
+        env:
           RESONANCE_CONFIG_ED25519_PRIVKEY_HEX: ${{ secrets.RESONANCE_CONFIG_ED25519_PRIVKEY_HEX }}
         run: |
           cargo run --release --bin sign_config -- \
@@ -61,7 +71,7 @@ jobs:
           retention-days: 14
 
       - name: Publish atomically to gh-pages (/config/v1/)
-        if: steps.live_probe.outcome == 'success' && secrets.RESONANCE_CONFIG_ED25519_PRIVKEY_HEX != ''
+        if: steps.live_probe.outcome == 'success' && steps.signing.outputs.present == 'true'
         run: |
           git config user.name "resonance-probe-bot"
           git config user.email "bot@resonance.invalid"

@@ -331,8 +331,10 @@ impl LoopbackProxy {
 
 impl Drop for LoopbackProxy {
     fn drop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            drop(tx.send(()));
+        if let Some(tx) = self.shutdown_tx.take()
+            && tx.send(()).is_err()
+        {
+            log::debug!("loopback proxy: shutdown receiver already dropped");
         }
     }
 }
@@ -445,10 +447,10 @@ async fn handle_artwork_request(
                 {
                     let vec = bytes.to_vec();
                     let mime = detect_image_mime(&vec);
-                    if let Some(cache) = &state.artwork {
-                        if let Err(err) = cache.put(&normalized, 0, vec.clone()) {
-                            log::debug!("non-fatal error: {err}");
-                        }
+                    if let Some(cache) = &state.artwork
+                        && let Err(err) = cache.put(&normalized, 0, vec.clone())
+                    {
+                        log::debug!("non-fatal error: {err}");
                     }
                     return Response::builder()
                         .status(StatusCode::OK)
@@ -477,10 +479,10 @@ async fn handle_artwork_request(
                         {
                             let vec = bytes.to_vec();
                             let mime = detect_image_mime(&vec);
-                            if let Some(cache) = &state.artwork {
-                                if let Err(err) = cache.put(&normalized, 0, vec.clone()) {
-                                    log::debug!("non-fatal error: {err}");
-                                }
+                            if let Some(cache) = &state.artwork
+                                && let Err(err) = cache.put(&normalized, 0, vec.clone())
+                            {
+                                log::debug!("non-fatal error: {err}");
                             }
                             return Response::builder()
                                 .status(StatusCode::OK)

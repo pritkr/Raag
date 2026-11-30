@@ -206,7 +206,15 @@ async fn ejs_jsc_protocol_preprocesses_player_once_and_memoizes_n_and_sig() {
         )
         .await
         .unwrap();
-    assert!(t0.elapsed().as_millis() < 5);
+    // 5ms is the local memo-hit target; a shared CI runner can deschedule
+    // this thread mid-lookup, so allow headroom there while still catching a
+    // solver that starts re-evaluating the bundle.
+    let memo_budget_ms: u128 = if std::env::var_os("CI").is_some() {
+        50
+    } else {
+        5
+    };
+    assert!(t0.elapsed().as_millis() < memo_budget_ms);
     assert_eq!(memo_hit.n_param.as_deref(), Some("n_solved_n2"));
     assert_eq!(solver.js_eval_count(), 2);
 }

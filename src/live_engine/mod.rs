@@ -446,8 +446,8 @@ fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
         return;
     }
 
-    if should_spawn {
-        if let Err(err) = std::thread::Builder::new()
+    if should_spawn
+        && let Err(err) = std::thread::Builder::new()
             .name("raag-engine-boot".into())
             .spawn(|| match AppEngine::boot() {
                 Ok(engine) => {
@@ -508,9 +508,8 @@ fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
                     }
                 }
             })
-        {
-            log::error!("failed to spawn raag-engine-boot thread: {err}");
-        }
+    {
+        log::error!("failed to spawn raag-engine-boot thread: {err}");
     }
 }
 
