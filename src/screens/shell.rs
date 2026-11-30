@@ -957,7 +957,12 @@ fn desktop_sidebar() -> impl IntoElement {
                         .bind_translate_y(&indicator_y)
                         .bind_opacity(&indicator_opacity),
                 )
-                .child(desktop_nav_item(AppTab::Home, "Home", IconKind::Home, false))
+                .child(desktop_nav_item(
+                    AppTab::Home,
+                    "Home",
+                    IconKind::Home,
+                    false,
+                ))
                 .child(desktop_nav_item(
                     AppTab::Explore,
                     "Explore",

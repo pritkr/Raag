@@ -77,7 +77,7 @@ fn now_ms() -> u64 {
 
 fn gen_peer_id() -> String {
     let mut b = [0u8; 8];
-    rand::Rng::fill(&mut rand::rng(), &mut b);
+    rand::RngExt::fill(&mut rand::rng(), &mut b);
     format!("peer-{}", hex::encode(b))
 }
 

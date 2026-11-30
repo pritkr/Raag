@@ -189,12 +189,7 @@ pub fn sleep_timer_sheet() -> impl IntoElement {
                             )),
                     )
                     .child(when(
-                        || {
-                            matches!(
-                                store::sleep_timer_mode(),
-                                SleepTimerMode::Countdown { .. }
-                            )
-                        },
+                        || matches!(store::sleep_timer_mode(), SleepTimerMode::Countdown { .. }),
                         || {
                             button()
                                 .on_press(extend_sleep_timer_5m)

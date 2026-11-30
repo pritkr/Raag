@@ -787,7 +787,11 @@ mod tests {
         let a = srgb_f32_to_hsla(0.85, 0.22, 0.28, 1.0);
         let b = srgb_f32_to_hsla(0.14, 0.70, 0.80, 1.0);
         let mid = lerp_oklab(a, b, 0.5);
-        assert!(mid.l > 0.35 && mid.l < 0.75, "unexpected midpoint L: {}", mid.l);
+        assert!(
+            mid.l > 0.35 && mid.l < 0.75,
+            "unexpected midpoint L: {}",
+            mid.l
+        );
         assert!(mid.s > 0.12, "midpoint saturation collapsed: {}", mid.s);
         assert!((mid.a - 1.0).abs() < 1e-4);
     }

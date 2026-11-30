@@ -32,7 +32,6 @@ mod host {
     use hyper::service::service_fn;
     use hyper::{Method, Request, Response, StatusCode, header};
     use hyper_util::rt::TokioIo;
-    use tokio::sync::{broadcast, mpsc};
     use nsh_core::audio::{AudioBackend as NshAudioTrait, AudioCommand, AudioEvent, AudioSink};
     use nsh_core::platform::Os;
     use nsh_core::{
@@ -45,6 +44,7 @@ mod host {
     };
     use serde::{Deserialize, Serialize};
     use tokio::net::TcpListener;
+    use tokio::sync::{broadcast, mpsc};
 
     /// Real-time wall-clock `nsh_core::audio::AudioBackend` for the interactive web preview.
     ///
@@ -1475,8 +1475,7 @@ mod host {
             let st = Arc::clone(&shared);
             let vtx = version_tx.clone();
             tokio::spawn(async move {
-                let svc =
-                    service_fn(move |req| handle_request(req, Arc::clone(&st), vtx.clone()));
+                let svc = service_fn(move |req| handle_request(req, Arc::clone(&st), vtx.clone()));
                 if let Err(err) = http1::Builder::new().serve_connection(io, svc).await {
                     eprintln!("[nsh_preview] HTTP connection error: {err}");
                 }

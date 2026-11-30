@@ -19,9 +19,8 @@ use crate::screens::lyrics::{LyricsScrollMode, update_lyrics_scroll_mode};
 use crate::store::{self, AppTab, NowPlayingTab};
 use crate::ui::controls::{
     active_state_dot, animated_like_heart, animated_play_pause_icon, artwork_box,
-    open_sleep_timer_sheet, open_speed_sheet, secondary_button, seek_slider,
-    setting_switch, sleep_timer_badge_label, speed_badge_label, status_card, svg_icon_button,
-    volume_slider,
+    open_sleep_timer_sheet, open_speed_sheet, secondary_button, seek_slider, setting_switch,
+    sleep_timer_badge_label, speed_badge_label, status_card, svg_icon_button, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, reactive_icon};
 use crate::ui::tokens::{
@@ -273,11 +272,19 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
 
     let init_playing = store::player_snapshot().state.is_playing();
     let init_reduced = store::reduced_motion();
-    let art_scale = animated_value(if init_playing || init_reduced { 1.0 } else { 0.90 });
+    let art_scale = animated_value(if init_playing || init_reduced {
+        1.0
+    } else {
+        0.90
+    });
     let art_offset_x = animated_value(0.0_f32);
     let art_opacity = animated_value(1.0_f32);
     let halo_opacity = animated_value(if init_playing { 0.56 } else { 0.22 });
-    let halo_scale = animated_value(if init_playing || init_reduced { 1.04 } else { 0.94 });
+    let halo_scale = animated_value(if init_playing || init_reduced {
+        1.04
+    } else {
+        0.94
+    });
 
     let last_track_id = Rc::new(std::cell::RefCell::new(
         store::player_snapshot().current_track.map(|t| t.id),
@@ -1493,10 +1500,10 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                                 let elapsed =
                                                     pos_ms.saturating_sub(start_ms) as f32;
                                                 let progress = (elapsed / duration).clamp(0.0, 1.0);
-                                                let lit_chars =
-                                                    ((progress * total_chars as f32).ceil()
-                                                        as usize)
-                                                        .clamp(1, total_chars);
+                                                let lit_chars = ((progress * total_chars as f32)
+                                                    .ceil()
+                                                    as usize)
+                                                    .clamp(1, total_chars);
 
                                                 let mut word_row = view()
                                                     .w_full()
@@ -1714,25 +1721,20 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                 }
             })
             .otherwise(move || {
-                view()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .p_8()
-                    .child(
-                        text(move || {
-                            if store::current_lyrics().is_some() {
-                                SharedString::from("Instrumental — sit back and enjoy the music ♪")
-                            } else {
-                                SharedString::from(
-                                    "Lyrics will appear here when available for the active track.",
-                                )
-                            }
-                        })
-                        .text_base()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().muted_foreground),
-                    )
+                view().flex_1().items_center().justify_center().p_8().child(
+                    text(move || {
+                        if store::current_lyrics().is_some() {
+                            SharedString::from("Instrumental — sit back and enjoy the music ♪")
+                        } else {
+                            SharedString::from(
+                                "Lyrics will appear here when available for the active track.",
+                            )
+                        }
+                    })
+                    .text_base()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || theme().muted_foreground),
+                )
             }),
         )
 }
@@ -1906,16 +1908,21 @@ fn mobile_now_playing_tabs_card() -> impl IntoElement {
                             } else {
                                 trimmed.clone()
                             };
-                            let roman_sub = if show_roman && !line.is_instrumental && !trimmed.is_empty() {
-                                resonance_core::lyrics_enrich::romanize_line(&trimmed)
-                            } else {
-                                None
-                            };
-                            let trans_sub = if show_trans && !line.is_instrumental && !trimmed.is_empty() {
-                                resonance_core::lyrics_enrich::translate_line(&trimmed, &target_lang)
-                            } else {
-                                None
-                            };
+                            let roman_sub =
+                                if show_roman && !line.is_instrumental && !trimmed.is_empty() {
+                                    resonance_core::lyrics_enrich::romanize_line(&trimmed)
+                                } else {
+                                    None
+                                };
+                            let trans_sub =
+                                if show_trans && !line.is_instrumental && !trimmed.is_empty() {
+                                    resonance_core::lyrics_enrich::translate_line(
+                                        &trimmed,
+                                        &target_lang,
+                                    )
+                                } else {
+                                    None
+                                };
 
                             let mut line_stack = view().w_full().gap_0p5();
                             if is_centered {

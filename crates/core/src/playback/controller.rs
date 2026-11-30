@@ -639,7 +639,9 @@ impl PlaybackController {
                         fsm.sponsor_segments = segs;
                     }
                 }
-                drop(done_tx.send(()));
+                if done_tx.send(()).is_err() {
+                    log::debug!("playback controller: prewarm receiver already dropped");
+                }
             });
             // Brief grace window so cached/in-memory providers finish synchronously while slow
             // network requests never block track startup.

@@ -344,7 +344,7 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
 #[cfg(target_os = "android")]
 struct AndroidJniHost {
     vm: jni::JavaVM,
-    bridge_class: jni::objects::GlobalRef,
+    bridge_class: jni::objects::Global<jni::objects::JClass<'static>>,
     _files_dir: String,
     _cache_dir: String,
 }
@@ -355,6 +355,18 @@ static ANDROID_JNI_HOST: OnceLock<AndroidJniHost> = OnceLock::new();
 #[cfg(target_os = "android")]
 pub struct JniBridgeInvoker;
 
+/// Bridges [`jni::errors::Error`] into the string errors used by [`AndroidBridgeInvoker`].
+#[cfg(target_os = "android")]
+#[derive(Debug)]
+struct JniBridgeError(String);
+
+#[cfg(target_os = "android")]
+impl From<jni::errors::Error> for JniBridgeError {
+    fn from(err: jni::errors::Error) -> Self {
+        Self(redact_secrets(&format!("JNI error: {err}")))
+    }
+}
+
 #[cfg(target_os = "android")]
 impl JniBridgeInvoker {
     pub fn new() -> Self {
@@ -363,26 +375,28 @@ impl JniBridgeInvoker {
 
     fn with_env<F, R>(&self, f: F) -> Result<R, String>
     where
-        F: FnOnce(&mut jni::JNIEnv<'_>, &jni::objects::JClass<'_>) -> Result<R, String>,
+        F: FnOnce(&mut jni::Env<'_>, &jni::objects::JClass<'_>) -> Result<R, String>,
     {
         let host = ANDROID_JNI_HOST
             .get()
             .ok_or_else(|| "AndroidJniHost not initialized".to_owned())?;
-        let mut env = host
-            .vm
-            .attach_current_thread()
-            .map_err(|e| redact_secrets(&format!("JNI attach_current_thread failed: {e}")))?;
-        let cls = <&jni::objects::JClass>::from(host.bridge_class.as_obj());
-        let result = env
-            .with_local_frame(32, |frame_env| -> jni::errors::Result<Result<R, String>> {
-                Ok(f(frame_env, cls))
+        let cls: &jni::objects::JClass<'_> = &host.bridge_class;
+        host.vm
+            .attach_current_thread(|env| -> Result<Result<R, String>, JniBridgeError> {
+                let result = env
+                    .with_local_frame(32, |frame_env| -> jni::errors::Result<Result<R, String>> {
+                        Ok(f(frame_env, cls))
+                    })
+                    .map_err(JniBridgeError::from)?;
+                if env.exception_check() {
+                    let _ = env.exception_clear();
+                    return Err(JniBridgeError(
+                        "Kotlin JNI call threw an exception".to_owned(),
+                    ));
+                }
+                Ok(result)
             })
-            .map_err(|e| redact_secrets(&format!("JNI local frame failed: {e}")))?;
-        if env.exception_check().unwrap_or(false) {
-            let _ = env.exception_clear();
-            return Err("Kotlin JNI call threw an exception".to_owned());
-        }
-        result
+            .map_err(|e| e.0)?
     }
 }
 
@@ -412,16 +426,16 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             env.call_static_method(
                 cls,
-                "audioLoadAndPlay",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJ)V",
+                jni::jni_str!("audioLoadAndPlay"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JJ)V"),
                 &[
-                    jni::objects::JValue::Object(&j_url),
-                    jni::objects::JValue::Object(&j_title),
-                    jni::objects::JValue::Object(&j_artist),
-                    jni::objects::JValue::Object(&j_album),
-                    jni::objects::JValue::Object(&j_artwork),
-                    jni::objects::JValue::Long(meta.duration_ms as i64),
-                    jni::objects::JValue::Long(generation as i64),
+                    jni::JValue::Object(&j_url),
+                    jni::JValue::Object(&j_title),
+                    jni::JValue::Object(&j_artist),
+                    jni::JValue::Object(&j_album),
+                    jni::JValue::Object(&j_artwork),
+                    jni::JValue::Long(meta.duration_ms as i64),
+                    jni::JValue::Long(generation as i64),
                 ],
             )
             .map_err(|e| redact_secrets(&e.to_string()))?;
@@ -432,7 +446,7 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
 
     fn audio_play(&self) -> CoreResult<()> {
         self.with_env(|env, cls| {
-            env.call_static_method(cls, "audioPlay", "()V", &[])
+            env.call_static_method(cls, jni::jni_str!("audioPlay"), jni::jni_sig!("()V"), &[])
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
         })
@@ -441,7 +455,7 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
 
     fn audio_pause(&self) -> CoreResult<()> {
         self.with_env(|env, cls| {
-            env.call_static_method(cls, "audioPause", "()V", &[])
+            env.call_static_method(cls, jni::jni_str!("audioPause"), jni::jni_sig!("()V"), &[])
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
         })
@@ -450,7 +464,7 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
 
     fn audio_stop(&self) -> CoreResult<()> {
         self.with_env(|env, cls| {
-            env.call_static_method(cls, "audioStop", "()V", &[])
+            env.call_static_method(cls, jni::jni_str!("audioStop"), jni::jni_sig!("()V"), &[])
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
         })
@@ -461,9 +475,9 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
         self.with_env(|env, cls| {
             env.call_static_method(
                 cls,
-                "audioSeekMs",
-                "(J)V",
-                &[jni::objects::JValue::Long(position_ms as i64)],
+                jni::jni_str!("audioSeekMs"),
+                jni::jni_sig!("(J)V"),
+                &[jni::JValue::Long(position_ms as i64)],
             )
             .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
@@ -475,9 +489,9 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
         self.with_env(|env, cls| {
             env.call_static_method(
                 cls,
-                "audioSetVolume",
-                "(F)V",
-                &[jni::objects::JValue::Float(volume)],
+                jni::jni_str!("audioSetVolume"),
+                jni::jni_sig!("(F)V"),
+                &[jni::JValue::Float(volume)],
             )
             .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
@@ -489,12 +503,9 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
         self.with_env(|env, cls| {
             env.call_static_method(
                 cls,
-                "audioSetPlaybackSpeed",
-                "(FZ)V",
-                &[
-                    jni::objects::JValue::Float(speed),
-                    jni::objects::JValue::Bool(u8::from(preserve_pitch)),
-                ],
+                jni::jni_str!("audioSetPlaybackSpeed"),
+                jni::jni_sig!("(FZ)V"),
+                &[jni::JValue::Float(speed), jni::JValue::Bool(preserve_pitch)],
             )
             .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
@@ -518,15 +529,17 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             env.call_static_method(
                 cls,
-                "audioUpdateMetadata",
-                "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJ)V",
+                jni::jni_str!("audioUpdateMetadata"),
+                jni::jni_sig!(
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJ)V"
+                ),
                 &[
-                    jni::objects::JValue::Object(&j_title),
-                    jni::objects::JValue::Object(&j_artist),
-                    jni::objects::JValue::Object(&j_album),
-                    jni::objects::JValue::Object(&j_artwork),
-                    jni::objects::JValue::Bool(u8::from(playing)),
-                    jni::objects::JValue::Long(position_ms as i64),
+                    jni::JValue::Object(&j_title),
+                    jni::JValue::Object(&j_artist),
+                    jni::JValue::Object(&j_album),
+                    jni::JValue::Object(&j_artwork),
+                    jni::JValue::Bool(playing),
+                    jni::JValue::Long(position_ms as i64),
                 ],
             )
             .map_err(|e| redact_secrets(&e.to_string()))?;
@@ -545,12 +558,9 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
             let res = env
                 .call_static_method(
                     cls,
-                    "keystoreWrite",
-                    "(Ljava/lang/String;Ljava/lang/String;)Z",
-                    &[
-                        jni::objects::JValue::Object(&j_key),
-                        jni::objects::JValue::Object(&j_val),
-                    ],
+                    jni::jni_str!("keystoreWrite"),
+                    jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Z"),
+                    &[jni::JValue::Object(&j_key), jni::JValue::Object(&j_val)],
                 )
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             res.z().map_err(|e| redact_secrets(&e.to_string()))
@@ -565,20 +575,21 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
             let res = env
                 .call_static_method(
                     cls,
-                    "keystoreRead",
-                    "(Ljava/lang/String;)Ljava/lang/String;",
-                    &[jni::objects::JValue::Object(&j_key)],
+                    jni::jni_str!("keystoreRead"),
+                    jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                    &[jni::JValue::Object(&j_key)],
                 )
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             let obj = res.l().map_err(|e| redact_secrets(&e.to_string()))?;
             if obj.is_null() {
                 return Ok(None);
             }
-            let jstr = jni::objects::JString::from(obj);
-            let rust_str: String = env
-                .get_string(&jstr)
-                .map_err(|e| redact_secrets(&e.to_string()))?
-                .into();
+            let jstr = env
+                .cast_local::<jni::objects::JString>(obj)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let rust_str = jstr
+                .try_to_string(env)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(Some(rust_str))
         })
     }
@@ -590,9 +601,9 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             env.call_static_method(
                 cls,
-                "keystoreDelete",
-                "(Ljava/lang/String;)V",
-                &[jni::objects::JValue::Object(&j_key)],
+                jni::jni_str!("keystoreDelete"),
+                jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[jni::JValue::Object(&j_key)],
             )
             .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
@@ -601,8 +612,13 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
 
     fn launch_sign_in_webview(&self) -> CoreResult<()> {
         self.with_env(|env, cls| {
-            env.call_static_method(cls, "launchSignInWebView", "()V", &[])
-                .map_err(|e| redact_secrets(&e.to_string()))?;
+            env.call_static_method(
+                cls,
+                jni::jni_str!("launchSignInWebView"),
+                jni::jni_sig!("()V"),
+                &[],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(())
         })
         .map_err(|e| CoreError::Auth(AuthError::Keystore(redact_secrets(&e))))
@@ -1171,28 +1187,22 @@ pub fn handle_inbound_auth_cancelled() {
 /// Every JNI export is wrapped in `catch_unwind` so a Rust panic can never unwind across FFI.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeInitHost(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    bridge_class: jni::objects::JClass<'_>,
-    files_dir: jni::objects::JString<'_>,
-    cache_dir: jni::objects::JString<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeInitHost<'caller>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    bridge_class: jni::objects::JClass<'caller>,
+    files_dir: jni::objects::JString<'caller>,
+    cache_dir: jni::objects::JString<'caller>,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    env.with_env(|env| -> jni::errors::Result<()> {
         let Ok(vm) = env.get_java_vm() else {
-            return;
+            return Ok(());
         };
-        let Ok(global_bridge) = env.new_global_ref(&bridge_class) else {
-            return;
+        let Ok(global_bridge) = env.new_global_ref(bridge_class) else {
+            return Ok(());
         };
-        let files_str: String = env
-            .get_string(&files_dir)
-            .map(Into::into)
-            .unwrap_or_default();
-        let cache_str: String = env
-            .get_string(&cache_dir)
-            .map(Into::into)
-            .unwrap_or_default();
+        let files_str = files_dir.try_to_string(env).unwrap_or_default();
+        let cache_str = cache_dir.try_to_string(env).unwrap_or_default();
         if !files_str.is_empty() && !cache_str.is_empty() {
             resonance_core::storage::set_android_app_paths(
                 PathBuf::from(&files_str),
@@ -1205,13 +1215,15 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeIn
             _files_dir: files_str,
             _cache_dir: cache_str,
         });
-    }));
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnMediaCommand(
-    _env: jni::JNIEnv<'_>,
+    _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
     opcode: jni::sys::jint,
     arg_ms: jni::sys::jlong,
@@ -1224,7 +1236,7 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnPlaybackProgress(
-    _env: jni::JNIEnv<'_>,
+    _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
     generation: jni::sys::jlong,
     position_ms: jni::sys::jlong,
@@ -1241,80 +1253,82 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnPlaybackState(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnPlaybackState<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
     generation: jni::sys::jlong,
     state_code: jni::sys::jint,
-    error_msg: jni::objects::JString<'_>,
+    error_msg: jni::objects::JString<'caller>,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    env.with_env(|env| -> jni::errors::Result<()> {
         let msg = if error_msg.is_null() {
             None
         } else {
-            env.get_string(&error_msg).ok().map(Into::into)
+            error_msg.try_to_string(env).ok()
         };
         let _ = handle_inbound_playback_state(generation.max(0) as u64, state_code, msg);
-    }));
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeInitPaths(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    files_dir: jni::objects::JString<'_>,
-    cache_dir: jni::objects::JString<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeInitPaths<'caller>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    files_dir: jni::objects::JString<'caller>,
+    cache_dir: jni::objects::JString<'caller>,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let files_str: String = env
-            .get_string(&files_dir)
-            .map(Into::into)
-            .unwrap_or_default();
-        let cache_str: String = env
-            .get_string(&cache_dir)
-            .map(Into::into)
-            .unwrap_or_default();
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let files_str = files_dir.try_to_string(env).unwrap_or_default();
+        let cache_str = cache_dir.try_to_string(env).unwrap_or_default();
         if !files_str.is_empty() && !cache_str.is_empty() {
             resonance_core::storage::set_android_app_paths(
                 PathBuf::from(files_str),
                 PathBuf::from(cache_str),
             );
         }
-    }));
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnBackPressed(
-    _env: jni::JNIEnv<'_>,
+    _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
 ) -> jni::sys::jboolean {
-    std::panic::catch_unwind(|| u8::from(handle_inbound_back_pressed())).unwrap_or(0)
+    std::panic::catch_unwind(handle_inbound_back_pressed).unwrap_or(false)
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnAuthCookiesCaptured(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    cookie_header: jni::objects::JString<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnAuthCookiesCaptured<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    cookie_header: jni::objects::JString<'caller>,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if cookie_header.is_null() {
-            return;
-        }
-        if let Ok(cookies) = env.get_string(&cookie_header) {
-            let cookies_str: String = cookies.into();
+    env.with_env(|env| -> jni::errors::Result<()> {
+        if !cookie_header.is_null()
+            && let Ok(cookies_str) = cookie_header.try_to_string(env)
+        {
             let _ = handle_inbound_auth_cookies(&cookies_str);
         }
-    }));
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnWebViewCancelled(
-    _env: jni::JNIEnv<'_>,
+    _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
 ) {
     let _ = std::panic::catch_unwind(|| {
@@ -1512,25 +1526,30 @@ pub fn update_android_dsp(cfg: &resonance_core::audio_dsp::DspConfig) {
     }
     #[cfg(target_os = "android")]
     {
-        if let Some(host) = ANDROID_JNI_HOST.get()
-            && let Ok(mut env) = host.vm.attach_current_thread()
-            && let Ok(gains_arr) = env.new_float_array(10)
-            && env
-                .set_float_array_region(&gains_arr, 0, &cfg.eq_gains_db)
-                .is_ok()
-        {
-            let class = <&jni::objects::JClass>::from(host.bridge_class.as_obj());
-            let _ = env.call_static_method(
-                class,
-                "audioUpdateDsp",
-                "(ZZ[FF)V",
-                &[
-                    jni::objects::JValue::Bool(u8::from(cfg.loudness_normalization)),
-                    jni::objects::JValue::Bool(u8::from(cfg.silence_skip_enabled)),
-                    jni::objects::JValue::Object(&gains_arr),
-                    jni::objects::JValue::Float(f32::NAN),
-                ],
-            );
+        if let Some(host) = ANDROID_JNI_HOST.get() {
+            let _ = host
+                .vm
+                .attach_current_thread(|env| -> Result<(), JniBridgeError> {
+                    let Ok(gains_arr) = env.new_float_array(10) else {
+                        return Ok(());
+                    };
+                    if gains_arr.set_region(env, 0, &cfg.eq_gains_db).is_err() {
+                        return Ok(());
+                    }
+                    let class: &jni::objects::JClass<'_> = &host.bridge_class;
+                    let _ = env.call_static_method(
+                        class,
+                        jni::jni_str!("audioUpdateDsp"),
+                        jni::jni_sig!("(ZZ[FF)V"),
+                        &[
+                            jni::JValue::Bool(cfg.loudness_normalization),
+                            jni::JValue::Bool(cfg.silence_skip_enabled),
+                            jni::JValue::Object(&gains_arr),
+                            jni::JValue::Float(f32::NAN),
+                        ],
+                    );
+                    Ok(())
+                });
         }
     }
     #[cfg(not(target_os = "android"))]
@@ -1545,23 +1564,23 @@ pub fn copy_to_android_clipboard(text: &str) -> Result<(), String> {
     let host = ANDROID_JNI_HOST
         .get()
         .ok_or_else(|| "Android JNI host not initialized".to_owned())?;
-    let mut env = host
+    let class: &jni::objects::JClass<'_> = &host.bridge_class;
+    let ok = host
         .vm
-        .attach_current_thread()
-        .map_err(|e| format!("JNI attach failed: {e}"))?;
-    let jtext = env
-        .new_string(text)
-        .map_err(|e| format!("JNI string alloc failed: {e}"))?;
-    let class = <&jni::objects::JClass>::from(host.bridge_class.as_obj());
-    let ok = env
-        .call_static_method(
-            class,
-            "copyToClipboard",
-            "(Ljava/lang/String;)Z",
-            &[jni::objects::JValue::Object(&jtext)],
-        )
-        .and_then(|v| v.z())
-        .map_err(|e| format!("Android clipboard error: {e}"))?;
+        .attach_current_thread(|env| -> Result<bool, JniBridgeError> {
+            let jtext = env.new_string(text).map_err(JniBridgeError::from)?;
+            let ok = env
+                .call_static_method(
+                    class,
+                    jni::jni_str!("copyToClipboard"),
+                    jni::jni_sig!("(Ljava/lang/String;)Z"),
+                    &[jni::JValue::Object(&jtext)],
+                )
+                .and_then(|v| v.z())
+                .map_err(JniBridgeError::from)?;
+            Ok(ok)
+        })
+        .map_err(|e| e.0)?;
     if ok {
         Ok(())
     } else {
@@ -1616,7 +1635,7 @@ pub fn destroy_dsp_handle(handle_id: i64) -> bool {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeCreateDspHandle(
-    _env: jni::JNIEnv<'_>,
+    _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
     sample_rate: jni::sys::jint,
     channel_count: jni::sys::jint,
@@ -1631,74 +1650,78 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeProcessPcm(
-    env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeProcessPcm<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
     handle: jni::sys::jlong,
-    input_buffer: jni::objects::JByteBuffer<'_>,
+    input_buffer: jni::objects::JByteBuffer<'caller>,
     input_offset: jni::sys::jint,
     byte_length: jni::sys::jint,
-    output_buffer: jni::objects::JByteBuffer<'_>,
+    output_buffer: jni::objects::JByteBuffer<'caller>,
     is_float: jni::sys::jboolean,
 ) -> jni::sys::jboolean {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    env.with_env(|env| -> jni::errors::Result<bool> {
         if handle <= 0 || input_offset < 0 || byte_length <= 0 {
-            return 1;
+            return Ok(true);
         }
         let Some(dsp) = get_dsp_handle(handle) else {
-            return 1;
+            return Ok(true);
         };
         let Ok(in_ptr) = env.get_direct_buffer_address(&input_buffer) else {
-            return 1;
+            return Ok(true);
         };
         let Ok(in_cap) = env.get_direct_buffer_capacity(&input_buffer) else {
-            return 1;
+            return Ok(true);
         };
         let Ok(out_ptr) = env.get_direct_buffer_address(&output_buffer) else {
-            return 1;
+            return Ok(true);
         };
         let Ok(out_cap) = env.get_direct_buffer_capacity(&output_buffer) else {
-            return 1;
+            return Ok(true);
         };
 
         let off = input_offset as usize;
         let len = byte_length as usize;
         let Some(end) = off.checked_add(len) else {
-            return 1;
+            return Ok(true);
         };
         if in_ptr.is_null() || out_ptr.is_null() || end > in_cap || len > out_cap {
-            return 1;
+            return Ok(true);
         }
 
         // SAFETY: Direct buffer addresses and bounds were validated above, and `dsp` is held
         // alive for the full duration of this call by an owned `Arc<AndroidDspHandle>`.
         let in_slice = unsafe { std::slice::from_raw_parts(in_ptr.add(off), len) };
         let out_slice = unsafe { std::slice::from_raw_parts_mut(out_ptr, len) };
-        u8::from(dsp.process_pcm_bytes(in_slice, out_slice, is_float != 0))
-    }))
-    .unwrap_or(1)
+        Ok(dsp.process_pcm_bytes(in_slice, out_slice, is_float))
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeUpdateDspConfig(
-    env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeUpdateDspConfig<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
     handle: jni::sys::jlong,
     loudness_enabled: jni::sys::jboolean,
     silence_skip_enabled: jni::sys::jboolean,
-    eq_gains_db: jni::objects::JFloatArray<'_>,
+    eq_gains_db: jni::objects::JFloatArray<'caller>,
     track_loudness_db: jni::sys::jfloat,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    env.with_env(|env| -> jni::errors::Result<()> {
         let Some(dsp) = get_dsp_handle(handle) else {
-            return;
+            return Ok(());
         };
         let mut gains = [0.0_f32; 10];
-        if let Ok(arr_len) = env.get_array_length(&eq_gains_db) {
-            let count = (arr_len.max(0) as usize).min(10);
+        if let Ok(arr_len) = eq_gains_db.len(env) {
+            let count = arr_len.min(10);
             if count > 0 {
-                let _ = env.get_float_array_region(&eq_gains_db, 0, &mut gains[..count]);
+                let _ = eq_gains_db.get_region(env, 0, &mut gains[..count]);
             }
         }
         let track_db = if track_loudness_db.is_finite() {
@@ -1706,19 +1729,16 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
         } else {
             None
         };
-        dsp.update_config(
-            loudness_enabled != 0,
-            silence_skip_enabled != 0,
-            gains,
-            track_db,
-        );
-    }));
+        dsp.update_config(loudness_enabled, silence_skip_enabled, gains, track_db);
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeDestroyDspHandle(
-    _env: jni::JNIEnv<'_>,
+    _env: jni::EnvUnowned<'_>,
     _class: jni::objects::JClass<'_>,
     handle: jni::sys::jlong,
 ) {
@@ -1729,36 +1749,37 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeGetAutoBrowseChildren(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    parent_id: jni::objects::JString<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeGetAutoBrowseChildren<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    parent_id: jni::objects::JString<'caller>,
 ) -> jni::sys::jstring {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let parent: String = env
-            .get_string(&parent_id)
-            .map(Into::into)
-            .unwrap_or_default();
+    env.with_env(|env| -> jni::errors::Result<jni::sys::jstring> {
+        let parent = parent_id.try_to_string(env).unwrap_or_default();
         let json = serialize_android_auto_children_json(&parent);
-        env.new_string(json)
+        Ok(env
+            .new_string(json)
             .map(|s| s.into_raw())
-            .unwrap_or(std::ptr::null_mut())
-    }))
-    .unwrap_or(std::ptr::null_mut())
+            .unwrap_or(std::ptr::null_mut()))
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnAutoPlayTrack(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    video_id: jni::objects::JString<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnAutoPlayTrack<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    video_id: jni::objects::JString<'caller>,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Ok(vid) = env.get_string(&video_id) else {
-            return;
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let Ok(vid_str) = video_id.try_to_string(env) else {
+            return Ok(());
         };
-        let vid_str: String = vid.into();
         let found = auto_browse_cache().lock().ok().and_then(|c| {
             c.downloads
                 .iter()
@@ -1771,24 +1792,29 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOn
         if let Some(track) = found {
             crate::live_engine::dispatch(crate::live_engine::EngineCommand::PlayTrack(track));
         }
-    }));
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnLocalFolderPicked(
-    mut env: jni::JNIEnv<'_>,
-    _class: jni::objects::JClass<'_>,
-    tree_uri: jni::objects::JString<'_>,
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceNativeBridge_nativeOnLocalFolderPicked<
+    'caller,
+>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    tree_uri: jni::objects::JString<'caller>,
 ) {
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if let Ok(uri) = env.get_string(&tree_uri) {
-            let uri_str: String = uri.into();
-            if !uri_str.trim().is_empty() {
-                crate::live_engine::dispatch(crate::live_engine::EngineCommand::AddLocalFolder(
-                    PathBuf::from(uri_str),
-                ));
-            }
+    env.with_env(|env| -> jni::errors::Result<()> {
+        if let Ok(uri_str) = tree_uri.try_to_string(env)
+            && !uri_str.trim().is_empty()
+        {
+            crate::live_engine::dispatch(crate::live_engine::EngineCommand::AddLocalFolder(
+                PathBuf::from(uri_str),
+            ));
         }
-    }));
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }

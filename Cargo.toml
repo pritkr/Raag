@@ -56,39 +56,42 @@ nsh-testing = { version = "=0.7.0", default-features = false }
 
 # Core runtime, networking (rustls), serialization, database, crypto, QuickJS-NG
 tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "signal", "process"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "gzip", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "gzip", "stream", "form", "query"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 async-trait = "0.1"
-rusqlite = { version = "0.33", features = ["bundled"] }
-rquickjs = { version = "0.9", features = ["classes"] }
-sha1 = "0.10"
-sha2 = "0.10"
+rusqlite = { version = "0.43", features = ["bundled"] }
+rquickjs = { version = "0.15", features = ["classes"] }
+# rustypipe 0.11 still pins rquickjs 0.9. Android/iOS builds must generate bindings
+# for that copy too, otherwise rquickjs-sys 0.9 has no `bindings/<target>.rs`.
+rquickjs09-sys = { package = "rquickjs-sys", version = "=0.9.0", features = ["bindgen"] }
+sha1 = "0.11"
+sha2 = "0.11"
 hex = "0.4"
-lru = "0.13"
+lru = "0.19"
 url = "2.5"
 bytes = "1.9"
 log = "0.4"
 env_logger = "0.11"
-rand = "0.9"
+rand = "0.10"
 crossbeam-channel = "0.5"
 tempfile = "3.16"
 hyper = { version = "1.6", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 futures-util = "0.3"
-lofty = "0.22"
+lofty = "0.25"
 directories = "6.0"
-ed25519-dalek = { version = "2.1", features = ["pkcs8"] }
+ed25519-dalek = { version = "3.0", features = ["pkcs8"] }
 ytmapi-rs = { version = "0.3", default-features = false, features = ["rustls"] }
 rustypipe = { version = "0.11", default-features = false, features = ["rustls-tls-webpki-roots", "userdata"] }
-tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
-mdns-sd = "0.13"
-prost = "0.13"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+mdns-sd = "0.22"
+prost = "0.14"
 tokio-rustls = "0.26"
-rupnp = "2.0"
-jni = "0.21"
+rupnp = "3.0"
+jni = "0.22"
 png = { version = "0.18", default-features = false }
 
 [package]
@@ -132,11 +135,11 @@ sha2.workspace = true
 jni.workspace = true
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-rquickjs-sys = { version = "=0.9.0", features = ["bindgen"] }
+rquickjs-sys = { version = "=0.15.0", features = ["bindgen"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
-keyring = { version = "3.6", optional = true, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
-souvlaki = { version = "0.8", optional = true }
+keyring = { version = "4.2", optional = true, features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
+souvlaki = { version = "0.9", optional = true }
 nsh-engine.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true

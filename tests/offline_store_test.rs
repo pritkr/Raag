@@ -720,7 +720,10 @@ async fn atomic_part_download_commits_final_file_and_embeds_lofty_m4a_tags() {
     assert_eq!(tag.album().as_deref(), Some("Test Album"));
     let cover = tag.pictures().first().expect("cover picture missing");
     assert_eq!(cover.data(), minimal_valid_png_bytes().as_slice());
-    let lrc = tag.get_string(&ItemKey::Lyrics).unwrap();
+    let lrc = tag
+        .get_string(ItemKey::Lyrics)
+        .or_else(|| tag.get_string(ItemKey::UnsyncLyrics))
+        .unwrap();
     assert!(lrc.contains("[00:01.25]First synced line"));
     assert!(lrc.contains("[01:05.50]Second synced line"));
 }

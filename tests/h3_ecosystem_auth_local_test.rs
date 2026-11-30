@@ -68,15 +68,15 @@ fn write_tagged_wav(
     tag.set_artist(artist.to_owned());
     tag.set_album(album.to_owned());
     if let Some(lrc) = lyrics {
-        tag.insert_text(ItemKey::Lyrics, lrc.to_owned());
+        tag.insert_text(ItemKey::UnsyncLyrics, lrc.to_owned());
     }
     if let Some(bytes) = cover_bytes {
-        tag.push_picture(Picture::new_unchecked(
-            PictureType::CoverFront,
-            Some(MimeType::Png),
-            None,
-            bytes.to_vec(),
-        ));
+        tag.push_picture(
+            Picture::unchecked(bytes.to_vec())
+                .pic_type(PictureType::CoverFront)
+                .mime_type(MimeType::Png)
+                .build(),
+        );
     }
     tagged.insert_tag(tag);
     tagged

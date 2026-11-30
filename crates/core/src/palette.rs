@@ -463,15 +463,16 @@ pub fn calibrate_ambient_palette_pair(primary: [u8; 3], secondary: [u8; 3]) -> A
         s_h = (p_h + 38.0).rem_euclid(360.0);
     }
 
-    let tune_oklch = |l: f32, c: f32, h: f32, l_range: (f32, f32), c_range: (f32, f32)| -> [u8; 3] {
-        let target_l = l.clamp(l_range.0, l_range.1);
-        let target_c = if c < 0.02 {
-            c.min(0.03)
-        } else {
-            c.clamp(c_range.0, c_range.1)
+    let tune_oklch =
+        |l: f32, c: f32, h: f32, l_range: (f32, f32), c_range: (f32, f32)| -> [u8; 3] {
+            let target_l = l.clamp(l_range.0, l_range.1);
+            let target_c = if c < 0.02 {
+                c.min(0.03)
+            } else {
+                c.clamp(c_range.0, c_range.1)
+            };
+            oklch_to_rgb(target_l, target_c, h)
         };
-        oklch_to_rgb(target_l, target_c, h)
-    };
 
     // Perceptually uniform dark & light glows (yellow no longer over-brightens, blue stays rich)
     let dark_primary = tune_oklch(p_l, p_c, p_h, (0.48, 0.64), (0.11, 0.19));

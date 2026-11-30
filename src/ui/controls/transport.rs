@@ -154,7 +154,9 @@ pub fn desktop_player_bar() -> impl IntoElement {
                         .range_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })
-                        .thumb_class("size-0 group-hover:size-3 group-focus-within:size-3 rounded-full")
+                        .thumb_class(
+                            "size-0 group-hover:size-3 group-focus-within:size-3 rounded-full",
+                        )
                         .thumb_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })

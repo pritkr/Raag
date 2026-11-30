@@ -332,7 +332,9 @@ impl LoopbackProxy {
 impl Drop for LoopbackProxy {
     fn drop(&mut self) {
         if let Some(tx) = self.shutdown_tx.take() {
-            drop(tx.send(()));
+            if tx.send(()).is_err() {
+                log::debug!("loopback proxy: shutdown receiver already dropped");
+            }
         }
     }
 }

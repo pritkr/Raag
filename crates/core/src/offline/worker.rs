@@ -228,7 +228,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            drop(h.cancel_tx.send(MODE_PAUSE));
+            if h.cancel_tx.send(MODE_PAUSE).is_err() {
+                log::debug!("offline worker: pause receiver already dropped");
+            }
             if let Some(join) = h.join.take() {
                 drop(join.await);
             }
@@ -315,7 +317,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            drop(h.cancel_tx.send(MODE_CANCEL));
+            if h.cancel_tx.send(MODE_CANCEL).is_err() {
+                log::debug!("offline worker: cancel receiver already dropped");
+            }
             if let Some(join) = h.join.take() {
                 drop(join.await);
             }
@@ -346,7 +350,9 @@ impl DownloadManager {
             jobs.remove(video_id)
         };
         if let Some(mut h) = handle {
-            drop(h.cancel_tx.send(MODE_CANCEL));
+            if h.cancel_tx.send(MODE_CANCEL).is_err() {
+                log::debug!("offline worker: cancel receiver already dropped");
+            }
             if let Some(join) = h.join.take() {
                 drop(join.await);
             }

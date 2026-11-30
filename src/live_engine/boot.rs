@@ -641,7 +641,7 @@ fn spawn_event_bus_forwarder(
                     } => {
                         // Suppress the "Session expired" toast only for matched user-initiated sign-outs.
                         let was_unexpected = explicit_sign_out_pending
-                            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                             .is_err();
                         if was_unexpected {
                             let _ignored = ui_tx

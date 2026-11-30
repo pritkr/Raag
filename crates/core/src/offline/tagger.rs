@@ -112,14 +112,17 @@ pub fn embed_metadata(
     {
         let formatted = format_lyrics_for_tag(doc);
         if !formatted.is_empty() {
-            tag.insert_text(ItemKey::Lyrics, formatted);
+            tag.insert_text(ItemKey::UnsyncLyrics, formatted);
         }
     }
 
     if let Some(bytes) = artwork
         && let Some(mime) = mime_from_magic(bytes)
     {
-        let pic = Picture::new_unchecked(PictureType::CoverFront, Some(mime), None, bytes.to_vec());
+        let pic = Picture::unchecked(bytes.to_vec())
+            .pic_type(PictureType::CoverFront)
+            .mime_type(mime)
+            .build();
         tag.push_picture(pic);
     }
 

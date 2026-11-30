@@ -246,7 +246,7 @@ impl AppEngine {
             EngineCommand::LaunchAndroidWebViewSignIn => {
                 #[cfg(target_os = "android")]
                 {
-                    self.android_bridge.launch_sign_in_webview();
+                    let _ = self.android_bridge.launch_sign_in_webview();
                     let _ignored = self
                         .tx
                         .send(LiveUpdate::StatusBanner(
