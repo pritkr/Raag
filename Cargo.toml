@@ -62,10 +62,11 @@ serde_json = "1.0"
 thiserror = "2.0"
 async-trait = "0.1"
 rusqlite = { version = "0.43", features = ["bundled"] }
-rquickjs = { version = "0.15", features = ["classes"] }
-# rustypipe 0.11 still pins rquickjs 0.9. Android/iOS builds must generate bindings
-# for that copy too, otherwise rquickjs-sys 0.9 has no `bindings/<target>.rs`.
-rquickjs09-sys = { package = "rquickjs-sys", version = "=0.9.0", features = ["bindgen"] }
+# Pinned to 0.9: rustypipe 0.11 (our provider) hard-depends on rquickjs 0.9 and
+# both crates compile the QuickJS C sources into the same cdylib. Two QuickJS
+# copies produce duplicate C globals (u32toa, lre_compile, ...) and fail to link
+# on Android/Linux, so both must use the same rquickjs version.
+rquickjs = { version = "0.9", features = ["classes"] }
 sha1 = "0.11"
 sha2 = "0.11"
 hex = "0.4"
@@ -135,7 +136,7 @@ sha2.workspace = true
 jni.workspace = true
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
-rquickjs-sys = { version = "=0.15.0", features = ["bindgen"] }
+rquickjs-sys = { version = "=0.9.0", features = ["bindgen"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = { version = "4.2", optional = true, features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
