@@ -111,7 +111,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        return pipe_to_clipboard_cmd("pbcopy", &[], text);
+        pipe_to_clipboard_cmd("pbcopy", &[], text)
     }
     #[cfg(target_os = "windows")]
     {

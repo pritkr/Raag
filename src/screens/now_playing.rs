@@ -291,11 +291,11 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
     ));
     let last_queue_idx = Rc::new(Cell::new(store::player_snapshot().queue.current_index));
 
-    let art_scale_eff = art_scale.clone();
-    let art_x_eff = art_offset_x.clone();
-    let art_op_eff = art_opacity.clone();
-    let halo_op_eff = halo_opacity.clone();
-    let halo_sc_eff = halo_scale.clone();
+    let art_scale_eff = art_scale;
+    let art_x_eff = art_offset_x;
+    let art_op_eff = art_opacity;
+    let halo_op_eff = halo_opacity;
+    let halo_sc_eff = halo_scale;
     effect(move || {
         let snap = store::player_snapshot();
         let playing = snap.state.is_playing();
@@ -1335,7 +1335,7 @@ fn now_playing_lyrics_body() -> impl IntoElement {
     });
 
     // Smooth auto-follow effect: centers active line at 38% viewport height with user-scroll guard.
-    let list_ref_eff = list_ref.clone();
+    let list_ref_eff = list_ref;
     let last_line_eff = last_scrolled_line.clone();
     let last_prog_eff = last_prog_scroll_ms.clone();
     effect(move || {
@@ -1373,11 +1373,11 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                 has_lines() && matches!(scroll_mode.get(), LyricsScrollMode::UserBrowsing { .. })
             },
             {
-                let list_sync = list_ref.clone();
+                let list_sync = list_ref;
                 let last_prog_sync = last_prog_scroll_ms.clone();
                 let last_line_sync = last_scrolled_line.clone();
                 move || {
-                    let list_sync = list_sync.clone();
+                    let list_sync = list_sync;
                     let last_prog_sync = last_prog_sync.clone();
                     let last_line_sync = last_line_sync.clone();
                     view().absolute().top_2().right_2().z_index(10).child(
@@ -1422,15 +1422,14 @@ fn now_playing_lyrics_body() -> impl IntoElement {
         ))
         .child(
             when(has_lines, {
-                let list_ref = list_ref.clone();
                 let last_prog_scroll_ms = last_prog_scroll_ms.clone();
                 let last_scrolled_line = last_scrolled_line.clone();
                 move || {
-                    let list_ref_list = list_ref.clone();
+                    let list_ref_list = list_ref;
                     let last_prog_scroll = last_prog_scroll_ms.clone();
                     let last_line_click = last_scrolled_line.clone();
                     let last_prog_click = last_prog_scroll_ms.clone();
-                    let list_ref_click = list_ref.clone();
+                    let list_ref_click = list_ref;
 
                     view()
                         .flex_1()
@@ -1442,7 +1441,7 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                 move |at| {
                                     let idx = at.index();
                                     let is_active = move || active_line_idx.get() == Some(idx);
-                                    let list_seek = list_ref_click.clone();
+                                    let list_seek = list_ref_click;
                                     let last_line_seek = last_line_click.clone();
                                     let last_prog_seek = last_prog_click.clone();
 
@@ -1482,7 +1481,7 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                         let end_ms = line.end_ms;
                                         let py_pad = if is_compact { px(4.0) } else { px(9.0) };
 
-                                        let list_seek_btn = list_seek.clone();
+                                        let list_seek_btn = list_seek;
                                         let last_line_btn = last_line_seek.clone();
                                         let last_prog_btn = last_prog_seek.clone();
 

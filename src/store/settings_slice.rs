@@ -258,8 +258,10 @@ impl SettingsSlice {
     }
 
     pub fn to_persisted_settings(&self, playback: &PlaybackSlice) -> SettingsV1 {
-        let mut settings = SettingsV1::default();
-        settings.theme = self.theme_choice;
+        let mut settings = SettingsV1 {
+            theme: self.theme_choice,
+            ..SettingsV1::default()
+        };
         settings.appearance_preset = self.appearance_preset.id().to_owned();
         settings.dynamic_background = self.dynamic_background;
         settings.reduced_motion = self.reduced_motion;
@@ -322,11 +324,11 @@ impl SettingsSlice {
     }
 
     pub fn apply_account_profile(&mut self, profile: Option<AccountProfile>) {
-        if let Some(ref p) = profile {
-            if !p.account_name.is_empty() {
-                self.account_name = Some(p.account_name.clone());
-                self.auth_backend_status.account_name = Some(p.account_name.clone());
-            }
+        if let Some(ref p) = profile
+            && !p.account_name.is_empty()
+        {
+            self.account_name = Some(p.account_name.clone());
+            self.auth_backend_status.account_name = Some(p.account_name.clone());
         }
         self.account_profile = profile;
     }

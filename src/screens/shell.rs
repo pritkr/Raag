@@ -904,8 +904,8 @@ fn desktop_sidebar() -> impl IntoElement {
             let init_idx = primary_index(store::active_tab());
             let indicator_y = animated_value(init_idx.unwrap_or(0.0) * 44.0);
             let indicator_opacity = animated_value(if init_idx.is_some() { 1.0 } else { 0.0 });
-            let y_eff = indicator_y.clone();
-            let op_eff = indicator_opacity.clone();
+            let y_eff = indicator_y;
+            let op_eff = indicator_opacity;
             effect(move || {
                 let target = primary_index(store::active_tab());
                 let instant = store::reduced_motion() || last_interaction_was_keyboard();

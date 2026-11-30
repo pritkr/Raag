@@ -385,29 +385,29 @@ fn srgb_f32_to_hsla(r: f32, g: f32, b: f32, a: f32) -> Hsla {
 fn srgb_to_oklab_f32(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let lin = |u: f32| u.clamp(0.0, 1.0).powf(2.2);
     let (lr, lg, lb) = (lin(r), lin(g), lin(b));
-    let l = (0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb).cbrt();
-    let m = (0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb).cbrt();
-    let s = (0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb).cbrt();
+    let l = (0.412_221_46 * lr + 0.536_332_55 * lg + 0.051_445_995 * lb).cbrt();
+    let m = (0.211_903_5 * lr + 0.680_699_5 * lg + 0.107_396_96 * lb).cbrt();
+    let s = (0.088_302_46 * lr + 0.281_718_85 * lg + 0.629_978_7 * lb).cbrt();
     (
-        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
     )
 }
 
 fn oklab_to_srgb_f32(lab: (f32, f32, f32)) -> (f32, f32, f32) {
     let (l, a, b) = lab;
-    let l_ = l + 0.3963377774 * a + 0.2158037573 * b;
-    let m_ = l - 0.1055613458 * a - 0.0638541728 * b;
-    let s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+    let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+    let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
+    let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
     let l3 = l_ * l_ * l_;
     let m3 = m_ * m_ * m_;
     let s3 = s_ * s_ * s_;
     let enc = |u: f32| u.clamp(0.0, 1.0).powf(1.0 / 2.2);
     (
-        enc(4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3),
-        enc(-1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3),
-        enc(-0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3),
+        enc(4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3),
+        enc(-1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3),
+        enc(-0.0041960863 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3),
     )
 }
 
@@ -478,8 +478,8 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
         );
     });
 
-    let blend_effect = blend.clone();
-    let intensity_effect = intensity.clone();
+    let blend_effect = blend;
+    let intensity_effect = intensity;
     let fade_progress_effect = fade_progress.clone();
     effect(move || {
         let palette = store::active_ambient_palette();
@@ -555,8 +555,8 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
             move || store::dynamic_background() && shaders_available() && has_shader,
             {
                 let shader_handle = maybe_shader.clone();
-                let blend_uniform = blend.clone();
-                let intensity_uniform = intensity.clone();
+                let blend_uniform = blend;
+                let intensity_uniform = intensity;
                 move || {
                     let Some(program) = shader_handle.clone() else {
                         return view().into_element();
@@ -669,7 +669,7 @@ pub fn animated_play_pause_icon(
     let is_playing = std::rc::Rc::new(is_playing);
     let scale = animated_value(1.0);
     let was_playing = signal(is_playing());
-    let scale_effect = scale.clone();
+    let scale_effect = scale;
     let is_playing_effect = is_playing.clone();
     effect(move || {
         let now = is_playing_effect();
@@ -714,7 +714,7 @@ pub fn animated_like_heart(
     let scale = animated_value(1.0);
     let was_liked = signal(is_liked());
 
-    let scale_effect = scale.clone();
+    let scale_effect = scale;
     effect(move || {
         let now = is_liked();
         let prev = was_liked.get_untracked();

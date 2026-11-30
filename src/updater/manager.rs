@@ -149,8 +149,5 @@ pub fn apply_staged_update_on_quit(staged_path: Option<&Path>) -> Result<bool, S
     let Some(path) = staged_path else {
         return Ok(false);
     };
-    if !path.exists() {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(path.exists())
 }

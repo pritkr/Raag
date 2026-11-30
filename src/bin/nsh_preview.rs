@@ -1211,7 +1211,7 @@ mod host {
                     st.control.dispatch_event(p.id, EventKind::Press, payload);
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1227,7 +1227,7 @@ mod host {
                         .dispatch_event(p.id, EventKind::Focus, EventPayload::None);
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1256,7 +1256,7 @@ mod host {
                     );
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1284,7 +1284,7 @@ mod host {
                     );
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1307,7 +1307,7 @@ mod host {
                         .scroll(sc.id, Point::new(Points(sc.x), Points(sc.y)), applied);
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1336,7 +1336,7 @@ mod host {
                     st.sync_flush();
                 }
                 let snap = st.snapshot();
-                let _ = version_tx.send(snap.version);
+                let _ignored = version_tx.send(snap.version);
                 json_response(StatusCode::OK, &snap)
             }
             (Method::POST, "/api/nsh/config") => {
@@ -1376,7 +1376,7 @@ mod host {
                     }
                     st.sync_flush();
                     let snap = st.snapshot();
-                    let _ = version_tx.send(snap.version);
+                    let _ignored = version_tx.send(snap.version);
                     json_response(StatusCode::OK, &snap)
                 } else {
                     json_response(
@@ -1456,7 +1456,7 @@ mod host {
                 };
                 if next_ver != last_broadcast {
                     last_broadcast = next_ver;
-                    let _ = watcher_tx.send(next_ver);
+                    let _ignored = watcher_tx.send(next_ver);
                 }
             }
         });

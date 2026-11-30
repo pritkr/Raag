@@ -512,10 +512,8 @@ impl PlaybackController {
 
             if self.play_generation.load(Ordering::SeqCst) != my_gen {
                 let queue_empty = self.fsm.lock().await.snapshot.current_track.is_none();
-                if queue_empty {
-                    if let Err(err) = self.audio.stop().await {
-                        log::debug!("non-fatal error: {err}");
-                    }
+                if queue_empty && let Err(err) = self.audio.stop().await {
+                    log::debug!("non-fatal error: {err}");
                 }
                 return Ok(());
             }
@@ -532,10 +530,10 @@ impl PlaybackController {
                 return Ok(());
             }
 
-            if resume_ms > 0 {
-                if let Err(err) = self.audio.seek_ms(resume_ms).await {
-                    log::debug!("non-fatal error: {err}");
-                }
+            if resume_ms > 0
+                && let Err(err) = self.audio.seek_ms(resume_ms).await
+            {
+                log::debug!("non-fatal error: {err}");
             }
 
             self.audio.update_now_playing(meta, true, resume_ms).await;
@@ -763,15 +761,14 @@ impl PlaybackController {
             .filter(|a| !a.is_empty() && a != "unknown artist")
             .collect();
 
-        if distinct_artists.len() < 4 || tracks.len() < 10 {
-            if let Some(secondary_seed) = tracks
+        if (distinct_artists.len() < 4 || tracks.len() < 10)
+            && let Some(secondary_seed) = tracks
                 .iter()
                 .find(|t| t.id != seed_video_id)
                 .map(|t| t.id.clone())
-                && let Ok(more) = self.provider.autoplay_next(&secondary_seed).await
-            {
-                tracks.extend(more);
-            }
+            && let Ok(more) = self.provider.autoplay_next(&secondary_seed).await
+        {
+            tracks.extend(more);
         }
         Ok(tracks)
     }
@@ -951,10 +948,10 @@ impl PlaybackController {
                         if let Err(err) = fsm.snapshot.state.transition(PlayerState::Buffering) {
                             log::debug!("non-fatal error: {err}");
                         }
-                    } else if fsm.snapshot.state == PlayerState::Buffering {
-                        if let Err(err) = fsm.snapshot.state.transition(PlayerState::Playing) {
-                            log::debug!("non-fatal error: {err}");
-                        }
+                    } else if fsm.snapshot.state == PlayerState::Buffering
+                        && let Err(err) = fsm.snapshot.state.transition(PlayerState::Playing)
+                    {
+                        log::debug!("non-fatal error: {err}");
                     }
                     self.publish_and_persist(&fsm);
                 }

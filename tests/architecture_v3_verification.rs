@@ -616,10 +616,12 @@ fn arch3_lock_free_spsc_and_modular_pcm_dsp_pipeline() {
     assert!(!blended.is_empty());
 
     // Composed DspPipeline integrates DspConfig + ReplayGain + EQ cleanly
-    let mut cfg = DspConfig::default();
-    cfg.eq_preset = EqPreset::Vocal;
-    cfg.eq_gains_db = EqPreset::Vocal.gains_db();
-    cfg.crossfade_ms = 2_000;
+    let cfg = DspConfig {
+        eq_preset: EqPreset::Vocal,
+        eq_gains_db: EqPreset::Vocal.gains_db(),
+        crossfade_ms: 2_000,
+        ..DspConfig::default()
+    };
     let mut pipe = DspPipeline::new(48_000, 2, &cfg);
     pipe.set_track_loudness_db(Some(3.0));
     let mut pcm = [0.5f32; 128];

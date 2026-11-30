@@ -1472,7 +1472,7 @@ impl AndroidDspHandle {
         };
 
         if is_float {
-            if input.len() % 4 != 0 {
+            if !input.len().is_multiple_of(4) {
                 output[..input.len()].copy_from_slice(input);
                 return true;
             }
@@ -1480,7 +1480,7 @@ impl AndroidDspHandle {
             scratch.clear();
             let additional = samples.saturating_sub(scratch.capacity());
             scratch.reserve(additional);
-            for chunk in input.chunks_exact(4) {
+            for chunk in input.as_chunks::<4>().0 {
                 scratch.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
             }
             let keep = pipeline.process_interleaved(&mut scratch[..samples]);
@@ -1493,7 +1493,7 @@ impl AndroidDspHandle {
             }
             keep
         } else {
-            if input.len() % 2 != 0 {
+            if !input.len().is_multiple_of(2) {
                 output[..input.len()].copy_from_slice(input);
                 return true;
             }
@@ -1501,7 +1501,7 @@ impl AndroidDspHandle {
             scratch.clear();
             let additional = samples.saturating_sub(scratch.capacity());
             scratch.reserve(additional);
-            for chunk in input.chunks_exact(2) {
+            for chunk in input.as_chunks::<2>().0 {
                 let s = i16::from_le_bytes([chunk[0], chunk[1]]);
                 scratch.push(s as f32 / 32768.0);
             }

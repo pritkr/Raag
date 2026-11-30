@@ -945,10 +945,10 @@ fn merge_local_history_and_cache(snap: &mut LibrarySnapshot, cache: &dyn CacheSt
             }
         }
     }
-    if let Ok(json) = serde_json::to_string(snap) {
-        if let Err(err) = cache.put_metadata(LIBRARY_SNAPSHOT_METADATA_KEY, &json, 300, now) {
-            log::debug!("library snapshot cache write failed: {err}");
-        }
+    if let Ok(json) = serde_json::to_string(snap)
+        && let Err(err) = cache.put_metadata(LIBRARY_SNAPSHOT_METADATA_KEY, &json, 300, now)
+    {
+        log::debug!("library snapshot cache write failed: {err}");
     }
 }
 

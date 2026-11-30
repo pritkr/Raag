@@ -72,7 +72,7 @@ pub fn lyrics_screen() -> impl IntoElement {
     let last_scrolled_line = Rc::new(Cell::new(None::<usize>));
     let last_prog_scroll_ms = Rc::new(Cell::new(0u64));
 
-    let list_ref_eff = list_ref.clone();
+    let list_ref_eff = list_ref;
     let last_line_eff = last_scrolled_line.clone();
     let last_prog_eff = last_prog_scroll_ms.clone();
     effect(move || {
@@ -361,7 +361,7 @@ pub fn lyrics_screen() -> impl IntoElement {
                             && matches!(scroll_mode.get(), LyricsScrollMode::UserBrowsing { .. })
                     },
                     move || {
-                        let list_sync = list_ref.clone();
+                        let list_sync = list_ref;
                         let last_prog_sync = last_prog_scroll_ms.clone();
                         view().w_full().items_center().pt_1().child(
                             button()
