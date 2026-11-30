@@ -20,14 +20,12 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  rust-check-and-test:
-    name: Rust Check & Test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
+  # Formatting and lints are the cheapest signal, so they get their own runner
+  # and run concurrently with the test matrix instead of in front of it.
+  lint:
+    name: Lint (fmt + clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -37,8 +35,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install Linux GTK4, OpenSSL & ALSA deps (Ubuntu)
-        if: runner.os == 'Linux'
+      - name: Install Linux GTK4, OpenSSL & ALSA deps
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libasound2-dev libgtk-4-dev
@@ -51,6 +48,27 @@ jobs:
       - name: Cargo clippy workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+  rust-check-and-test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux GTK4, OpenSSL & ALSA deps (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libasound2-dev libgtk-4-dev
+
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
         with:
@@ -61,8 +79,8 @@ jobs:
       - name: Cargo test workspace
         run: cargo nextest run --workspace
 
-      # Booting the app once is enough; the second OS adds ~70s of link time
-      # for no new signal.
+      # nextest builds the `test` profile; using the same profile here reuses
+      # those rlibs instead of recompiling the whole graph in `dev`.
       - name: Self-check smoke run
         if: runner.os == 'Linux'
-        run: cargo run --bin resonance -- --self-check
+        run: cargo run --profile test --bin resonance -- --self-check
