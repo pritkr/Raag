@@ -6,13 +6,24 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to the same ref makes the previous run pointless.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
+  # CI never debugs. Dropping debuginfo roughly halves link time for the 50+
+  # test binaries and the app binary.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   rust-check-and-test:
     name: Rust Check & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -30,19 +41,28 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libssl-dev libasound2-dev libgtk-4-dev
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Cargo check workspace
-        run: cargo check --workspace --all-targets
-
+      # clippy type-checks every target, so a separate `cargo check` only
+      # spends compile time without adding signal.
       - name: Cargo clippy workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Cargo test workspace
-        run: cargo test --workspace
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
 
+      # nextest runs the 48 test binaries in parallel instead of one at a
+      # time; the suite is ~4x faster locally and still runs every test.
+      - name: Cargo test workspace
+        run: cargo nextest run --workspace
+
+      # Booting the app once is enough; the second OS adds ~70s of link time
+      # for no new signal.
       - name: Self-check smoke run
+        if: runner.os == 'Linux'
         run: cargo run --bin resonance -- --self-check

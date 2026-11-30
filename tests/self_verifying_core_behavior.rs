@@ -1983,9 +1983,12 @@ fn workspace_lints_ci_and_offline_test_defaults_are_self_enforced() {
     // CI enforces cargo clippy --workspace --all-targets -- -D warnings
     let ci = fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
     assert!(ci.contains("cargo clippy --workspace --all-targets -- -D warnings"));
-    assert!(ci.contains("cargo test --workspace"));
+    assert!(
+        ci.contains("cargo nextest run --workspace") || ci.contains("cargo test --workspace"),
+        "CI must run the whole workspace test suite"
+    );
 
-    // Every test in live_smoke.rs must be #[ignore]d so `cargo test --workspace` makes 0 live calls
+    // Every test in live_smoke.rs must be #[ignore]d so the CI suite makes 0 live calls
     let live_smoke = fs::read_to_string(root.join("tests/live_smoke.rs")).unwrap();
     let test_attrs = live_smoke
         .lines()
