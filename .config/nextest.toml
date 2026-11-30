@@ -1,0 +1,7 @@
+# Wall-clock budget tests measure how long a single request takes. Running
+# them alongside the other 277 tests on a 3-core macOS runner adds hundreds of
+# milliseconds of scheduler delay and fails budgets that pass in isolation, so
+# these get the machine to themselves.
+[[profile.default.overrides]]
+filter = 'test(/phase4_performance_budget|replays_offline_under_50ms|memoizes_n_and_sig/)'
+threads-required = "num-cpus"
