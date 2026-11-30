@@ -19,7 +19,7 @@ Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resona
 
 ## Core Commands & Skills
 - Check / Fmt: `cargo fmt --all -- --check` | `cargo check --workspace --all-targets` | `nsh check`
-- Test: `cargo test --workspace` | `nsh test` | `bun run lint` | `bunx tsx --test src/previewState.test.ts`
+- Test: `cargo test --workspace` | `nsh test` | `bun run lint` | `bun test src/previewState.test.ts`
 - Smoke / Tools: `cargo run --bin resonance -- --self-check` | `--fixture` | `cargo run --bin client_probe` | `cargo run --bin sign_config -- --help` | `cargo run -p resonance-room-relay`
 - Build / Preview: `nsh build` | `nsh run` | `cargo build --bin nsh_preview && bun run dev`
 - Cargo features: default `provider-ytmapi`, `provider-rustypipe`, `lan-casting`; optional `desktop-native` (`desktop-keyring` + `desktop-mpris`).
