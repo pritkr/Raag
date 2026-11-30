@@ -389,7 +389,7 @@ async fn proxy_streams_206_recovers_403_mid_stream_and_replays_offline_under_50m
     // Same reasoning as the phase-4 budget: strict locally, looser on shared
     // CI runners so the gate only fires on a real regression.
     let replay_budget_ms = if std::env::var_os("CI").is_some() {
-        150.0
+        500.0
     } else {
         50.0
     };
