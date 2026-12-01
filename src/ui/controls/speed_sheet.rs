@@ -9,20 +9,16 @@ use crate::store;
 use crate::ui::controls::primitives::setting_switch;
 use crate::ui::controls::sheets::{modal_panel_container, modal_sheet_backdrop};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, glass_hairline, motion, pill_glass_hover, pill_glass_surface,
-    radius_card, radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, glass_hairline, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_pill,
 };
 
 fn speed_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    crate::ui::controls::ui_press_ms()
 }
 
 fn speed_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    crate::ui::controls::ui_press_scale()
 }
 
 pub fn quantize_speed(speed: f32) -> f32 {
@@ -136,7 +132,7 @@ pub fn speed_sheet() -> impl IntoElement {
                             .bg(pill_glass_surface)
                             .child(
                                 button()
-                                    .accessibility_label("Decrease Speed")
+                                    .accessibility_label("−0.05 — Decrease speed")
                                     .w(px(MOBILE_MIN_TOUCH_TARGET))
                                     .h(px(MOBILE_MIN_TOUCH_TARGET))
                                     .items_center()
@@ -175,7 +171,7 @@ pub fn speed_sheet() -> impl IntoElement {
                             )
                             .child(
                                 button()
-                                    .accessibility_label("Increase Speed")
+                                    .accessibility_label("+0.05 — Increase speed")
                                     .w(px(MOBILE_MIN_TOUCH_TARGET))
                                     .h(px(MOBILE_MIN_TOUCH_TARGET))
                                     .items_center()
@@ -251,7 +247,7 @@ pub fn speed_sheet() -> impl IntoElement {
                             )
                             .child(
                                 button()
-                                    .accessibility_label("Close Playback Speed")
+                                    .accessibility_label("Done — Close playback speed")
                                     .on_press(close_speed_sheet)
                                     .min_h(px(MOBILE_MIN_TOUCH_TARGET))
                                     .px_4()

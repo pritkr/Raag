@@ -20,7 +20,7 @@ use crate::ui::controls::{
     set_text_input_focused, status_card, track_row_view,
 };
 use crate::ui::icons::{IconKind, icon, liked_music_tile_svg};
-use crate::ui::text_format::{format_recoverable_error, pluralize};
+use crate::ui::text_format::{format_recoverable_error, pluralize, quote_term};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, color_hero_pill_bg, color_hero_pill_fg, frosted_settings_card,
     glass_hairline, is_desktop_layout, is_narrow_viewport, pill_glass_hover, pill_glass_surface,
@@ -384,14 +384,15 @@ fn render_downloads_view(query: &str, sort_asc: bool, current_id: Option<String>
                                         })
                                         .child(
                                             button()
-                                                .accessibility_label("Delete download")
+                                                .accessibility_label("Remove download")
                                                 .on_press(move || {
                                                     let vid = vid_delete.clone();
                                                     let title = title_delete.clone();
                                                     confirm_destructive(
                                                         "Delete offline download?",
                                                         format!(
-                                                            "Remove \"{title}\" from offline storage?"
+                                                            "Remove {} from offline storage?",
+                                                            quote_term(&title)
                                                         ),
                                                         "Remove",
                                                         move || store::delete_download(&vid),
@@ -449,44 +450,66 @@ fn render_playlists_view(
         .child(when(
             move || show_create_form.get(),
             move || {
+                let form_err = signal(Option::<&'static str>::None);
                 view()
                     .p_3()
+                    .gap_2()
                     .rounded(radius_card)
                     .bg(frosted_settings_card)
                     .border_1()
                     .border_color(glass_hairline)
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
                     .child(
-                        input()
-                            .test_id("library-new-playlist-input")
-                            .flex_1()
-                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                            .px_3p5()
-                            .rounded(radius_pill)
-                            .bg(pill_glass_surface)
-                            .border_1()
-                            .border_color(move || theme().input)
-                            .focus(|s| s.border_color(move || theme().ring))
-                            .text_sm()
-                            .text_color(move || theme().foreground)
-                            .placeholder("New playlist title…")
-                            .placeholder_color(|| color(theme().muted_foreground))
-                            .caret_color(|| color(theme().primary))
-                            .value(move || new_pl_title.get())
-                            .on_focus(|| set_text_input_focused(true))
-                            .on_blur(|| set_text_input_focused(false))
-                            .on_change(move |v: &str| new_pl_title.set(v.to_owned())),
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                input()
+                                    .test_id("library-new-playlist-input")
+                                    .accessibility_label("New playlist title")
+                                    .flex_1()
+                                    .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .px_3p5()
+                                    .rounded(radius_pill)
+                                    .bg(pill_glass_surface)
+                                    .border_1()
+                                    .border_color(move || theme().input)
+                                    .focus(|s| s.border_color(move || theme().ring))
+                                    .text_sm()
+                                    .text_color(move || theme().foreground)
+                                    .placeholder("New playlist title…")
+                                    .placeholder_color(|| color(theme().muted_foreground))
+                                    .caret_color(|| color(theme().primary))
+                                    .value(move || new_pl_title.get())
+                                    .on_focus(|| set_text_input_focused(true))
+                                    .on_blur(|| set_text_input_focused(false))
+                                    .on_change(move |v: &str| {
+                                        new_pl_title.set(v.to_owned());
+                                        if form_err.get_untracked().is_some() {
+                                            form_err.set(None);
+                                        }
+                                    }),
+                            )
+                            .child(hero_pill_button("Create", Some(IconKind::Plus), move || {
+                                let draft = new_pl_title.get_untracked();
+                                if draft.trim().is_empty() {
+                                    form_err.set(Some("Enter a playlist name."));
+                                } else {
+                                    form_err.set(None);
+                                    store::create_playlist(&draft, "Private");
+                                    new_pl_title.set(String::new());
+                                    show_create_form.set(false);
+                                }
+                            })),
                     )
-                    .child(hero_pill_button("Create", Some(IconKind::Plus), move || {
-                        let draft = new_pl_title.get_untracked();
-                        if !draft.trim().is_empty() {
-                            store::create_playlist(&draft, "Private");
-                            new_pl_title.set(String::new());
-                            show_create_form.set(false);
-                        }
-                    }))
+                    .child(when(
+                        move || form_err.get().is_some(),
+                        move || {
+                            text(form_err.get().unwrap_or_default())
+                                .text_xs()
+                                .text_color(move || theme().destructive)
+                        },
+                    ))
             },
         ))
         .when(playlists.is_empty(), |v| {
@@ -586,9 +609,10 @@ fn render_playlists_view(
                                         confirm_destructive(
                                             "Delete playlist?",
                                             format!(
-                                                "Permanently delete \"{title}\"? This cannot be undone."
+                                                "Permanently delete {}? This cannot be undone.",
+                                                quote_term(&title)
                                             ),
-                                            "Delete",
+                                            "Delete playlist",
                                             move || store::delete_playlist(id),
                                         );
                                     })),
@@ -702,9 +726,10 @@ fn render_playlists_view(
                                         confirm_destructive(
                                             "Delete playlist?",
                                             format!(
-                                                "Permanently delete \"{title}\"? This cannot be undone."
+                                                "Permanently delete {}? This cannot be undone.",
+                                                quote_term(&title)
                                             ),
-                                            "Delete",
+                                            "Delete playlist",
                                             move || store::delete_playlist(id),
                                         );
                                     })

@@ -12,7 +12,7 @@ use crate::ui::controls::sleep_timer_sheet::{close_sleep_timer_sheet, is_sleep_t
 use crate::ui::controls::speed_sheet::{close_speed_sheet, is_speed_sheet_open};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, frosted_bar_surface, glass_hairline, pill_glass_hover,
+    MOBILE_MIN_TOUCH_TARGET, frosted_bar_surface, glass_hairline, motion, pill_glass_hover,
     sidebar_active_surface,
 };
 
@@ -41,21 +41,33 @@ pub fn last_interaction_was_keyboard() -> bool {
     LAST_INPUT_WAS_KEYBOARD.load(Ordering::SeqCst)
 }
 
-fn nav_transition_ms() -> f32 {
-    crate::ui::tokens::motion::effective_duration_ms(
-        crate::ui::tokens::motion::PRESS_MS,
+/// Shared pointer-press transition duration (0ms under reduced motion or keyboard navigation).
+pub fn ui_press_ms() -> f32 {
+    motion::effective_duration_ms(
+        motion::PRESS_MS,
         store::reduced_motion(),
         last_interaction_was_keyboard(),
     )
 }
 
-fn nav_press_scale() -> f32 {
-    if store::reduced_motion() {
+/// Shared tactile active press scale (`0.97`, or `1.0` under reduced motion / keyboard navigation).
+pub fn ui_press_scale() -> f32 {
+    if store::reduced_motion() || last_interaction_was_keyboard() {
         1.0
     } else {
-        crate::ui::tokens::motion::PRESS_SCALE
+        motion::PRESS_SCALE
     }
 }
+
+/// Shared desktop sidebar collapse/expand duration (200ms on pointer, 0ms on keyboard/reduced motion).
+pub fn ui_sidebar_ms() -> f32 {
+    motion::effective_duration_ms(
+        motion::SIDEBAR_MS,
+        store::reduced_motion(),
+        last_interaction_was_keyboard(),
+    )
+}
+
 
 /// Accessible navigation pill button (>= 48dp touch height).
 pub fn nav_pill_button(
@@ -83,11 +95,8 @@ pub fn nav_pill_button(
                 theme().background
             }
         })
-        .transition()
-        .duration(nav_transition_ms)
-        .ease_out()
         .hover(|s| s.bg(pill_glass_hover))
-        .active(|s| s.scale(nav_press_scale).opacity(0.84))
+        .active(|s| s.opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .child(icon(kind, 18.0, move || {
             if active() {
@@ -164,6 +173,58 @@ pub fn desktop_responsive_shell_helpers() -> (bool, u32) {
         crate::ui::tokens::grid_columns(),
     )
 }
+
+/// Grouped keyboard shortcut documentation backed directly by [`dispatch_global_shortcut`].
+pub struct ShortcutGroup {
+    pub title: &'static str,
+    pub items: &'static [(&'static str, &'static str)],
+}
+
+/// Platform-appropriate search shortcut badge (`⌘K` on macOS, `Ctrl+K` on Linux/other desktops).
+pub const fn search_shortcut_badge() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘K"
+    } else {
+        "Ctrl+K"
+    }
+}
+
+/// Platform-appropriate search shortcut legend (`⌘K / /` on macOS, `Ctrl+K / /` on Linux/other desktops).
+const SEARCH_SHORTCUT_LEGEND: &str = if cfg!(target_os = "macos") {
+    "⌘K / /"
+} else {
+    "Ctrl+K / /"
+};
+
+/// Single source of truth for in-app keyboard shortcut documentation (Popover & Settings),
+/// matching every binding handled by [`dispatch_global_shortcut`].
+pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
+    ShortcutGroup {
+        title: "Playback",
+        items: &[
+            ("Space", "Play / Pause"),
+            ("← / →", "Seek ±5 seconds"),
+            ("Shift + ← / →", "Seek ±15 seconds"),
+            ("N / P", "Next / Previous track"),
+            ("S / R", "Shuffle / Repeat"),
+        ],
+    },
+    ShortcutGroup {
+        title: "Audio & Library",
+        items: &[
+            ("↑ / ↓", "Volume up / down"),
+            ("M", "Mute / Unmute"),
+            ("L", "Like current track"),
+        ],
+    },
+    ShortcutGroup {
+        title: "Navigation",
+        items: &[
+            (SEARCH_SHORTCUT_LEGEND, "Focus search"),
+            ("Esc", "Close active overlay"),
+        ],
+    },
+];
 
 /// Returns `true` if `key` is a recognized global shortcut and is allowed under `input_focused`.
 pub fn is_shortcut_allowed(key: &str, input_focused: bool) -> bool {

@@ -7,6 +7,7 @@ use resonance_core::offline::{CollectionOfflineProgress, QUOTA_PRESETS_BYTES};
 
 use crate::ui::controls::primitives::setting_switch;
 use crate::ui::icons::{IconKind, icon};
+use crate::ui::text_format::quote_term;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, color_player_accent, color_sponsor_badge, glass_hairline,
     is_desktop_layout, pill_glass_hover, pill_glass_surface, radius_card, radius_pill,
@@ -42,7 +43,8 @@ pub fn collection_pin_button(
                     let answer = alert_dialog()
                         .title("Remove offline downloads?")
                         .description(format!(
-                            "Remove \"{t}\" from offline storage? Tracks used by other playlists will be kept."
+                            "Remove {} from offline storage? Tracks used by other playlists will be kept.",
+                            quote_term(&t)
                         ))
                         .cancel("cancel", "Keep")
                         .destructive("remove", "Remove")

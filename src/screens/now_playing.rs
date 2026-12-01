@@ -18,31 +18,28 @@ use resonance_contract::{DownloadStatus, LyricSyncKind, RepeatMode, format_durat
 use crate::screens::lyrics::{LyricsScrollMode, update_lyrics_scroll_mode};
 use crate::store::{self, AppTab, NowPlayingTab};
 use crate::ui::controls::{
-    active_state_dot, animated_like_heart, animated_play_pause_icon, artwork_box,
-    open_sleep_timer_sheet, open_speed_sheet, secondary_button, seek_slider,
-    setting_switch, sleep_timer_badge_label, speed_badge_label, status_card, svg_icon_button,
-    volume_slider,
+    active_state_dot, artwork_box, confirm_destructive, last_interaction_was_keyboard,
+    mark_pointer_interaction, open_sleep_timer_sheet, open_speed_sheet, secondary_button,
+    seek_slider, setting_switch, sleep_timer_badge_label, speed_badge_label, status_card,
+    svg_icon_button, ui_press_ms, ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, reactive_icon};
+use crate::ui::text_format::quote_term;
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, ambient_accent_color, color_control, color_control_fg, color_liked,
-    color_lyric_active, color_lyric_inactive, color_on_cover, color_player_accent,
-    color_sponsor_badge, color_status_ok, cover_gradient_pair, frosted_card_surface,
-    glass_hairline, glass_specular_hairline, is_desktop_layout, is_narrow_viewport, motion,
-    pill_glass_hover, pill_glass_surface, radius_card, radius_panel, radius_pill, radius_tab_inner,
-    sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, ambient_accent_color, artwork_outline, color_control,
+    color_control_fg, color_liked, color_lyric_active, color_lyric_inactive, color_on_cover,
+    color_player_accent, color_sponsor_badge, color_status_ok, cover_gradient_pair,
+    frosted_card_surface, glass_hairline, glass_specular_hairline, is_desktop_layout,
+    is_narrow_viewport, motion, pill_glass_hover, pill_glass_surface, radius_card, radius_panel,
+    radius_pill, radius_tab_inner, sidebar_active_surface,
 };
 
 fn np_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    ui_press_ms()
 }
 
 fn np_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    ui_press_scale()
 }
 
 pub fn now_playing_screen() -> impl IntoElement {
@@ -271,89 +268,20 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
             .is_some()
     };
 
-    let init_playing = store::player_snapshot().state.is_playing();
-    let init_reduced = store::reduced_motion();
-    let art_scale = animated_value(if init_playing || init_reduced { 1.0 } else { 0.90 });
-    let art_offset_x = animated_value(0.0_f32);
-    let art_opacity = animated_value(1.0_f32);
-    let halo_opacity = animated_value(if init_playing { 0.56 } else { 0.22 });
-    let halo_scale = animated_value(if init_playing || init_reduced { 1.04 } else { 0.94 });
-
-    let last_track_id = Rc::new(std::cell::RefCell::new(
-        store::player_snapshot().current_track.map(|t| t.id),
-    ));
-    let last_queue_idx = Rc::new(Cell::new(store::player_snapshot().queue.current_index));
-
-    let art_scale_eff = art_scale.clone();
-    let art_x_eff = art_offset_x.clone();
-    let art_op_eff = art_opacity.clone();
-    let halo_op_eff = halo_opacity.clone();
-    let halo_sc_eff = halo_scale.clone();
-    effect(move || {
-        let snap = store::player_snapshot();
-        let playing = snap.state.is_playing();
-        let reduced = store::reduced_motion();
-        let target_art = if playing || reduced { 1.0 } else { 0.90 };
-        let target_halo_op = if playing { 0.56 } else { 0.22 };
-        let target_halo_sc = if playing || reduced { 1.04 } else { 0.94 };
-
-        let cur_id = snap.current_track.as_ref().map(|t| t.id.clone());
-        let cur_idx = snap.queue.current_index;
-        let track_changed = *last_track_id.borrow() != cur_id;
-        if track_changed {
-            let prev_idx = last_queue_idx.get();
-            *last_track_id.borrow_mut() = cur_id;
-            last_queue_idx.set(cur_idx);
-            if reduced {
-                art_x_eff.set(0.0);
-                art_op_eff.set(1.0);
-            } else {
-                let slide_dir = match (prev_idx, cur_idx) {
-                    (Some(prev), Some(next)) if next < prev => -24.0_f32,
-                    _ => 24.0_f32,
-                };
-                art_x_eff.set(slide_dir);
-                art_op_eff.set(0.55);
-                let skip_spring = Spring {
-                    stiffness: 320.0,
-                    damping: 30.0,
-                    ..Spring::default()
-                };
-                art_x_eff.spring(0.0, skip_spring);
-                art_op_eff.timing(1.0, 240.0, Easing::EaseOut);
-            }
-        }
-
-        if reduced {
-            art_scale_eff.set(target_art);
-            halo_op_eff.set(target_halo_op);
-            halo_sc_eff.set(target_halo_sc);
-        } else {
-            let breath_spring = Spring {
-                stiffness: 280.0,
-                damping: 24.0,
-                ..Spring::default()
-            };
-            art_scale_eff.spring(target_art, breath_spring);
-            halo_sc_eff.spring(target_halo_sc, breath_spring);
-            halo_op_eff.timing(target_halo_op, 280.0, Easing::EaseOut);
-        }
-    });
-
     view()
         .relative()
         .p_1()
         .items_center()
         .justify_center()
+        // Soft non-blurred ambient rim glow (avoids an expensive live 18px Gaussian pass over the shader)
         .child(
             view()
                 .absolute()
-                .inset_1()
+                .inset_0()
                 .rounded(radius_panel)
                 .bg(move || ambient_accent_color(store::active_ambient_palette()))
-                .blur(px(motion::GLASS_BLUR_OVERLAY))
-                .bind_opacity(&halo_opacity)
-                .bind_scale(&halo_scale)
+                .shadow_2xl()
+                .opacity(0.24)
                 .pointer_events(PointerEvents::None)
                 .accessibility_elements_hidden(true),
         )
@@ -365,9 +293,6 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
                 .h(px(size_px))
                 .rounded(radius_card)
                 .shadow_xl()
-                .bind_scale(&art_scale)
-                .bind_translate_x(&art_offset_x)
-                .bind_opacity(&art_opacity)
                 .bg_linear_to_br()
                 .gradient_from(move || {
                     let seed = store::player_snapshot()
@@ -396,7 +321,7 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
                     cover_gradient_pair(&seed).1
                 })
                 .border_1()
-                .border_color(glass_hairline)
+                .border_color(artwork_outline)
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
@@ -570,12 +495,14 @@ fn track_info_and_actions() -> impl IntoElement {
                                     DownloadStatus::Completed => {
                                         let id = rec.video_id.clone();
                                         let title = track.title.clone();
-                                        let undo_track = track.clone();
-                                        store::delete_download(&id);
-                                        store::set_status_banner_with_action(
-                                            format!("Removed “{title}” from Downloads"),
-                                            "Undo",
-                                            move || store::enqueue_download(undo_track.clone()),
+                                        confirm_destructive(
+                                            "Remove offline download?",
+                                            format!(
+                                                "Remove {} from offline downloads on this device?",
+                                                quote_term(&title)
+                                            ),
+                                            "Remove Download",
+                                            move || store::delete_download(&id),
                                         );
                                     }
                                 },
@@ -655,13 +582,47 @@ fn track_info_and_actions() -> impl IntoElement {
                         .hover(|s| s.bg(pill_glass_hover))
                         .active(|s| s.scale(np_press_scale).opacity(0.84))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                        .test_id("np-like-btn")
+                        .on_press_down(mark_pointer_interaction)
                         .on_press(store::toggle_like_current)
-                        .child(animated_like_heart(
-                            is_liked,
-                            18.0,
-                            color_liked,
-                            move || theme().foreground,
-                        )),
+                        .child(
+                            view()
+                                .items_center()
+                                .justify_center()
+                                .transition()
+                                .duration(|| {
+                                    motion::effective_duration_ms(
+                                        motion::ICON_FEEDBACK_MS,
+                                        store::reduced_motion(),
+                                        last_interaction_was_keyboard(),
+                                    )
+                                })
+                                .ease_out()
+                                .scale(move || {
+                                    if is_liked() && !store::reduced_motion() {
+                                        1.08
+                                    } else {
+                                        1.0
+                                    }
+                                })
+                                .child(reactive_icon(
+                                    move || {
+                                        if is_liked() {
+                                            IconKind::HeartFilled
+                                        } else {
+                                            IconKind::Heart
+                                        }
+                                    },
+                                    18.0,
+                                    move || {
+                                        if is_liked() {
+                                            color_liked()
+                                        } else {
+                                            theme().foreground
+                                        }
+                                    },
+                                )),
+                        ),
                 )
                 .child(
                     button()
@@ -801,7 +762,13 @@ fn transport_bar() -> impl IntoElement {
         .child(
             button()
                 .selected(is_shuffle)
-                .accessibility_label("Toggle Shuffle")
+                .accessibility_label(move || {
+                    Some(SharedString::from(if is_shuffle() {
+                        "Shuffle (On)"
+                    } else {
+                        "Shuffle"
+                    }))
+                })
                 .w(px(MOBILE_MIN_TOUCH_TARGET))
                 .h(px(MOBILE_MIN_TOUCH_TARGET))
                 .flex_col()
@@ -837,7 +804,9 @@ fn transport_bar() -> impl IntoElement {
         ))
         .child(
             button()
-                .accessibility_label("Play or Pause")
+                .accessibility_label(move || {
+                    Some(SharedString::from(if is_playing() { "Pause" } else { "Play" }))
+                })
                 .w(px(56.0))
                 .h(px(56.0))
                 .items_center()
@@ -851,8 +820,30 @@ fn transport_bar() -> impl IntoElement {
                 .hover(|s| s.opacity(0.92))
                 .active(|s| s.scale(np_press_scale).opacity(0.86))
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .test_id("np-play-btn")
+                .on_press_down(mark_pointer_interaction)
                 .on_press(store::toggle_play_pause)
-                .child(animated_play_pause_icon(is_playing, 22.0, color_control_fg)),
+                .child(
+                    view()
+                        .items_center()
+                        .justify_center()
+                        .transition()
+                        .duration(|| {
+                            motion::crossfade_ms(motion::ICON_FEEDBACK_MS, store::reduced_motion())
+                        })
+                        .ease_out()
+                        .child(reactive_icon(
+                            move || {
+                                if is_playing() {
+                                    IconKind::Pause
+                                } else {
+                                    IconKind::Play
+                                }
+                            },
+                            22.0,
+                            color_control_fg,
+                        )),
+                ),
         )
         .child(svg_icon_button(
             IconKind::SkipForward,
@@ -866,7 +857,15 @@ fn transport_bar() -> impl IntoElement {
         .child(
             button()
                 .selected(|| store::player_snapshot().queue.repeat != RepeatMode::None)
-                .accessibility_label("Cycle Repeat Mode")
+                .accessibility_label(move || {
+                    Some(SharedString::from(
+                        match store::player_snapshot().queue.repeat {
+                            RepeatMode::None => "Repeat Mode",
+                            RepeatMode::All => "Repeat Mode (All)",
+                            RepeatMode::One => "Repeat Mode (One)",
+                        },
+                    ))
+                })
                 .w(px(MOBILE_MIN_TOUCH_TARGET))
                 .h(px(MOBILE_MIN_TOUCH_TARGET))
                 .flex_col()
@@ -956,7 +955,13 @@ fn volume_strip(desktop: bool) -> impl IntoElement {
                 .gap_2()
                 .child(
                     button()
-                        .accessibility_label("Toggle Mute")
+                        .accessibility_label(move || {
+                            Some(SharedString::from(if is_muted() {
+                                "Unmute"
+                            } else {
+                                "Mute"
+                            }))
+                        })
                         .w(px(btn_box))
                         .h(px(btn_box))
                         .items_center()
@@ -1563,6 +1568,14 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                                 .px_2()
                                                 .py(py_pad)
                                                 .rounded(radius_card)
+                                                .transition()
+                                                .duration(|| {
+                                                    motion::crossfade_ms(
+                                                        motion::LYRIC_MS,
+                                                        store::reduced_motion(),
+                                                    )
+                                                })
+                                                .ease_out()
                                                 .hover(|s| s.bg(pill_glass_surface))
                                                 .focus_visible(|s| {
                                                     s.outline(px(2.0))
@@ -1593,6 +1606,14 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                             .py(py_pad)
                                             .rounded(radius_card)
                                             .opacity(inactive_opacity)
+                                            .transition()
+                                            .duration(|| {
+                                                motion::crossfade_ms(
+                                                    motion::LYRIC_MS,
+                                                    store::reduced_motion(),
+                                                )
+                                            })
+                                            .ease_out()
                                             .hover(|s| s.opacity(0.95).bg(pill_glass_surface))
                                             .active(|s| s.opacity(0.85))
                                             .focus_visible(|s| {
@@ -1754,7 +1775,9 @@ fn desktop_now_playing() -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .px_10()
-        .py_5()
+        .pb_5()
+        .when(cfg!(target_os = "macos"), |v| v.pt(px(44.0)))
+        .when(!cfg!(target_os = "macos"), |v| v.pt_5())
         .gap_4()
         .items_center()
         .child(

@@ -4,25 +4,20 @@
 use nsh_base::{alert_dialog, button, input, switch, theme};
 use nsh_core::prelude::*;
 
-use crate::store;
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, color_control, color_control_fg, color_destructive_foreground,
-    color_hero_pill_bg, color_hero_pill_fg, color_on_cover, color_player_accent,
-    cover_gradient_pair, glass_hairline, is_desktop_layout, motion, pill_glass_hover,
+    MOBILE_MIN_TOUCH_TARGET, artwork_outline, color_control, color_control_fg,
+    color_destructive_foreground, color_hero_pill_bg, color_hero_pill_fg, color_on_cover,
+    color_player_accent, cover_gradient_pair, glass_hairline, is_desktop_layout, pill_glass_hover,
     pill_glass_surface, radius_card, radius_pill,
 };
 
 fn press_duration_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    crate::ui::controls::ui_press_ms()
 }
 
 fn active_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    crate::ui::controls::ui_press_scale()
 }
 
 /// Primary filled action button with >=48dp height on mobile and tactile press feedback.
@@ -31,6 +26,7 @@ pub fn primary_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
         .px_5()
@@ -60,6 +56,7 @@ pub fn hero_pill_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .min_h(px(40.0))
         .style_when(
@@ -98,6 +95,7 @@ pub fn glass_pill_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .min_h(px(40.0))
         .style_when(
@@ -137,6 +135,7 @@ pub fn secondary_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
         .px_4()
@@ -167,6 +166,7 @@ pub fn destructive_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
         .px_4()
@@ -250,6 +250,7 @@ pub fn labeled_input(
         .child(
             input()
                 .test_id(test_id)
+                .accessibility_label(label)
                 .value(value)
                 .on_change(on_change)
                 .on_focus(|| crate::ui::controls::set_text_input_focused(true))
@@ -293,6 +294,7 @@ pub fn labeled_input_with_submit(
         .child(
             input()
                 .test_id(test_id)
+                .accessibility_label(label)
                 .value(value)
                 .on_change(on_change)
                 .on_submit(on_submit)
@@ -318,6 +320,7 @@ pub fn labeled_input_with_submit(
 /// Icon-backed Back navigation button (`IconKind::ChevronLeft` + `"Back"`, >=48dp touch target).
 pub fn back_button(on_press: impl Fn() + 'static) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .accessibility_label("Back")
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
@@ -365,6 +368,7 @@ pub fn mood_chip_with_icon(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .min_h(px(36.0))
         .style_when(
@@ -425,6 +429,7 @@ pub fn icon_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .accessibility_label(a11y_label)
         .w(px(MOBILE_MIN_TOUCH_TARGET))
@@ -465,6 +470,7 @@ pub fn svg_icon_button(
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     button()
+        .on_press_down(crate::ui::controls::mark_pointer_interaction)
         .on_press(on_press)
         .accessibility_label(a11y_label)
         .w(px(box_px))
@@ -505,7 +511,7 @@ pub fn artwork_box(
         .gradient_from(move || grad_from)
         .gradient_to(move || grad_to)
         .border_1()
-        .border_color(glass_hairline)
+        .border_color(artwork_outline)
         .items_center()
         .justify_center()
         .overflow_hidden()

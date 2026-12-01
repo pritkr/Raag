@@ -288,9 +288,35 @@ pub fn move_queue_item(from: usize, to: usize) {
 
 pub fn remove_queue_item(index: usize) {
     let live = !is_fixture_mode();
-    playback_signal().update(|p| p.remove_queue_item(index, live, proxy_stream_url));
+    let mut removed_track: Option<Track> = None;
+    playback_signal().update(|p| {
+        removed_track = p.player.queue.items.get(index).cloned();
+        p.remove_queue_item(index, live, proxy_stream_url);
+    });
     if live {
         live_engine::dispatch(EngineCommand::RemoveQueueItem(index));
+    }
+    if let Some(track) = removed_track {
+        let title = track.title.clone();
+        crate::store::set_status_banner_with_action(
+            format!(
+                "Removed {} from queue",
+                crate::ui::text_format::quote_term(&title)
+            ),
+            "Undo",
+            move || {
+                play_last(track.clone());
+                let last_idx = crate::store::queue_len().saturating_sub(1);
+                let target = index.min(last_idx);
+                if last_idx > target {
+                    move_queue_item(last_idx, target);
+                }
+                crate::store::set_status_banner(format!(
+                    "Restored {} to queue",
+                    crate::ui::text_format::quote_term(&title)
+                ));
+            },
+        );
     }
 }
 

@@ -7,14 +7,13 @@ use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 use resonance_contract::{CastDevice, CastProtocol, CastSessionState};
 
-use crate::store;
 use crate::ui::controls::primitives::{active_state_dot, secondary_button, svg_icon_button};
 use crate::ui::controls::sheets::modal_panel_container;
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::text_format::format_recoverable_error;
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, glass_hairline, motion, pill_glass_hover, pill_glass_surface,
-    radius_card, radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, glass_hairline, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_pill,
 };
 
 fn protocol_badge_label(protocol: CastProtocol) -> &'static str {
@@ -53,18 +52,10 @@ pub fn cast_button(connected: bool, on_press: impl Fn() + 'static) -> impl IntoE
             }
         })
         .transition()
-        .duration(|| motion::transition_ms(motion::PRESS_MS, store::reduced_motion()))
+        .duration(crate::ui::controls::ui_press_ms)
         .ease_out()
         .hover(|s| s.bg(pill_glass_hover))
-        .active(|s| {
-            s.scale(|| {
-                if store::reduced_motion() {
-                    1.0
-                } else {
-                    motion::PRESS_SCALE
-                }
-            })
-        })
+        .active(|s| s.scale(crate::ui::controls::ui_press_scale))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .child(icon(IconKind::Radio, 20.0, move || {
             if connected {
@@ -162,20 +153,10 @@ pub fn cast_picker_sheet(
                         .rounded(radius_card)
                         .bg(pill_glass_surface)
                         .transition()
-                        .duration(|| {
-                            motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
-                        })
+                        .duration(crate::ui::controls::ui_press_ms)
                         .ease_out()
                         .hover(|s| s.bg(pill_glass_hover))
-                        .active(|s| {
-                            s.scale(|| {
-                                if store::reduced_motion() {
-                                    1.0
-                                } else {
-                                    motion::PRESS_SCALE
-                                }
-                            })
-                        })
+                        .active(|s| s.scale(crate::ui::controls::ui_press_scale))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                         .flex_row()
                         .items_center()

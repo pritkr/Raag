@@ -32,8 +32,6 @@
 
   /* Motion & optical typography tokens */
   --font-raag-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "Segoe UI", Roboto, sans-serif;
-  --ease-ambient: cubic-bezier(0.22, 1, 0.36, 1);
-  --duration-ambient-fade: 680ms;
 }
 
 /* Mobile-native platform baseline */
@@ -90,7 +88,6 @@ body {
   padding-inline-start: calc(0.75rem + env(safe-area-inset-left, 0px));
   padding-inline-end: calc(0.75rem + env(safe-area-inset-right, 0px));
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
-  transition: background-image var(--duration-ambient-fade) var(--ease-ambient);
 }
 
 .nsh-scroll {
@@ -115,18 +112,33 @@ body {
   outline-offset: -1px;
 }
 
+.host-transition {
+  transition:
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.host-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
 .nsh-pressable {
   touch-action: manipulation;
   user-select: none;
-  transition-property: transform, opacity;
-  transition-duration: 100ms;
-  transition-timing-function: var(--ease-out);
+  transition:
+    transform 160ms var(--ease-out),
+    opacity 120ms var(--ease-out),
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out);
   -webkit-tap-highlight-color: transparent;
 }
 
 .nsh-pressable:active:not(:disabled) {
   transform: scale(0.97);
-  opacity: 0.86;
+  opacity: 0.88;
 }
 
 .nsh-pressable:focus-visible,
@@ -141,156 +153,225 @@ body {
   }
   .nsh-lyric-inactive:hover {
     opacity: 0.92;
-    transform: scale(1);
+  }
+  .host-btn-ghost:hover:not(:disabled) {
+    color: var(--host-fg);
+    background-color: var(--host-elevated-hover);
+  }
+  .host-btn-elevated:hover:not(:disabled) {
+    background-color: var(--host-elevated-hover);
+  }
+  .host-btn-primary:hover:not(:disabled) {
+    background-color: var(--host-primary-hover);
+  }
+}
+
+/* Smooth pointer collapse/expand for desktop sidebar */
+[data-testid="desktop-sidebar"] {
+  transition: width 200ms var(--ease-out);
+}
+
+/* Synced lyric active/inactive handoff (compositor-only, anchored left) */
+[data-testid^="np-lyric-active-"] {
+  transform-origin: left center;
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+}
+
+@starting-style {
+  [data-testid^="np-lyric-active-"] {
+    opacity: 0.62;
+    transform: scale(0.96);
   }
 }
 
 .nsh-lyric-inactive {
   opacity: 0.48;
-  transform: scale(0.99);
   transform-origin: left center;
-  transition: opacity 220ms var(--ease-out), transform 260ms var(--ease-out);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 
 .nsh-lyric-inactive:focus-visible {
   opacity: 0.96;
-  transform: scale(1);
 }
 
-/* Smooth ytm-rs moving blurred-glass ambient layers (compositor-only transform + opacity) */
+/* Tactile micro-feedback for Like heart & Play/Pause icon confirmation */
+.nsh-icon-morph,
+[data-testid="player-bar-like-btn"] img,
+[data-testid="np-like-btn"] img,
+[data-testid="player-bar-play-btn"] img,
+[data-testid="np-play-btn"] img {
+  transition: transform 140ms var(--ease-out), opacity 140ms var(--ease-out);
+  will-change: transform, opacity;
+}
+
+@starting-style {
+  .nsh-icon-morph {
+    opacity: 0.6;
+    transform: scale(0.86);
+  }
+}
+
+/* Smooth continuous orbital ambient cover-art drift (linear timing prevents waypoint braking/whipping) */
 @keyframes nsh-ambient-drift-a {
-  0%   { transform: translate3d(-18%, -14%, 0) scale(1.02) rotate(0deg); }
-  33%  { transform: translate3d(22%, -5%, 0)  scale(1.18) rotate(14deg); }
-  66%  { transform: translate3d(8%, 20%, 0)   scale(0.96) rotate(-10deg); }
-  100% { transform: translate3d(-18%, -14%, 0) scale(1.02) rotate(0deg); }
+  0%     { transform: translate3d(-16%, -12%, 0) scale(1.04) rotate(0deg); }
+  12.5%  { transform: translate3d(0%, -18%, 0)   scale(1.11) rotate(5deg); }
+  25%    { transform: translate3d(16%, -10%, 0)  scale(1.17) rotate(11deg); }
+  37.5%  { transform: translate3d(20%, 4%, 0)    scale(1.14) rotate(8deg); }
+  50%    { transform: translate3d(12%, 16%, 0)   scale(1.06) rotate(2deg); }
+  62.5%  { transform: translate3d(-4%, 18%, 0)   scale(0.98) rotate(-6deg); }
+  75%    { transform: translate3d(-18%, 8%, 0)   scale(0.97) rotate(-9deg); }
+  87.5%  { transform: translate3d(-20%, -4%, 0)  scale(1.00) rotate(-5deg); }
+  100%   { transform: translate3d(-16%, -12%, 0) scale(1.04) rotate(0deg); }
 }
 
 @keyframes nsh-ambient-drift-b {
-  0%   { transform: translate3d(20%, 16%, 0)   scale(1.10) rotate(0deg); }
-  33%  { transform: translate3d(-20%, 18%, 0)  scale(0.94) rotate(-14deg); }
-  66%  { transform: translate3d(-12%, -18%, 0) scale(1.20) rotate(12deg); }
-  100% { transform: translate3d(20%, 16%, 0)   scale(1.10) rotate(0deg); }
+  0%     { transform: translate3d(18%, 14%, 0)   scale(1.10) rotate(0deg); }
+  12.5%  { transform: translate3d(4%, 20%, 0)    scale(1.02) rotate(-6deg); }
+  25%    { transform: translate3d(-14%, 16%, 0)  scale(0.96) rotate(-12deg); }
+  37.5%  { transform: translate3d(-20%, 2%, 0)   scale(1.00) rotate(-8deg); }
+  50%    { transform: translate3d(-14%, -14%, 0) scale(1.12) rotate(2deg); }
+  62.5%  { transform: translate3d(0%, -18%, 0)   scale(1.18) rotate(10deg); }
+  75%    { transform: translate3d(16%, -12%, 0)  scale(1.16) rotate(9deg); }
+  87.5%  { transform: translate3d(20%, 2%, 0)    scale(1.13) rotate(4deg); }
+  100%   { transform: translate3d(18%, 14%, 0)   scale(1.10) rotate(0deg); }
 }
 
 @keyframes nsh-ambient-drift-c {
-  0%   { transform: translate3d(-12%, 20%, 0)  scale(0.98) rotate(0deg); }
-  40%  { transform: translate3d(22%, -16%, 0)  scale(1.16) rotate(16deg); }
-  75%  { transform: translate3d(-20%, -8%, 0)  scale(1.06) rotate(-12deg); }
-  100% { transform: translate3d(-12%, 20%, 0)  scale(0.98) rotate(0deg); }
+  0%     { transform: translate3d(-10%, 18%, 0)  scale(1.00) rotate(0deg); }
+  12.5%  { transform: translate3d(8%, 16%, 0)    scale(1.06) rotate(6deg); }
+  25%    { transform: translate3d(18%, 2%, 0)    scale(1.14) rotate(12deg); }
+  37.5%  { transform: translate3d(14%, -14%, 0)  scale(1.16) rotate(10deg); }
+  50%    { transform: translate3d(-2%, -18%, 0)  scale(1.10) rotate(2deg); }
+  62.5%  { transform: translate3d(-16%, -10%, 0) scale(1.05) rotate(-7deg); }
+  75%    { transform: translate3d(-18%, 4%, 0)   scale(1.02) rotate(-10deg); }
+  87.5%  { transform: translate3d(-16%, 14%, 0)  scale(1.00) rotate(-5deg); }
+  100%   { transform: translate3d(-10%, 18%, 0)  scale(1.00) rotate(0deg); }
 }
 
 @keyframes nsh-ambient-drift-d {
-  0%   { transform: translate3d(16%, -20%, 0)  scale(1.04) rotate(0deg); }
-  50%  { transform: translate3d(-20%, 14%, 0)  scale(1.22) rotate(-18deg); }
-  100% { transform: translate3d(16%, -20%, 0)  scale(1.04) rotate(0deg); }
+  0%     { transform: translate3d(14%, -16%, 0)  scale(1.05) rotate(0deg); }
+  12.5%  { transform: translate3d(18%, -2%, 0)   scale(1.10) rotate(-5deg); }
+  25%    { transform: translate3d(10%, 12%, 0)   scale(1.16) rotate(-11deg); }
+  37.5%  { transform: translate3d(-6%, 16%, 0)   scale(1.20) rotate(-15deg); }
+  50%    { transform: translate3d(-18%, 8%, 0)   scale(1.18) rotate(-12deg); }
+  62.5%  { transform: translate3d(-16%, -8%, 0)  scale(1.12) rotate(-6deg); }
+  75%    { transform: translate3d(-4%, -18%, 0)  scale(1.06) rotate(2deg); }
+  87.5%  { transform: translate3d(8%, -18%, 0)   scale(1.04) rotate(3deg); }
+  100%   { transform: translate3d(14%, -16%, 0)  scale(1.05) rotate(0deg); }
 }
 
 .nsh-ambient-blob-a {
-  animation: nsh-ambient-drift-a 26s var(--ease-in-out) infinite;
+  animation: nsh-ambient-drift-a 26s linear infinite;
 }
 
 .nsh-ambient-blob-b {
-  animation: nsh-ambient-drift-b 32s var(--ease-in-out) infinite;
+  animation: nsh-ambient-drift-b 32s linear infinite;
 }
 
 .nsh-ambient-blob-c {
-  animation: nsh-ambient-drift-c 29s var(--ease-in-out) infinite;
+  animation: nsh-ambient-drift-c 29s linear infinite;
 }
 
 .nsh-ambient-blob-d {
-  animation: nsh-ambient-drift-d 35s var(--ease-in-out) infinite;
+  animation: nsh-ambient-drift-d 35s linear infinite;
 }
 
-[data-ambient-playing="true"] .nsh-ambient-blob-a,
-[data-ambient-playing="true"] .nsh-ambient-blob-b,
-[data-ambient-playing="true"] .nsh-ambient-blob-c,
-[data-ambient-playing="true"] .nsh-ambient-blob-d {
+[data-ambient-immersive="true"][data-ambient-playing="true"] .nsh-ambient-blob-a,
+[data-ambient-immersive="true"][data-ambient-playing="true"] .nsh-ambient-blob-b,
+[data-ambient-immersive="true"][data-ambient-playing="true"] .nsh-ambient-blob-c,
+[data-ambient-immersive="true"][data-ambient-playing="true"] .nsh-ambient-blob-d {
   will-change: transform;
 }
 
 .nsh-ambient-layer {
-  transition: opacity 720ms var(--ease-out);
+  transition: opacity 250ms var(--ease-out);
   will-change: opacity;
 }
 
-/* Origin-aware popovers, mobile bottom drawers, and Sonner-style interruptible toasts */
-@keyframes nsh-popover-in {
-  0% {
-    opacity: 0;
-    transform: scale(0.95) translateY(3px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
+.nsh-ambient-stage-intensity {
+  transition: opacity 250ms var(--ease-out);
+  will-change: opacity;
 }
 
-@keyframes nsh-drawer-up {
-  0% {
-    opacity: 0.85;
-    transform: translateY(100%);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes nsh-toast-in {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.97);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
+/* Interruptible CSS transitions (@starting-style) for origin-aware popovers, sheets, and Sonner toasts */
 .nsh-popover-enter {
-  animation: nsh-popover-in 160ms var(--ease-out) both;
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+  will-change: transform, opacity;
 }
 
 .nsh-popover-from-top-right {
   transform-origin: top right;
 }
 
+@starting-style {
+  .nsh-popover-enter.nsh-popover-from-top-right {
+    opacity: 0;
+    transform: scale(0.95) translateY(-4px);
+  }
+}
+
 .nsh-popover-from-bottom-right {
   transform-origin: bottom right;
 }
 
-.nsh-popover-from-top {
-  transform-origin: top center;
+@starting-style {
+  .nsh-popover-enter.nsh-popover-from-bottom-right {
+    opacity: 0;
+    transform: scale(0.95) translateY(4px);
+  }
 }
 
 .nsh-popover-from-center {
   transform-origin: center center;
 }
 
-@keyframes nsh-drawer-in-right {
-  0% {
+@starting-style {
+  .nsh-popover-enter.nsh-popover-from-center {
     opacity: 0;
-    transform: translate3d(28px, 0, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: scale(0.95);
   }
 }
 
 .nsh-drawer-mobile {
-  animation: nsh-drawer-up 360ms var(--ease-drawer) both;
+  transition:
+    opacity 280ms var(--ease-out),
+    transform 360ms var(--ease-drawer);
   will-change: transform, opacity;
 }
 
-.nsh-drawer-right {
-  animation: nsh-drawer-in-right 220ms var(--ease-drawer) both;
-  will-change: transform, opacity;
+@starting-style {
+  .nsh-drawer-mobile {
+    opacity: 0.85;
+    transform: translateY(100%);
+  }
 }
 
 .nsh-toast-enter {
-  animation: nsh-toast-in 400ms var(--ease-out) both;
+  transition:
+    opacity 400ms ease,
+    transform 400ms ease;
   will-change: transform, opacity;
+}
+
+@starting-style {
+  .nsh-toast-enter {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+/* Gentle non-spatial opacity crossfade preserved under reduced motion */
+.nsh-reduced-fade {
+  transition: opacity 180ms ease;
+  will-change: opacity;
+}
+
+@starting-style {
+  .nsh-reduced-fade {
+    opacity: 0;
+  }
 }
 
 .nsh-scrub-tooltip {
@@ -316,30 +397,45 @@ body {
   will-change: transform, opacity;
 }
 
-[data-instant="true"] {
-  transition-duration: 0ms !important;
-  animation-duration: 0ms !important;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .host-spin,
   .nsh-ambient-blob-a,
   .nsh-ambient-blob-b,
   .nsh-ambient-blob-c,
-  .nsh-ambient-blob-d,
-  .nsh-popover-enter,
-  .nsh-drawer-mobile,
-  .nsh-drawer-right,
-  .nsh-toast-enter {
+  .nsh-ambient-blob-d {
     animation: none !important;
   }
-  .nsh-pressable:active:not(:disabled) {
-    transform: none;
+  .nsh-pressable:active:not(:disabled),
+  .host-btn:active:not(:disabled) {
+    transform: none !important;
+  }
+  [data-testid="desktop-sidebar"] {
+    transition: none !important;
+  }
+  .nsh-popover-enter,
+  .nsh-drawer-mobile,
+  .nsh-toast-enter,
+  .nsh-reduced-fade,
+  .nsh-ambient-layer,
+  .nsh-ambient-stage-intensity,
+  .nsh-icon-morph,
+  [data-testid^="np-lyric-active-"],
+  .nsh-lyric-inactive {
+    transition-property: opacity !important;
+    transition-duration: 180ms !important;
+    transition-timing-function: ease !important;
+  }
+  @starting-style {
+    .nsh-popover-enter,
+    .nsh-drawer-mobile,
+    .nsh-toast-enter,
+    .nsh-icon-morph,
+    [data-testid^="np-lyric-active-"] {
+      transform: none !important;
+    }
   }
   .host-transition,
-  .nsh-pressable,
-  .nsh-ambient-layer {
-    transition-property: opacity, color, background-color !important;
+  .nsh-pressable {
+    transition-property: opacity, color, background-color, border-color !important;
     transition-duration: 150ms !important;
     transition-timing-function: ease !important;
   }

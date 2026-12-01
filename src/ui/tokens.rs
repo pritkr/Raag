@@ -34,27 +34,27 @@ pub mod motion {
 
     /// Micro-interaction press response duration (ms, Apple instant pointer-down cadence).
     pub const PRESS_MS: f32 = 100.0;
-    /// Play/Pause icon cross-fade & scale swap duration (ms).
-    pub const SWAP_MS: f32 = 180.0;
-    /// Popover origin-aware enter duration (ms).
-    pub const POPOVER_ENTER_MS: f32 = 160.0;
-    /// Popover exit duration (ms, faster than enter).
-    pub const POPOVER_EXIT_MS: f32 = 120.0;
-    /// Sidebar / side-panel collapse & sliding indicator duration (ms).
-    pub const LAYOUT_MS: f32 = 240.0;
-    /// Mobile bottom-sheet drawer slide duration (ms).
-    pub const DRAWER_MS: f32 = 360.0;
-    /// Floating Sonner-style interruptible toast enter duration (ms).
-    pub const TOAST_MS: f32 = 400.0;
     /// Artwork-driven ambient shader palette cross-fade duration (ms).
-    pub const PALETTE_FADE_MS: f32 = 750.0;
+    pub const PALETTE_FADE_MS: f32 = 250.0;
+    /// Calm non-spatial opacity/color cross-fade duration under reduced motion (ms).
+    pub const REDUCED_CROSSFADE_MS: f32 = 200.0;
+    /// Ambient stage intensity ramp between Browse and Now Playing (ms).
+    pub const STAGE_INTENSITY_MS: f32 = 250.0;
+    /// Desktop sidebar collapse/expand transition duration (ms).
+    pub const SIDEBAR_MS: f32 = 200.0;
+    /// Synced lyric active-line handoff duration (ms).
+    pub const LYRIC_MS: f32 = 200.0;
+    /// Tactile confirmation duration for Like / Play-Pause state toggles (ms).
+    pub const ICON_FEEDBACK_MS: f32 = 140.0;
     /// Tactile button press scale (exact 0.97, gated by `!store::reduced_motion()`).
     pub const PRESS_SCALE: f32 = 0.97;
 
     /// Strictly capped backdrop blur tokens (< 20px for crisp 60/120fps glass compositing).
+    /// Nested overlays and cards use lighter 12px blur to avoid heavy stacked double-readback passes.
     pub const GLASS_BLUR_BAR: f32 = 18.0;
-    pub const GLASS_BLUR_OVERLAY: f32 = 18.0;
     pub const GLASS_BLUR_SIDEBAR: f32 = 16.0;
+    pub const GLASS_BLUR_OVERLAY: f32 = 12.0;
+    pub const GLASS_BLUR_CARD: f32 = 12.0;
 
     pub fn duration_ms(base_ms: u64, reduced_motion: bool) -> Duration {
         if reduced_motion {
@@ -66,6 +66,16 @@ pub mod motion {
 
     pub fn transition_ms(base_ms: f32, reduced_motion: bool) -> f32 {
         if reduced_motion { 0.0 } else { base_ms }
+    }
+
+    /// Preserves gentle non-spatial opacity/color cross-fades under reduced motion
+    /// so palettes, lyrics, and overlays never snap harshly while motion/transforms stay off.
+    pub fn crossfade_ms(base_ms: f32, reduced_motion: bool) -> f32 {
+        if reduced_motion {
+            REDUCED_CROSSFADE_MS.min(base_ms)
+        } else {
+            base_ms
+        }
     }
 
     /// Keyboard-initiated high-frequency actions always execute at 0ms (never animated).
@@ -485,7 +495,7 @@ pub fn frosted_card_surface() -> AdaptiveColor {
     }
     let light_base = color(theme().card);
     let dark_base = color(theme().color("glass-card").unwrap_or(theme().foreground));
-    tinted_glass_surface(light_base, 0.74, dark_base, 0.11, 0.07)
+    tinted_glass_surface(light_base, 0.80, dark_base, 0.22, 0.07)
 }
 
 /// Soft dimmed overlay scrim behind glassmorphism modals and bottom sheets.
@@ -546,6 +556,14 @@ pub fn glass_specular_hairline() -> AdaptiveColor {
         .color("glass-specular")
         .unwrap_or(theme().foreground)
         .opacity(0.15)
+}
+
+/// Pure achromatic 1px hairline outline for album and playlist artwork frames.
+pub fn artwork_outline() -> AdaptiveColor {
+    AdaptiveColor::new(
+        rgb_u8_to_hsla([0, 0, 0], 0.10),
+        rgb_u8_to_hsla([255, 255, 255], 0.10),
+    )
 }
 
 /// Deterministic editorial artwork cover gradient pair `(from, to)` resolved from `theme.json`.

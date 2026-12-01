@@ -487,8 +487,8 @@ pub fn search_screen() -> impl IntoElement {
                                     move || {
                                         button()
                                             .accessibility_label("Clear search")
-                                            .w(px(36.0))
-                                            .h(px(36.0))
+                                            .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                            .h(px(MOBILE_MIN_TOUCH_TARGET))
                                             .items_center()
                                             .justify_center()
                                             .rounded_full()
@@ -551,7 +551,13 @@ pub fn search_screen() -> impl IntoElement {
                         let sugg_click = sugg.clone();
                         button()
                             .accessibility_label(sugg.clone())
-                            .min_h(px(36.0))
+                            .min_h(move || {
+                                px(if is_desktop_layout() {
+                                    36.0
+                                } else {
+                                    MOBILE_MIN_TOUCH_TARGET
+                                })
+                            })
                             .px_3()
                             .items_center()
                             .justify_center()

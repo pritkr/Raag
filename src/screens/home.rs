@@ -158,6 +158,7 @@ fn collection_detail_view() -> impl IntoElement {
                                         .child(
                                             text(owner_line)
                                                 .number_of_lines(1)
+                                                .tabular_nums()
                                                 .text_sm()
                                                 .text_color(move || theme().muted_foreground),
                                         )

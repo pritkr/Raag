@@ -9,7 +9,6 @@ use nsh_core::prelude::*;
 use nsh_core::shader::{Shader, UniformValue};
 
 use crate::store;
-use crate::ui::icons::IconKind;
 use crate::ui::tokens::{
     ambient_backdrop_color, ambient_shader_palette_rgb_for_scheme, ambient_shader_palette_triple,
     color_player_accent, motion,
@@ -76,10 +75,14 @@ fn mix_oklab(a: vec3f, b: vec3f, t: f32) -> vec3f {
     return oklab_to_srgb(mix(srgb_to_oklab(a), srgb_to_oklab(b), clamp(t, 0.0, 1.0)));
 }
 
+fn ease_out_cubic(t: f32) -> f32 {
+    let inv = 1.0 - clamp(t, 0.0, 1.0);
+    return 1.0 - inv * inv * inv;
+}
+
 fn shade(uv: vec2f) -> vec4f {
-    let t = clamp(uniforms.mix_t, 0.0, 1.0);
-    // Smoothstep cross-fade in perceptual OKLab prevents muddy grey midpoints between hues
-    let ease_t = t * t * (3.0 - 2.0 * t);
+    // Single crisp ease-out cross-fade driven by linear `mix_t` (zero double-easing)
+    let ease_t = ease_out_cubic(uniforms.mix_t);
     let c1 = mix_oklab(uniforms.prev_c1.rgb, uniforms.next_c1.rgb, ease_t);
     let c2 = mix_oklab(uniforms.prev_c2.rgb, uniforms.next_c2.rgb, ease_t);
     let c3 = mix_oklab(uniforms.prev_c3.rgb, uniforms.next_c3.rgb, ease_t);
@@ -454,8 +457,9 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
     let fade_progress: std::rc::Rc<std::cell::Cell<Option<(std::time::Instant, f32)>>> =
         std::rc::Rc::new(std::cell::Cell::new(None));
     let blend = animated_value(1.0);
-    let intensity = animated_value(if initial_immersive { 1.0 } else { 0.72 });
-    let last_immersive = signal(initial_immersive);
+    let intensity_anim = animated_value(if initial_immersive { 1.0 } else { 0.72 });
+    let last_immersive: std::rc::Rc<std::cell::Cell<bool>> =
+        std::rc::Rc::new(std::cell::Cell::new(initial_immersive));
 
     let initial_snap = store::player_snapshot();
     update_preview_telemetry(
@@ -479,7 +483,8 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
     });
 
     let blend_effect = blend.clone();
-    let intensity_effect = intensity.clone();
+    let intensity_effect = intensity_anim.clone();
+    let last_immersive_effect = last_immersive.clone();
     let fade_progress_effect = fade_progress.clone();
     effect(move || {
         let palette = store::active_ambient_palette();
@@ -499,28 +504,26 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
             immersive,
         );
 
-        if last_immersive.get_untracked() != immersive {
-            last_immersive.set(immersive);
+        if last_immersive_effect.get() != immersive {
+            last_immersive_effect.set(immersive);
             let target_intensity = if immersive { 1.0_f32 } else { 0.72_f32 };
-            let dur = motion::transition_ms(motion::DRAWER_MS, reduced);
-            if dur <= 0.0 {
-                intensity_effect.set(target_intensity);
-            } else {
-                intensity_effect.timing(target_intensity, dur, Easing::EaseInOut);
-            }
+            let ramp_ms = motion::crossfade_ms(motion::STAGE_INTENSITY_MS, reduced);
+            intensity_effect.timing(target_intensity, ramp_ms, Easing::EaseOut);
         }
 
         let target = ambient_shader_palette_triple(palette);
         let current_target = next_colors.get_untracked();
         if current_target != target {
-            // Sample live presentation color in OKLab so rapid track skips never snap or muddy.
+            // Sample exact on-screen OKLab color matching WGSL `ease_out_cubic(mix_t)` so rapid
+            // track skips retarget smoothly without snapping or grey midpoints.
             let raw_t = match fade_progress_effect.get() {
                 Some((started, dur_ms)) if dur_ms > 0.0 => {
                     (started.elapsed().as_secs_f32() * 1000.0 / dur_ms).clamp(0.0, 1.0)
                 }
                 _ => 1.0,
             };
-            let ease_t = raw_t * raw_t * (3.0 - 2.0 * raw_t);
+            let inv = 1.0 - raw_t;
+            let ease_t = 1.0 - inv * inv * inv;
             let prev = prev_colors.get_untracked();
             let live = (
                 lerp_oklab(prev.0, current_target.0, ease_t),
@@ -529,15 +532,11 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
             );
             prev_colors.set(live);
             next_colors.set(target);
-            let fade_ms = motion::transition_ms(motion::PALETTE_FADE_MS, reduced);
-            if fade_ms <= 0.0 {
-                fade_progress_effect.set(None);
-                blend_effect.set(1.0);
-            } else {
-                fade_progress_effect.set(Some((std::time::Instant::now(), fade_ms)));
-                blend_effect.set(0.0);
-                blend_effect.timing(1.0, fade_ms, Easing::EaseInOut);
-            }
+            // Keep gentle 200ms OKLab color crossfade even under reduced motion (zero spatial drift).
+            let fade_ms = motion::crossfade_ms(motion::PALETTE_FADE_MS, reduced);
+            fade_progress_effect.set(Some((std::time::Instant::now(), fade_ms)));
+            blend_effect.set(0.0);
+            blend_effect.timing(1.0, fade_ms, Easing::Linear);
         }
     });
 
@@ -556,7 +555,7 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
             {
                 let shader_handle = maybe_shader.clone();
                 let blend_uniform = blend.clone();
-                let intensity_uniform = intensity.clone();
+                let intensity_uniform = intensity_anim.clone();
                 move || {
                     let Some(program) = shader_handle.clone() else {
                         return view().into_element();
@@ -566,8 +565,8 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
                         .size_full()
                         .paused(move || {
                             store::reduced_motion()
-                                || (is_immersive_tab(store::active_tab())
-                                    && !store::player_snapshot().state.is_playing())
+                                || !is_immersive_tab(store::active_tab())
+                                || !store::player_snapshot().state.is_playing()
                         })
                         .uniform("prev_c1", move || UniformValue::from(prev_colors.get().0))
                         .uniform("prev_c2", move || UniformValue::from(prev_colors.get().1))
@@ -660,111 +659,6 @@ pub fn live_equalizer_indicator(
         )
 }
 
-/// Tactile scaling Play <-> Pause icon swap (240ms ease-out, reduced-motion gated).
-pub fn animated_play_pause_icon(
-    is_playing: impl Fn() -> bool + 'static,
-    size_px: f32,
-    color_fn: impl Fn() -> AdaptiveColor + Copy + 'static,
-) -> impl IntoElement {
-    let is_playing = std::rc::Rc::new(is_playing);
-    let scale = animated_value(1.0);
-    let was_playing = signal(is_playing());
-    let scale_effect = scale.clone();
-    let is_playing_effect = is_playing.clone();
-    effect(move || {
-        let now = is_playing_effect();
-        let prev = was_playing.get_untracked();
-        if now != prev {
-            was_playing.set(now);
-            if !store::reduced_motion() {
-                scale_effect.set(0.90);
-                scale_effect.timing(1.0, motion::SWAP_MS, Easing::EaseOut);
-            } else {
-                scale_effect.set(1.0);
-            }
-        }
-    });
-
-    view()
-        .w(px(size_px))
-        .h(px(size_px))
-        .items_center()
-        .justify_center()
-        .bind_scale(&scale)
-        .child(crate::ui::icons::reactive_icon(
-            move || {
-                if is_playing() {
-                    IconKind::Pause
-                } else {
-                    IconKind::Play
-                }
-            },
-            size_px,
-            color_fn,
-        ))
-}
-
-/// Heart icon with a subtle tactile spring pop when transitioning to Liked (reduced-motion gated).
-pub fn animated_like_heart(
-    is_liked: impl Fn() -> bool + Copy + 'static,
-    size_px: f32,
-    active_color_fn: impl Fn() -> AdaptiveColor + Copy + 'static,
-    inactive_color_fn: impl Fn() -> AdaptiveColor + Copy + 'static,
-) -> impl IntoElement {
-    let scale = animated_value(1.0);
-    let was_liked = signal(is_liked());
-
-    let scale_effect = scale.clone();
-    effect(move || {
-        let now = is_liked();
-        let prev = was_liked.get_untracked();
-        if now != prev {
-            was_liked.set(now);
-            if !store::reduced_motion() {
-                if now {
-                    scale_effect.set(0.90);
-                    scale_effect.spring(
-                        1.0,
-                        Spring {
-                            stiffness: 420.0,
-                            damping: 18.0,
-                            ..Spring::default()
-                        },
-                    );
-                } else {
-                    scale_effect.set(0.93);
-                    scale_effect.timing(1.0, motion::PRESS_MS, Easing::EaseOut);
-                }
-            } else {
-                scale_effect.set(1.0);
-            }
-        }
-    });
-
-    view()
-        .w(px(size_px))
-        .h(px(size_px))
-        .items_center()
-        .justify_center()
-        .bind_scale(&scale)
-        .child(crate::ui::icons::reactive_icon(
-            move || {
-                if is_liked() {
-                    IconKind::HeartFilled
-                } else {
-                    IconKind::Heart
-                }
-            },
-            size_px,
-            move || {
-                if is_liked() {
-                    active_color_fn()
-                } else {
-                    inactive_color_fn()
-                }
-            },
-        ))
-}
 
 #[cfg(test)]
 mod tests {

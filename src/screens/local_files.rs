@@ -129,15 +129,24 @@ pub fn local_files_screen(props: LocalFilesProps) -> impl IntoElement {
                             view().flex_1().min_w(px(0.0)).child(labeled_input(
                                 "Folder path",
                                 "local-folder-path-input",
-                                "Enter folder path (e.g. /Users/you/Music)",
+                                "/Users/you/Music",
                                 move || manual_path.get(),
-                                move |val: &str| manual_path.set(val.to_owned()),
+                                move |val: &str| {
+                                    manual_path.set(val.to_owned());
+                                    if picker_status.get_untracked().is_some() {
+                                        picker_status.set(None);
+                                    }
+                                },
                             )),
                         )
                         .child(glass_pill_button("Add Path", None, move || {
                             let raw = manual_path.get();
                             let trimmed = raw.trim();
-                            if !trimmed.is_empty() {
+                            if trimmed.is_empty() {
+                                picker_status
+                                    .set(Some("Enter a folder path to add.".to_owned()));
+                            } else {
+                                picker_status.set(None);
                                 on_add_for_manual(PathBuf::from(trimmed));
                                 manual_path.set(String::new());
                             }
@@ -234,7 +243,8 @@ pub fn local_files_screen(props: LocalFilesProps) -> impl IntoElement {
                                                 confirm_destructive(
                                                     "Remove music folder?",
                                                     format!(
-                                                        "Remove \"{p}\" from your local library index? Your audio files on disk will not be deleted."
+                                                        "Remove {} from your local library index? Your audio files on disk will not be deleted.",
+                                                        quote_term(&p)
                                                     ),
                                                     "Remove",
                                                     move || cb(p),

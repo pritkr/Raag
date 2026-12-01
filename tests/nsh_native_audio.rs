@@ -123,7 +123,7 @@ fn native_nsh_audio_player_drives_open_pause_resume_seek_volume_loop_and_auto_ad
 
     // 2. Pause -> Resume
     recorder.clear_commands();
-    app.press("label:Play or Pause")?;
+    app.press("label:Pause")?;
     assert!(
         recorder
             .commands()
@@ -133,7 +133,7 @@ fn native_nsh_audio_player_drives_open_pause_resume_seek_volume_loop_and_auto_ad
     );
 
     recorder.clear_commands();
-    app.press("label:Play or Pause")?;
+    app.press("label:Play")?;
     assert!(
         recorder
             .commands()

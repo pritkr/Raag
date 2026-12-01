@@ -8,8 +8,10 @@ import { Download, Monitor, Moon, RefreshCw, Smartphone, Sun } from 'lucide-reac
 import {
   INITIAL_PREVIEW_STATE,
   clampBackdropBlurPx,
+  computeAmbientRampRate,
   computeDragVelocityPxMs,
-  extrapolateProgressRatio,
+  computeSheetDismissOffsetPx,
+  computeWaapiProgressSpec,
   formatHostError,
   formatScrubTimestamp,
   opticalTypeMetrics,
@@ -69,6 +71,13 @@ const SHEET_OVERLAY_IDS = new Set([
   'cast-picker-overlay',
 ]);
 
+const MICRO_FEEDBACK_BUTTON_IDS = new Set([
+  'player-bar-like-btn',
+  'np-like-btn',
+  'player-bar-play-btn',
+  'np-play-btn',
+]);
+
 function findCloseButtonId(node: NshNode): number | null {
   if (node.pressable) {
     const label = (node.a11yLabel || collectText(node)).trim().toLowerCase();
@@ -104,20 +113,21 @@ function orbGradient(rgb: string, peakAlpha: number, boost: number): string {
 
 interface AmbientCanvasLayerProps {
   palette: NshAmbientPayload;
-  isNowPlaying: boolean;
   opacity: number;
+  layerRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-function AmbientCanvasLayer({ palette, isNowPlaying, opacity }: AmbientCanvasLayerProps) {
+function AmbientCanvasLayer({ palette, opacity, layerRef }: AmbientCanvasLayerProps) {
   const baseMatch = palette.base.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
   const isDarkBase = baseMatch
     ? Number(baseMatch[1]) + Number(baseMatch[2]) + Number(baseMatch[3]) < 360
     : true;
-  const boost = isNowPlaying ? 1.24 : 1.08;
-  const staticMode = IS_HEADLESS_BROWSER || Boolean(palette.reducedMotion);
+  const boost = 1.22;
+  const staticMode = Boolean(palette.reducedMotion);
 
   return (
     <div
+      ref={layerRef}
       className="nsh-ambient-layer"
       style={{
         position: 'absolute',
@@ -246,17 +256,23 @@ function AmbientBackdropView({
   nodeBg,
   ambient,
 }: AmbientBackdropViewProps) {
+  const isImmersive =
+    Boolean(ambient.immersiveStage) || testId === 'ambient-now-playing-backdrop';
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const currLayerRef = useRef<HTMLDivElement | null>(null);
+  const phaseTimesRef = useRef<Record<string, number>>({});
   const currentRateRef = useRef<number>(
-    resolveAmbientPlaybackRate(ambient.isPlaying, ambient.reducedMotion),
+    resolveAmbientPlaybackRate(ambient.isPlaying, ambient.reducedMotion, isImmersive),
   );
   const [layers, setLayers] = useState<{
     prev: NshAmbientPayload | null;
+    prevOpacity: number;
     curr: NshAmbientPayload;
     currKey: string;
     currVisible: boolean;
   }>(() => ({
     prev: null,
+    prevOpacity: 1,
     curr: ambient,
     currKey: ambientPaletteKey(ambient),
     currVisible: true,
@@ -269,8 +285,30 @@ function AmbientBackdropView({
       if (state.currKey === nextKey) {
         return { ...state, curr: ambient };
       }
+      // Snapshot current orbital animation phases & live opacity so rapid track skips
+      // never snap half-faded layers to opacity 1 or restart blobs out of phase.
+      const currEl = currLayerRef.current;
+      let liveOpacity = 1;
+      if (currEl) {
+        const parsed = Number.parseFloat(window.getComputedStyle(currEl).opacity);
+        if (Number.isFinite(parsed)) {
+          liveOpacity = Math.max(0.25, Math.min(1, parsed));
+        }
+        if (typeof currEl.getAnimations === 'function') {
+          const nextPhases: Record<string, number> = {};
+          for (const anim of currEl.getAnimations({ subtree: true })) {
+            if (anim instanceof CSSAnimation && typeof anim.currentTime === 'number') {
+              nextPhases[anim.animationName] = anim.currentTime;
+            }
+          }
+          if (Object.keys(nextPhases).length > 0) {
+            phaseTimesRef.current = nextPhases;
+          }
+        }
+      }
       return {
         prev: state.curr,
+        prevOpacity: state.currVisible ? liveOpacity : 0.65,
         curr: ambient,
         currKey: nextKey,
         currVisible: false,
@@ -280,12 +318,26 @@ function AmbientBackdropView({
 
   useEffect(() => {
     if (layers.currVisible) return;
+    // Phase-lock newly mounted curr blobs to prev's exact orbital timestamps before fading in
+    const currEl = currLayerRef.current;
+    if (currEl && typeof currEl.getAnimations === 'function') {
+      const saved = phaseTimesRef.current;
+      for (const anim of currEl.getAnimations({ subtree: true })) {
+        if (anim instanceof CSSAnimation) {
+          const phase = saved[anim.animationName];
+          if (typeof phase === 'number' && Number.isFinite(phase)) {
+            anim.currentTime = phase;
+          }
+          anim.playbackRate = currentRateRef.current;
+        }
+      }
+    }
     let settledTimer: number | null = null;
     const raf = window.requestAnimationFrame(() => {
       setLayers((s) => ({ ...s, currVisible: true }));
       settledTimer = window.setTimeout(() => {
-        setLayers((s) => (s.currVisible ? { ...s, prev: null } : s));
-      }, 780);
+        setLayers((s) => (s.currVisible ? { ...s, prev: null, prevOpacity: 1 } : s));
+      }, 280);
     });
     return () => {
       window.cancelAnimationFrame(raf);
@@ -293,45 +345,47 @@ function AmbientBackdropView({
     };
   }, [layers.currKey, layers.currVisible]);
 
-  // Smooth WAAPI playbackRate ramp (1.0 playing <-> 0.28 calm paused <-> 0 reduced motion)
+  // Refresh-rate-independent WAAPI playbackRate ramp (1.0 playing <-> 0 paused / browse / reduced motion)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof el.getAnimations !== 'function') return;
     const targetRate = resolveAmbientPlaybackRate(
       ambient.isPlaying,
       ambient.reducedMotion,
+      isImmersive,
     );
-    let rafId = 0;
+    const animations = el
+      .getAnimations({ subtree: true })
+      .filter((anim): anim is CSSAnimation => anim instanceof CSSAnimation);
+    if (animations.length === 0) return;
 
     const applyRate = (rate: number) => {
-      for (const anim of el.getAnimations({ subtree: true })) {
-        if (anim instanceof CSSAnimation) {
-          anim.playbackRate = rate;
-        }
+      for (const anim of animations) {
+        anim.playbackRate = rate;
       }
     };
 
-    if (ambient.reducedMotion || IS_HEADLESS_BROWSER) {
+    if (ambient.reducedMotion || !isImmersive || IS_HEADLESS_BROWSER) {
       const effective = IS_HEADLESS_BROWSER ? 0 : targetRate;
       currentRateRef.current = effective;
       applyRate(effective);
       return;
     }
 
-    const step = () => {
-      const diff = targetRate - currentRateRef.current;
-      if (Math.abs(diff) < 0.015) {
-        currentRateRef.current = targetRate;
-        applyRate(targetRate);
-        return;
-      }
-      currentRateRef.current += diff * 0.14;
-      applyRate(currentRateRef.current);
+    let rafId = 0;
+    let lastTs = performance.now();
+    const step = (now: number) => {
+      const dtMs = Math.max(0, now - lastTs);
+      lastTs = now;
+      const nextRate = computeAmbientRampRate(currentRateRef.current, targetRate, dtMs, 110);
+      currentRateRef.current = nextRate;
+      applyRate(nextRate);
+      if (nextRate === targetRate) return;
       rafId = window.requestAnimationFrame(step);
     };
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
-  }, [ambient.isPlaying, ambient.reducedMotion, layers.currKey]);
+  }, [ambient.isPlaying, ambient.reducedMotion, isImmersive, layers.currKey]);
 
   if (ambient.dynamicEnabled === false) {
     return (
@@ -348,8 +402,6 @@ function AmbientBackdropView({
     );
   }
 
-  const isImmersive =
-    Boolean(ambient.immersiveStage) || testId === 'ambient-now-playing-backdrop';
   const ditherTileUrl = getDitherTileDataUrl();
 
   return (
@@ -367,20 +419,29 @@ function AmbientBackdropView({
         overflow: 'hidden',
       }}
     >
-      {layers.prev && (
+      <div
+        className="nsh-ambient-stage-intensity"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          opacity: isImmersive ? 1 : 0.86,
+          pointerEvents: 'none',
+        }}
+      >
+        {layers.prev && (
+          <AmbientCanvasLayer
+            key={`prev-${ambientPaletteKey(layers.prev)}`}
+            palette={layers.prev}
+            opacity={layers.prevOpacity}
+          />
+        )}
         <AmbientCanvasLayer
-          key={`prev-${ambientPaletteKey(layers.prev)}`}
-          palette={layers.prev}
-          isNowPlaying={isImmersive}
-          opacity={1}
+          key={`curr-${layers.currKey}`}
+          layerRef={currLayerRef}
+          palette={layers.curr}
+          opacity={layers.currVisible ? 1 : 0}
         />
-      )}
-      <AmbientCanvasLayer
-        key={`curr-${layers.currKey}`}
-        palette={layers.curr}
-        isNowPlaying={isImmersive}
-        opacity={layers.currVisible ? 1 : 0}
-      />
+      </div>
       {ditherTileUrl && (
         <div
           aria-hidden="true"
@@ -405,6 +466,7 @@ interface NodeViewProps {
   isPhoneViewport?: boolean;
   isRoot?: boolean;
   insideButton?: boolean;
+  microFeedbackIcon?: boolean;
   onPress: (id: number, x?: number, y?: number) => void;
   onFocus: (id: number) => void;
   onInput: (id: number, text: string) => void;
@@ -418,6 +480,7 @@ function NshNodeView({
   isPhoneViewport = false,
   isRoot = false,
   insideButton = false,
+  microFeedbackIcon = false,
   onPress,
   onFocus,
   onInput,
@@ -426,6 +489,7 @@ function NshNodeView({
 }: NodeViewProps) {
   const [draft, setDraft] = useState(node.inputValue);
   const scrollRaf = useRef<number | null>(null);
+  const dismissTimerRef = useRef<number | null>(null);
   const sheetOverlayRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
@@ -443,6 +507,9 @@ function NshNodeView({
     return () => {
       if (scrollRaf.current !== null) {
         window.cancelAnimationFrame(scrollRaf.current);
+      }
+      if (dismissTimerRef.current !== null) {
+        window.clearTimeout(dismissTimerRef.current);
       }
     };
   }, []);
@@ -538,9 +605,11 @@ function NshNodeView({
   if (node.kind === 'image' && node.imageUri) {
     return (
       <img
+        key={microFeedbackIcon ? node.imageUri : undefined}
         src={node.imageUri}
         alt={node.a11yLabel ?? ''}
         data-testid={node.testId ?? undefined}
+        className={microFeedbackIcon ? 'nsh-icon-morph' : undefined}
         style={{ ...baseStyle, objectFit: 'cover', display: 'block' }}
       />
     );
@@ -653,6 +722,10 @@ function NshNodeView({
     );
   }
 
+  const isMicroFeedbackBranch =
+    microFeedbackIcon ||
+    Boolean(node.testId && MICRO_FEEDBACK_BUTTON_IDS.has(node.testId));
+
   const renderChildren = () =>
     node.children.map((child) => (
       <NshNodeView
@@ -661,6 +734,7 @@ function NshNodeView({
         ambient={ambient}
         isPhoneViewport={isPhoneViewport}
         insideButton={insideButton || node.pressable}
+        microFeedbackIcon={isMicroFeedbackBranch}
         onPress={onPress}
         onFocus={onFocus}
         onInput={onInput}
@@ -790,6 +864,7 @@ function NshNodeView({
       onPointerDown={
         isSwipeableSheet
           ? (e) => {
+              if (dragStateRef.current) return;
               if (e.button !== 0 && e.pointerType === 'mouse') return;
               const target = e.target as HTMLElement | null;
               if (target?.closest('button, input, textarea, select, a, [role="button"]')) {
@@ -890,16 +965,52 @@ function NshNodeView({
               );
               if (shouldDismiss) {
                 const closeId = findCloseButtonId(node);
-                if (closeId !== null) {
-                  onPress(closeId);
+                const dismissOffset = computeSheetDismissOffsetPx(st.panelHeight);
+                const reduced = Boolean(ambient?.reducedMotion);
+                if (panelEl) {
+                  panelEl.style.transition = reduced
+                    ? 'none'
+                    : 'transform 220ms var(--ease-drawer)';
+                  panelEl.style.transform = `translate3d(0, ${dismissOffset}px, 0)`;
+                } else if (overlayEl) {
+                  overlayEl.style.transition = reduced
+                    ? 'opacity 140ms ease'
+                    : 'transform 220ms var(--ease-drawer), opacity 200ms var(--ease-out)';
+                  overlayEl.style.transform = `translate3d(0, ${dismissOffset}px, 0)`;
                 }
+                if (overlayEl) {
+                  overlayEl.style.pointerEvents = 'none';
+                  overlayEl.style.transition = panelEl
+                    ? reduced
+                      ? 'opacity 140ms ease'
+                      : 'opacity 200ms var(--ease-out)'
+                    : reduced
+                      ? 'opacity 140ms ease'
+                      : 'transform 220ms var(--ease-drawer), opacity 200ms var(--ease-out)';
+                  overlayEl.style.opacity = '0';
+                }
+                if (closeId !== null) {
+                  if (reduced || IS_HEADLESS_BROWSER) {
+                    onPress(closeId);
+                  } else {
+                    if (dismissTimerRef.current !== null) {
+                      window.clearTimeout(dismissTimerRef.current);
+                    }
+                    dismissTimerRef.current = window.setTimeout(() => {
+                      dismissTimerRef.current = null;
+                      onPress(closeId);
+                    }, 170);
+                  }
+                }
+                return;
               }
               if (panelEl) {
                 panelEl.style.transition = 'transform 260ms var(--ease-drawer)';
                 panelEl.style.transform = '';
               }
               if (overlayEl) {
-                overlayEl.style.transition = 'opacity 220ms var(--ease-out)';
+                overlayEl.style.transition =
+                  'transform 260ms var(--ease-drawer), opacity 220ms var(--ease-out)';
                 overlayEl.style.opacity = String(node.opacity);
                 overlayEl.style.transform = '';
               }
@@ -921,7 +1032,8 @@ function NshNodeView({
                 panelEl.style.transform = '';
               }
               if (overlayEl) {
-                overlayEl.style.transition = 'opacity 220ms var(--ease-out)';
+                overlayEl.style.transition =
+                  'transform 260ms var(--ease-drawer), opacity 220ms var(--ease-out)';
                 overlayEl.style.opacity = String(node.opacity);
                 overlayEl.style.transform = '';
               }
@@ -1037,7 +1149,6 @@ export default function App() {
 
   const tree = preview.tree;
   const error = preview.error;
-  const busy = preview.inFlightCount > 0;
   const inFlightRef = useRef(preview.inFlightCount);
   const treeVersionRef = useRef<number>(tree?.version ?? -1);
   const stageRootRef = useRef<HTMLDivElement | null>(null);
@@ -1190,48 +1301,43 @@ export default function App() {
   const nextThemeLabel = scheme === 'dark' ? 'Light theme' : 'Dark theme';
   const stageGlow = resolveStageGlow(scheme, tree?.ambient);
 
-  // 60fps GPU compositor scaleX extrapolation for playback progress fills (#9).
+  // Compositor-only WAAPI linear scaleX progress extrapolation (zero per-frame JS rAF loop).
   const playback = tree?.playback;
   const reducedMotionActive = Boolean(tree?.ambient?.reducedMotion);
   useEffect(() => {
-    if (!playback || !playback.isPlaying || playback.durationMs <= 0 || reducedMotionActive || IS_HEADLESS_BROWSER) {
+    const rootEl = stageRootRef.current;
+    if (!rootEl || reducedMotionActive || IS_HEADLESS_BROWSER) {
       return;
     }
-    const baseRatio = Math.max(0, Math.min(1, playback.positionMs / playback.durationMs));
-    let rafId = 0;
-
-    const tick = () => {
-      const rootEl = stageRootRef.current;
-      if (rootEl) {
-        const elapsed = performance.now() - treeReceivedAtRef.current;
-        const liveRatio = extrapolateProgressRatio(playback, elapsed);
-        const fills = rootEl.querySelectorAll<HTMLElement>(
-          isPhone
-            ? '[data-testid="floating-miniplayer-progress-fill"], [data-testid="mini-player-progress"]'
-            : '[data-testid="floating-miniplayer-progress-fill"]',
-        );
-        for (const el of fills) {
-          if (baseRatio > 0.005) {
-            const scale = Math.min(1 / baseRatio, Math.max(1, liveRatio / baseRatio));
-            el.style.transformOrigin = 'left center';
-            el.style.transform = `scaleX(${scale.toFixed(4)})`;
-          }
-        }
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
+    const spec = computeWaapiProgressSpec(playback);
+    if (!spec) {
+      return;
+    }
+    const fills = rootEl.querySelectorAll<HTMLElement>(
+      isPhone
+        ? '[data-testid="floating-miniplayer-progress-fill"], [data-testid="mini-player-progress"]'
+        : '[data-testid="floating-miniplayer-progress-fill"]',
+    );
+    const activeAnims: Animation[] = [];
+    for (const el of fills) {
+      if (typeof el.animate !== 'function') continue;
+      el.style.transformOrigin = 'left center';
+      const anim = el.animate(
+        [
+          { transform: 'scaleX(1)' },
+          { transform: `scaleX(${spec.endScale.toFixed(4)})` },
+        ],
+        {
+          duration: spec.durationMs,
+          easing: 'linear',
+          fill: 'forwards',
+        },
+      );
+      activeAnims.push(anim);
+    }
     return () => {
-      window.cancelAnimationFrame(rafId);
-      const rootEl = stageRootRef.current;
-      if (rootEl) {
-        const fills = rootEl.querySelectorAll<HTMLElement>(
-          '[data-testid="floating-miniplayer-progress-fill"], [data-testid="mini-player-progress"]',
-        );
-        for (const el of fills) {
-          el.style.transform = '';
-        }
+      for (const anim of activeAnims) {
+        anim.cancel();
       }
     };
   }, [playback, isPhone, reducedMotionActive]);
@@ -1358,10 +1464,10 @@ export default function App() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => sendAction('/api/nsh/config', { device: preset.id })}
-                  className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md text-xs font-medium tabular-nums host-focus host-transition transition-colors duration-150 cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 py-2 rounded-md text-xs font-medium tabular-nums host-focus host-transition host-btn cursor-pointer ${
                     active
                       ? 'bg-[var(--host-primary)] text-[var(--host-primary-fg)] font-semibold'
-                      : 'text-[var(--host-muted-fg)] hover:text-[var(--host-fg)] hover:bg-[var(--host-elevated-hover)]'
+                      : 'text-[var(--host-muted-fg)] host-btn-ghost'
                   }`}
                 >
                   {preset.isDesktop ? (
@@ -1383,7 +1489,7 @@ export default function App() {
                 scheme: scheme === 'dark' ? 'light' : 'dark',
               })
             }
-            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--host-border)] bg-[var(--host-elevated)] text-xs font-medium text-[var(--host-fg)] hover:bg-[var(--host-elevated-hover)] host-focus host-transition transition-colors duration-150 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--host-border)] bg-[var(--host-elevated)] text-xs font-medium text-[var(--host-fg)] host-btn host-btn-elevated host-focus host-transition cursor-pointer"
           >
             {scheme === 'dark' ? (
               <Sun className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1397,10 +1503,10 @@ export default function App() {
             type="button"
             aria-label="Refresh preview frame"
             onClick={() => void fetchTree()}
-            className="flex items-center justify-center p-2 rounded-lg border border-[var(--host-border)] bg-[var(--host-elevated)] text-xs text-[var(--host-muted-fg)] hover:text-[var(--host-fg)] hover:bg-[var(--host-elevated-hover)] host-focus host-transition transition-colors duration-150 cursor-pointer"
+            className="flex items-center justify-center p-2 rounded-lg border border-[var(--host-border)] bg-[var(--host-elevated)] text-xs text-[var(--host-muted-fg)] host-btn host-btn-ghost host-focus host-transition cursor-pointer"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${busy ? 'animate-spin host-spin' : ''}`}
+              className="w-3.5 h-3.5"
               aria-hidden="true"
             />
           </button>
@@ -1409,7 +1515,7 @@ export default function App() {
             <a
               href="/raag-arm64-debug.apk"
               download="raag-arm64-debug.apk"
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--host-primary)] hover:bg-[var(--host-primary-hover)] text-[var(--host-primary-fg)] text-xs font-semibold tabular-nums host-focus host-transition transition-colors duration-150"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[var(--host-primary)] host-btn host-btn-primary text-[var(--host-primary-fg)] text-xs font-semibold tabular-nums host-focus host-transition"
             >
               <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Download APK {apkMb ? `(${apkMb} MB)` : '(arm64-v8a)'}
@@ -1438,7 +1544,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void fetchTree()}
-              className="px-4 py-2 rounded-lg bg-[var(--host-primary)] hover:bg-[var(--host-primary-hover)] text-[var(--host-primary-fg)] text-xs font-semibold host-focus host-transition transition-colors duration-150 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[var(--host-primary)] host-btn host-btn-primary text-[var(--host-primary-fg)] text-xs font-semibold host-focus host-transition cursor-pointer"
             >
               Retry Connection
             </button>

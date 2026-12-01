@@ -25,7 +25,7 @@
       "accent-foreground": "#7c3205",
       "destructive": "#c21d30",
       "destructive-foreground": "#ffffff",
-      "liked": "#c21d30",
+      "liked": "#b31b72",
       "liked-foreground": "#ffffff",
       "on-cover": "#ffffff",
       "border": "#d6d1c7",
@@ -82,7 +82,7 @@
       "stripe-4": "#0d9488",
       "stripe-5": "#9333ea",
       "stripe-6": "#e11d48",
-      "font-sans": "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Plus Jakarta Sans, Roboto, sans-serif",
+      "font-sans": "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Plus Jakarta Sans, Inter, Cantarell, Noto Sans, Roboto, sans-serif",
       "font-mono": "JetBrains Mono, ui-monospace, monospace"
     },
     "dark": {
@@ -102,8 +102,8 @@
       "accent-foreground": "#ffd8a8",
       "destructive": "#f87171",
       "destructive-foreground": "#140808",
-      "liked": "#d41e44",
-      "liked-foreground": "#ffffff",
+      "liked": "#f0529e",
+      "liked-foreground": "#14060d",
       "on-cover": "#ffffff",
       "border": "#2a2725",
       "input": "#7a7570",
@@ -159,7 +159,7 @@
       "stripe-4": "#34d399",
       "stripe-5": "#c084fc",
       "stripe-6": "#fb7185",
-      "font-sans": "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Plus Jakarta Sans, Roboto, sans-serif",
+      "font-sans": "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Plus Jakarta Sans, Inter, Cantarell, Noto Sans, Roboto, sans-serif",
       "font-mono": "JetBrains Mono, ui-monospace, monospace"
     }
   }

@@ -6,26 +6,13 @@ use std::rc::Rc;
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
-use crate::store;
 use crate::ui::controls::primitives::{artwork_box, primary_button};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, color_hero_pill_bg, color_hero_pill_fg, color_sponsor_badge,
-    color_status_ok, frosted_settings_card, glass_hairline, is_desktop_layout, motion,
-    muted_caption_label, pill_glass_hover, pill_glass_surface, radius_card,
+    color_status_ok, frosted_settings_card, glass_hairline, is_desktop_layout, muted_caption_label,
+    pill_glass_hover, pill_glass_surface, radius_card,
 };
-
-fn card_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
-}
-
-fn card_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
-}
 
 /// Square album / mix / release card for horizontal shelves.
 /// Overlays top-right `⋯` menu and bottom-right floating Play pill on the artwork (hover/focus
@@ -65,11 +52,8 @@ pub fn media_square_card(
                         .h(px(art_size))
                         .rounded(radius_card)
                         .overflow_hidden()
-                        .transition()
-                        .duration(card_transition_ms)
-                        .ease_out()
                         .hover(|s| s.opacity(0.94))
-                        .active(|s| s.scale(card_press_scale).opacity(0.88))
+                        .active(|s| s.opacity(0.88))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                         .on_press(move || on_open_art())
                         .child(artwork_box(artwork_url, monogram, art_size, 10.0)),
@@ -110,13 +94,10 @@ pub fn media_square_card(
                                 0.0_f32
                             }
                         })
-                        .transition()
-                        .duration(card_transition_ms)
-                        .ease_out()
                         .group_hover(|s| s.opacity(1.0))
                         .group_focus_within(|s| s.opacity(1.0))
                         .hover(|s| s.opacity(0.94))
-                        .active(|s| s.scale(card_press_scale))
+                        .active(|s| s.opacity(0.86))
                         .focus_visible(|s| {
                             s.opacity(1.0)
                                 .outline(px(2.0))
@@ -140,16 +121,13 @@ pub fn media_square_card(
                 .flex_row()
                 .items_start()
                 .justify_between()
-                .gap_1()
+                .gap_2()
                 .child(
                     button()
                         .flex_1()
                         .min_w(px(0.0))
                         .gap_0p5()
                         .rounded(move || theme().radius)
-                        .transition()
-                        .duration(card_transition_ms)
-                        .ease_out()
                         .hover(|s| s.opacity(0.9))
                         .active(|s| s.opacity(0.78))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
@@ -169,14 +147,14 @@ pub fn media_square_card(
                             .accessibility_label("Track Actions")
                             .w(move || {
                                 px(if is_desktop_layout() {
-                                    26.0
+                                    32.0
                                 } else {
                                     MOBILE_MIN_TOUCH_TARGET
                                 })
                             })
                             .h(move || {
                                 px(if is_desktop_layout() {
-                                    26.0
+                                    32.0
                                 } else {
                                     MOBILE_MIN_TOUCH_TARGET
                                 })
@@ -184,11 +162,8 @@ pub fn media_square_card(
                             .items_center()
                             .justify_center()
                             .rounded_full()
-                            .transition()
-                            .duration(card_transition_ms)
-                            .ease_out()
                             .hover(|s| s.bg(pill_glass_hover))
-                            .active(|s| s.scale(card_press_scale))
+                            .active(|s| s.opacity(0.8))
                             .focus_visible(|s| {
                                 s.outline(px(2.0)).outline_color(move || theme().ring)
                             })

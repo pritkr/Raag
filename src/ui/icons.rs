@@ -3,8 +3,11 @@
 //! All icons render via `nsh_core::prelude::image(ImageSrc::svg_markup(...))` so they
 //! render sharply on macOS/Android native backends (`resvg`) and in `nsh_preview` web.
 
+use nsh_base::theme;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
+
+use crate::ui::tokens::{color_liked, color_on_cover};
 
 /// Converts an `AdaptiveColor` into a CSS hex color string for SVG attributes.
 pub fn adaptive_to_css(c: AdaptiveColor) -> String {
@@ -15,13 +18,20 @@ pub fn adaptive_to_css(c: AdaptiveColor) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// Music emblem mark matching the crisp red play-circle badge in the left sidebar header.
+/// Music emblem mark matching the crisp play-circle badge in the left sidebar header,
+/// styled from semantic `theme().primary` and `theme().primary_foreground` tokens.
 pub fn raag_brand_icon(size_px: f32) -> impl IntoElement {
-    const MARKUP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><circle cx="24" cy="24" r="22" fill="#FF0033"/><circle cx="24" cy="24" r="14.5" fill="none" stroke="#FFFFFF" stroke-width="2.4"/><polygon points="20,17 32,24 20,31" fill="#FFFFFF"/></svg>"##;
-    image(ImageSrc::svg_markup(MARKUP))
-        .w(px(size_px))
-        .h(px(size_px))
-        .object_fit(ResizeMode::Contain)
+    image(move || {
+        let bg = adaptive_to_css(theme().primary);
+        let fg = adaptive_to_css(theme().primary_foreground);
+        let markup = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><circle cx="24" cy="24" r="22" fill="{bg}"/><circle cx="24" cy="24" r="14.5" fill="none" stroke="{fg}" stroke-width="2.4"/><polygon points="21,17 33,24 21,31" fill="{fg}"/></svg>"##
+        );
+        ImageSrc::svg_markup(markup)
+    })
+    .w(px(size_px))
+    .h(px(size_px))
+    .object_fit(ResizeMode::Contain)
 }
 
 /// Legacy alias delegating to [`raag_brand_icon`].
@@ -29,13 +39,20 @@ pub fn yt_music_icon(size_px: f32) -> impl IntoElement {
     raag_brand_icon(size_px)
 }
 
-/// Liked Music auto-playlist gradient square icon (matches YT Music's purple/pink Liked tile).
+/// Liked Music auto-playlist gradient square icon sourced from semantic theme tokens.
 pub fn liked_music_tile_svg(size_px: f32) -> impl IntoElement {
-    const MARKUP: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><defs><linearGradient id="lg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#6b3df5"/><stop offset="100%" stop-color="#e34ba9"/></linearGradient></defs><rect width="48" height="48" rx="8" fill="url(#lg)"/><path d="M16 25v11h-4V25h4zm3 11h9.2c1.1 0 2-.7 2.3-1.7l2.2-7.1c.4-1.3-.6-2.7-2-2.7H26l1-4.8.1-.5c0-.5-.2-1-.6-1.4L25.4 17l-5.7 5.7c-.4.4-.7 1-.7 1.6V36z" fill="#FFFFFF"/></svg>"##;
-    image(ImageSrc::svg_markup(MARKUP))
-        .w(px(size_px))
-        .h(px(size_px))
-        .object_fit(ResizeMode::Cover)
+    image(move || {
+        let start = adaptive_to_css(theme().color("cover-5-from").unwrap_or(theme().primary));
+        let end = adaptive_to_css(color_liked());
+        let fg = adaptive_to_css(color_on_cover());
+        let markup = format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><defs><linearGradient id="lg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="{start}"/><stop offset="100%" stop-color="{end}"/></linearGradient></defs><rect width="48" height="48" rx="8" fill="url(#lg)"/><path d="M16 25v11h-4V25h4zm3 11h9.2c1.1 0 2-.7 2.3-1.7l2.2-7.1c.4-1.3-.6-2.7-2-2.7H26l1-4.8.1-.5c0-.5-.2-1-.6-1.4L25.4 17l-5.7 5.7c-.4.4-.7 1-.7 1.6V36z" fill="{fg}"/></svg>"##
+        );
+        ImageSrc::svg_markup(markup)
+    })
+    .w(px(size_px))
+    .h(px(size_px))
+    .object_fit(ResizeMode::Cover)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,7 +194,7 @@ fn svg_markup_for(kind: IconKind, hex: &str, size_px: f32) -> String {
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{hex}" stroke="{hex}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5" stroke-width="2.2"/></svg>"#
         ),
         IconKind::Play => format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{hex}" stroke="{hex}" stroke-width="1.5" stroke-linejoin="round"><polygon points="7 4 20 12 7 20 7 4"/></svg>"#
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{hex}" stroke="{hex}" stroke-width="1.5" stroke-linejoin="round"><polygon points="8 4 21 12 8 20 8 4"/></svg>"#
         ),
         IconKind::Pause => format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{hex}" stroke="{hex}" stroke-width="1.5" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>"#

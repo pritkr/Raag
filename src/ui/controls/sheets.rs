@@ -8,6 +8,7 @@ use crate::store::{self, AppTab};
 use crate::ui::controls::context_menu::{track_sheet_header_preview, track_youtube_music_url};
 use crate::ui::controls::primitives::{confirm_destructive, labeled_input};
 use crate::ui::icons::{IconKind, icon};
+use crate::ui::text_format::quote_term;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, frosted_card_surface, glass_hairline, glass_specular_hairline,
     is_desktop_layout, motion, overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card,
@@ -15,15 +16,11 @@ use crate::ui::tokens::{
 };
 
 fn sheet_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    crate::ui::controls::ui_press_ms()
 }
 
 fn sheet_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    crate::ui::controls::ui_press_scale()
 }
 
 /// Shared modal backdrop scrim with click/tap-outside dismissal behind the foreground sheet panel.
@@ -108,7 +105,11 @@ pub fn modal_panel_container(
                         .text_color(move || theme().muted_foreground),
                 ),
         )
-        .child(scroll().max_h(px(520.0)).child(content))
+        .child(
+            scroll()
+                .max_h(move || px((window().height.0 - 180.0).clamp(220.0, 520.0)))
+                .child(content),
+        )
 }
 
 /// Accessible >= 48dp action sheet row with leading icon and label.
@@ -237,12 +238,14 @@ pub fn track_action_sheet() -> impl IntoElement {
                                 Some(DownloadStatus::Completed) => {
                                     let id = vid_dl.clone();
                                     let title = t_dl.title.clone();
-                                    let undo_track = t_dl.clone();
-                                    store::delete_download(&id);
-                                    store::set_status_banner_with_action(
-                                        format!("Removed “{title}” from Downloads"),
-                                        "Undo",
-                                        move || store::enqueue_download(undo_track.clone()),
+                                    confirm_destructive(
+                                        "Remove offline download?",
+                                        format!(
+                                            "Remove {} from offline downloads on this device?",
+                                            quote_term(&title)
+                                        ),
+                                        "Remove Download",
+                                        move || store::delete_download(&id),
                                     );
                                 }
                             }
@@ -414,7 +417,7 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                                 .child(labeled_input(
                                     "Playlist name",
                                     "new-playlist-title-input",
-                                    "e.g. Late Night Raag",
+                                    "Late Night Raag",
                                     move || new_title.get(),
                                     move |s| new_title.set(s.to_owned()),
                                 ))
