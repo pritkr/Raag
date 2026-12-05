@@ -21,7 +21,7 @@ use crate::ui::controls::{
     active_state_dot, artwork_box, confirm_destructive, last_interaction_was_keyboard,
     mark_pointer_interaction, open_sleep_timer_sheet, open_speed_sheet, secondary_button,
     seek_slider, setting_switch, sleep_timer_badge_label, speed_badge_label, status_card,
-    svg_icon_button, ui_press_ms, ui_press_scale, volume_slider,
+    svg_icon_button, ui_palette_fade_ms, ui_press_ms, ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, reactive_icon};
 use crate::ui::text_format::quote_term;
@@ -130,6 +130,9 @@ fn top_header_bar(desktop: bool) -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Thin)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .child(
@@ -280,6 +283,9 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
                 .inset_0()
                 .rounded(radius_panel)
                 .bg(move || ambient_accent_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 .shadow_2xl()
                 .opacity(0.24)
                 .pointer_events(PointerEvents::None)
@@ -1040,6 +1046,9 @@ fn now_playing_control_dock(desktop: bool) -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Regular)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .border_t_color(glass_specular_hairline)
@@ -1820,6 +1829,9 @@ fn mobile_now_playing_tabs_card() -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Regular)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .child(now_playing_tab_bar())
@@ -2058,31 +2070,97 @@ fn mobile_now_playing_tabs_card() -> impl IntoElement {
 
 fn mobile_now_playing() -> impl IntoElement {
     let art_size = if is_narrow_viewport() { 236.0 } else { 268.0 };
-    scroll().flex_1().child(
-        view()
-            .w_full()
-            .p_4()
-            .gap_4()
-            .items_center()
-            .pb_safe_area_plus(px(16.0))
-            .child(top_header_bar(false))
-            .child(focal_artwork(art_size))
-            .child(track_info_and_actions())
-            .child(now_playing_control_dock(false))
-            .child(sponsorblock_badge())
-            .child(mobile_now_playing_tabs_card())
-            .child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .justify_center()
-                    .gap_3()
-                    .child(secondary_button("Open Lyrics", || {
-                        store::set_tab(AppTab::Lyrics)
-                    }))
-                    .child(secondary_button("Up Next Queue", || {
-                        store::set_tab(AppTab::Queue)
-                    })),
-            ),
-    )
+    let reduced = store::reduced_motion();
+    let enter_opacity = animated_value(0.0);
+    let enter_y = animated_value(if reduced { 0.0 } else { 36.0 });
+    let drag_y = animated_value(0.0);
+
+    enter_opacity.timing(
+        1.0,
+        motion::crossfade_ms(motion::PLAYER_ENTER_MS, reduced),
+        Easing::EaseOut,
+    );
+    if !reduced {
+        enter_y.timing(0.0, motion::PLAYER_ENTER_MS, Easing::EaseOut);
+    }
+
+    let swipe_collapse_header = view()
+        .w_full()
+        .px_4()
+        .pt_2()
+        .pb_2()
+        .gap_2()
+        .items_center()
+        .pan_values(None, Some(&drag_y))
+        .on_pan_end(move |e: &PanEvent| {
+            let dy = e.translation.y.0;
+            let should_collapse = !e.cancelled
+                && (dy >= motion::PLAYER_DISMISS_DISTANCE
+                    || (dy > 28.0 && e.velocity_y >= motion::PLAYER_DISMISS_VELOCITY));
+            if should_collapse {
+                store::go_back();
+            } else if store::reduced_motion() {
+                drag_y.set(0.0);
+            } else {
+                drag_y.spring(
+                    0.0,
+                    Spring {
+                        velocity: Some(e.velocity_y),
+                        ..Spring::default()
+                    },
+                );
+            }
+        })
+        .child(
+            view()
+                .w(px(36.0))
+                .h(px(4.0))
+                .rounded_full()
+                .bg(move || theme().muted_foreground.opacity(0.42))
+                .accessibility_elements_hidden(true),
+        )
+        .child(top_header_bar(false));
+
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .bind_opacity(&enter_opacity)
+        .bind_translate_y(&enter_y)
+        .child(
+            view()
+                .flex_1()
+                .min_h(px(0.0))
+                .bind_translate_y(&drag_y.interpolate(&[-32.0, 0.0, 460.0], &[-6.0, 0.0, 460.0]))
+                .bind_opacity(&drag_y.interpolate(&[0.0, 320.0], &[1.0, 0.72]))
+                .child(swipe_collapse_header)
+                .child(
+                    scroll().flex_1().child(
+                        view()
+                            .w_full()
+                            .px_4()
+                            .pt_2()
+                            .gap_4()
+                            .items_center()
+                            .pb_safe_area_plus(px(16.0))
+                            .child(focal_artwork(art_size))
+                            .child(track_info_and_actions())
+                            .child(now_playing_control_dock(false))
+                            .child(sponsorblock_badge())
+                            .child(mobile_now_playing_tabs_card())
+                            .child(
+                                view()
+                                    .w_full()
+                                    .flex_row()
+                                    .justify_center()
+                                    .gap_3()
+                                    .child(secondary_button("Open Lyrics", || {
+                                        store::set_tab(AppTab::Lyrics)
+                                    }))
+                                    .child(secondary_button("Up Next Queue", || {
+                                        store::set_tab(AppTab::Queue)
+                                    })),
+                            ),
+                    ),
+                ),
+        )
 }

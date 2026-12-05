@@ -7,7 +7,9 @@ use resonance_contract::format_duration_ms;
 
 use crate::store::{self, AppTab, DesktopSidePanel};
 use crate::ui::controls::context_menu::{TrackMenuContext, track_context_menu};
-use crate::ui::controls::navigation::{mark_pointer_interaction, ui_press_ms, ui_press_scale};
+use crate::ui::controls::navigation::{
+    mark_pointer_interaction, ui_palette_fade_ms, ui_press_ms, ui_press_scale,
+};
 use crate::ui::controls::primitives::{active_state_dot, svg_icon_button};
 use crate::ui::controls::sleep_timer_sheet::{open_sleep_timer_sheet, sleep_timer_badge_label};
 use crate::ui::controls::speed_sheet::{open_speed_sheet, speed_badge_label};
@@ -118,6 +120,9 @@ pub fn desktop_player_bar() -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Chrome)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_hairline)
         // Thin full-width interactive progress bar flush along the top edge (expands cleanly on hover/focus)
@@ -802,6 +807,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
+                                .on_press_down(mark_pointer_interaction)
                                 .on_press(|| {
                                     if is_desktop_panel_visible() {
                                         store::toggle_desktop_side_panel(DesktopSidePanel::Queue);
@@ -910,6 +916,9 @@ pub fn mini_player_bar(
         .backdrop_material(BackdropMaterial::Chrome)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_specular_hairline)
         .child(

@@ -550,6 +550,9 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
         .pointer_events(PointerEvents::None)
         .accessibility_elements_hidden(true)
         .bg(move || ambient_backdrop_color(store::active_ambient_palette()))
+        .transition_colors()
+        .duration(crate::ui::controls::ui_palette_fade_ms)
+        .ease_out()
         .child(when(
             move || store::dynamic_background() && shaders_available() && has_shader,
             {

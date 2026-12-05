@@ -68,6 +68,11 @@ pub fn ui_sidebar_ms() -> f32 {
     )
 }
 
+/// Shared non-spatial color cross-fade duration matching `ambient_shell_backdrop` (`250ms`, or `200ms` reduced).
+pub fn ui_palette_fade_ms() -> f32 {
+    motion::crossfade_ms(motion::PALETTE_FADE_MS, store::reduced_motion())
+}
+
 
 /// Accessible navigation pill button (>= 48dp touch height).
 pub fn nav_pill_button(

@@ -8,8 +8,8 @@ use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, artwork_outline, color_control, color_control_fg,
     color_destructive_foreground, color_hero_pill_bg, color_hero_pill_fg, color_on_cover,
-    color_player_accent, cover_gradient_pair, glass_hairline, is_desktop_layout, pill_glass_hover,
-    pill_glass_surface, radius_card, radius_pill,
+    color_player_accent, cover_gradient_pair, glass_hairline, is_desktop_layout, motion,
+    pill_glass_hover, pill_glass_surface, radius_card, radius_pill,
 };
 
 fn press_duration_ms() -> f32 {
@@ -562,7 +562,43 @@ pub fn artwork_box(
         })
 }
 
-/// Styled toggle switch with fully styled track & thumb parts.
+fn switch_duration_ms() -> f32 {
+    motion::transition_ms(motion::SWITCH_MS, crate::store::reduced_motion())
+}
+
+fn styled_switch(
+    label: &'static str,
+    checked: impl Fn() -> bool + 'static,
+    on_change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    switch()
+        .checked(checked)
+        .on_change(move |v: &bool| on_change(*v))
+        .accessibility_label(label)
+        .track_style(|s| {
+            s.w(px(44.0))
+                .h(px(24.0))
+                .p(px(2.0))
+                .rounded_full()
+                .bg(move || theme().muted)
+                .transition_colors()
+                .duration(switch_duration_ms)
+                .ease_out()
+                .checked(|s| s.bg(move || theme().primary))
+        })
+        .thumb_style(|s| {
+            s.size(px(20.0))
+                .rounded_full()
+                .bg(move || theme().background)
+                .shadow_sm()
+                .transition_transform()
+                .duration(switch_duration_ms)
+                .ease_out()
+                .checked(|s| s.translate_x(px(20.0)))
+        })
+}
+
+/// Styled toggle switch with animated track & thumb parts honoring reduced motion.
 /// Uses a clean single-plane inset surface (no double outer border when nested inside glass cards).
 pub fn setting_switch(
     label: &'static str,
@@ -584,14 +620,7 @@ pub fn setting_switch(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
-        .child(
-            switch()
-                .checked(checked)
-                .on_change(move |v: &bool| on_change(*v))
-                .accessibility_label(label)
-                .track_class("w-11 h-6 rounded-full bg-muted p-0.5 checked:bg-primary")
-                .thumb_class("size-5 rounded-full bg-background checked:translate-x-5"),
-        )
+        .child(styled_switch(label, checked, on_change))
 }
 
 /// Styled toggle switch with a crisp title and a muted secondary description underneath.
@@ -628,12 +657,5 @@ pub fn setting_switch_with_description(
                         .text_color(move || theme().muted_foreground),
                 ),
         )
-        .child(
-            switch()
-                .checked(checked)
-                .on_change(move |v: &bool| on_change(*v))
-                .accessibility_label(label)
-                .track_class("w-11 h-6 rounded-full bg-muted p-0.5 checked:bg-primary")
-                .thumb_class("size-5 rounded-full bg-background checked:translate-x-5"),
-        )
+        .child(styled_switch(label, checked, on_change))
 }

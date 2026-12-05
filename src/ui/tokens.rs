@@ -34,6 +34,8 @@ pub mod motion {
 
     /// Micro-interaction press response duration (ms, Apple instant pointer-down cadence).
     pub const PRESS_MS: f32 = 100.0;
+    /// Toggle switch track color & thumb glide duration (ms).
+    pub const SWITCH_MS: f32 = 160.0;
     /// Artwork-driven ambient shader palette cross-fade duration (ms).
     pub const PALETTE_FADE_MS: f32 = 250.0;
     /// Calm non-spatial opacity/color cross-fade duration under reduced motion (ms).
@@ -42,12 +44,28 @@ pub mod motion {
     pub const STAGE_INTENSITY_MS: f32 = 250.0;
     /// Desktop sidebar collapse/expand transition duration (ms).
     pub const SIDEBAR_MS: f32 = 200.0;
+    /// Floating status toast entrance duration (ms).
+    pub const TOAST_ENTER_MS: f32 = 200.0;
+    /// Desktop right-hand side panel entrance duration (ms).
+    pub const PANEL_ENTER_MS: f32 = 200.0;
+    /// Mobile/Android modal bottom sheet entrance duration (ms).
+    pub const SHEET_ENTER_MS: f32 = 220.0;
+    /// Mobile Now Playing screen entrance duration (ms).
+    pub const PLAYER_ENTER_MS: f32 = 240.0;
     /// Synced lyric active-line handoff duration (ms).
     pub const LYRIC_MS: f32 = 200.0;
     /// Tactile confirmation duration for Like / Play-Pause state toggles (ms).
     pub const ICON_FEEDBACK_MS: f32 = 140.0;
     /// Tactile button press scale (exact 0.97, gated by `!store::reduced_motion()`).
     pub const PRESS_SCALE: f32 = 0.97;
+    /// Minimum downward pan distance (pt) to dismiss a mobile/Android bottom sheet.
+    pub const SHEET_DISMISS_DISTANCE: f32 = 96.0;
+    /// Minimum downward fling velocity (pt/s) to dismiss a mobile/Android bottom sheet.
+    pub const SHEET_DISMISS_VELOCITY: f32 = 680.0;
+    /// Minimum downward pan distance (pt) to collapse mobile Now Playing.
+    pub const PLAYER_DISMISS_DISTANCE: f32 = 112.0;
+    /// Minimum downward fling velocity (pt/s) to collapse mobile Now Playing.
+    pub const PLAYER_DISMISS_VELOCITY: f32 = 720.0;
 
     /// Strictly capped backdrop blur tokens (< 20px for crisp 60/120fps glass compositing).
     /// Nested overlays and cards use lighter 12px blur to avoid heavy stacked double-readback passes.

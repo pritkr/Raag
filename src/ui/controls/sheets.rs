@@ -24,12 +24,97 @@ fn sheet_press_scale() -> f32 {
 }
 
 /// Shared modal backdrop scrim with click/tap-outside dismissal behind the foreground sheet panel.
-/// Automatically anchors sheets to the bottom drawer edge on mobile viewports (`< 820px`).
+/// Automatically anchors sheets to the bottom drawer edge on mobile/Android viewports (`< 820px`)
+/// with a native slide-up entrance and velocity-aware drag-to-dismiss gesture.
 pub fn modal_sheet_backdrop(
     test_id_name: &'static str,
     on_dismiss: impl Fn() + 'static,
     panel: impl IntoElement,
 ) -> impl IntoElement {
+    let is_mobile_sheet = !is_desktop_layout();
+    let reduced = store::reduced_motion();
+    let on_dismiss = std::rc::Rc::new(on_dismiss);
+    let dismiss_scrim = std::rc::Rc::clone(&on_dismiss);
+    let dismiss_pan = std::rc::Rc::clone(&on_dismiss);
+
+    let scrim_enter_opacity = animated_value(if is_mobile_sheet { 0.0 } else { 1.0 });
+    let panel_enter_opacity = animated_value(if is_mobile_sheet { 0.0 } else { 1.0 });
+    let panel_enter_y = animated_value(if is_mobile_sheet && !reduced {
+        40.0
+    } else {
+        0.0
+    });
+    let drag_y = animated_value(0.0);
+
+    if is_mobile_sheet {
+        let fade_ms = motion::crossfade_ms(motion::SHEET_ENTER_MS, reduced);
+        scrim_enter_opacity.timing(1.0, fade_ms, Easing::EaseOut);
+        panel_enter_opacity.timing(1.0, fade_ms, Easing::EaseOut);
+        if !reduced {
+            panel_enter_y.timing(0.0, motion::SHEET_ENTER_MS, Easing::EaseOut);
+        }
+    }
+
+    let scrim = view()
+        .absolute()
+        .inset_0()
+        .bind_opacity(&scrim_enter_opacity)
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .when(is_mobile_sheet, |v| {
+                    v.bind_opacity(&drag_y.interpolate(&[0.0, 260.0], &[1.0, 0.2]))
+                })
+                .child(
+                    button()
+                        .test_id("modal-sheet-scrim")
+                        .accessibility_label("Dismiss sheet")
+                        .absolute()
+                        .inset_0()
+                        .bg(overlay_scrim)
+                        .on_press(move || dismiss_scrim()),
+                ),
+        );
+
+    let panel_slot = view()
+        .relative()
+        .w_full()
+        .items_center()
+        .bind_opacity(&panel_enter_opacity)
+        .bind_translate_y(&panel_enter_y)
+        .child(
+            view()
+                .w_full()
+                .items_center()
+                .when(is_mobile_sheet, move |v| {
+                    v.bind_translate_y(
+                        &drag_y.interpolate(&[-36.0, 0.0, 420.0], &[-6.0, 0.0, 420.0]),
+                    )
+                    .pan_values(None, Some(&drag_y))
+                    .on_pan_end(move |e: &PanEvent| {
+                        let dy = e.translation.y.0;
+                        let should_dismiss = !e.cancelled
+                            && (dy >= motion::SHEET_DISMISS_DISTANCE
+                                || (dy > 24.0 && e.velocity_y >= motion::SHEET_DISMISS_VELOCITY));
+                        if should_dismiss {
+                            dismiss_pan();
+                        } else if store::reduced_motion() {
+                            drag_y.set(0.0);
+                        } else {
+                            drag_y.spring(
+                                0.0,
+                                Spring {
+                                    velocity: Some(e.velocity_y),
+                                    ..Spring::default()
+                                },
+                            );
+                        }
+                    })
+                })
+                .child(panel),
+        );
+
     view()
         .test_id(test_id_name)
         .absolute()
@@ -38,16 +123,8 @@ pub fn modal_sheet_backdrop(
         .justify_center()
         .p_4()
         .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
-        .child(
-            button()
-                .test_id("modal-sheet-scrim")
-                .accessibility_label("Dismiss sheet")
-                .absolute()
-                .inset_0()
-                .bg(overlay_scrim)
-                .on_press(on_dismiss),
-        )
-        .child(view().relative().w_full().items_center().child(panel))
+        .child(scrim)
+        .child(panel_slot)
 }
 
 /// Frosted glassmorphism panel container (`BackdropMaterial::Thick`) for modals & sheets.
@@ -72,6 +149,9 @@ pub fn modal_panel_container(
         .backdrop_material(BackdropMaterial::Thick)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(crate::ui::controls::ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .border_t_color(glass_specular_hairline)

@@ -14,13 +14,14 @@ use resonance_contract::RoomRole;
 use resonance_core::rooms::RoomStateSnapshot;
 
 use crate::ui::controls::{
-    confirm_destructive, glass_pill_button, hero_pill_button, secondary_button,
-    set_text_input_focused,
+    confirm_destructive, glass_pill_button, hero_pill_button, mark_pointer_interaction,
+    secondary_button, set_text_input_focused, ui_press_ms, ui_press_scale,
 };
 use crate::ui::icons::IconKind;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_destructive_foreground, frosted_settings_card,
-    glass_hairline, is_desktop_layout, pill_glass_surface, radius_card, radius_pill,
+    glass_hairline, is_desktop_layout, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_pill,
 };
 
 #[derive(Clone)]
@@ -226,11 +227,19 @@ pub fn listen_together_screen(
                                                         .bg(pill_glass_surface)
                                                         .border_1()
                                                         .border_color(glass_hairline)
+                                                        .transition()
+                                                        .duration(ui_press_ms)
+                                                        .ease_out()
+                                                        .hover(|s| s.bg(pill_glass_hover))
+                                                        .active(|s| {
+                                                            s.scale(ui_press_scale).opacity(0.84)
+                                                        })
                                                         .focus_visible(|s| {
                                                             s.outline(px(2.0)).outline_color(
                                                                 move || theme().ring,
                                                             )
                                                         })
+                                                        .on_press_down(mark_pointer_interaction)
                                                         .on_press(move || cb_e(label.clone()))
                                                         .child(text(emoji).text_sm().text_color(
                                                             move || theme().foreground,

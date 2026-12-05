@@ -26,9 +26,10 @@ use crate::store::{self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, S
 use crate::ui::controls::{
     GLOBAL_SHORTCUT_GROUPS, active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop,
     artwork_box, back_button, cast_picker_sheet, confirm_destructive, desktop_player_bar,
-    live_equalizer_indicator, mark_pointer_interaction, mini_player_bar, modal_sheet_backdrop,
-    search_shortcut_badge, setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button,
-    track_action_sheet, ui_press_ms, ui_press_scale, volume_slider,
+    last_interaction_was_keyboard, live_equalizer_indicator, mark_pointer_interaction,
+    mini_player_bar, modal_sheet_backdrop, search_shortcut_badge, setting_switch,
+    sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet, ui_palette_fade_ms,
+    ui_press_ms, ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
 use crate::ui::tokens::{
@@ -497,8 +498,22 @@ fn status_toast() -> impl IntoElement {
         .child(when(
             || store::status_banner().is_some(),
             || {
+                let reduced = store::reduced_motion();
+                let enter_opacity = animated_value(0.0);
+                let enter_y = animated_value(if reduced { 0.0 } else { 12.0 });
+                enter_opacity.timing(
+                    1.0,
+                    motion::crossfade_ms(motion::TOAST_ENTER_MS, reduced),
+                    Easing::EaseOut,
+                );
+                if !reduced {
+                    enter_y.timing(0.0, motion::TOAST_ENTER_MS, Easing::EaseOut);
+                }
+
                 view()
                     .test_id("global-status-toast")
+                    .bind_opacity(&enter_opacity)
+                    .bind_translate_y(&enter_y)
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -510,6 +525,9 @@ fn status_toast() -> impl IntoElement {
                     .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
                     .backdrop_material(BackdropMaterial::Regular)
                     .bg(frosted_card_surface)
+                    .transition_colors()
+                    .duration(ui_palette_fade_ms)
+                    .ease_out()
                     .border_1()
                     .border_color(glass_hairline)
                     .border_t_color(glass_specular_hairline)
@@ -828,6 +846,9 @@ fn desktop_sidebar() -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Thin)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_sidebar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_r_1()
         .border_color(glass_hairline)
         // Top header row: Hamburger menu toggle + Raag emblem + "Raag" wordmark
@@ -1151,6 +1172,9 @@ fn desktop_top_header() -> impl IntoElement {
                 .backdrop_material(BackdropMaterial::Thin)
                 .glass_effect(nsh_core::GlassEffect::Regular)
                 .bg(frosted_header_surface)
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 // Left: Back / Forward / Refresh circular ghost buttons
                 .child(
                     view()
@@ -1426,8 +1450,25 @@ fn desktop_side_panel() -> impl IntoElement {
     let is_related = move || store::desktop_side_panel() == DesktopSidePanel::Related;
 
     when(show_panel, move || {
+        let reduced = store::reduced_motion();
+        let from_keyboard = last_interaction_was_keyboard();
+        let enter_opacity = animated_value(if from_keyboard { 1.0 } else { 0.0 });
+        let enter_x = animated_value(if reduced || from_keyboard { 0.0 } else { 18.0 });
+        if !from_keyboard {
+            enter_opacity.timing(
+                1.0,
+                motion::crossfade_ms(motion::PANEL_ENTER_MS, reduced),
+                Easing::EaseOut,
+            );
+            if !reduced {
+                enter_x.timing(0.0, motion::PANEL_ENTER_MS, Easing::EaseOut);
+            }
+        }
+
         view()
             .test_id("desktop-side-panel")
+            .bind_opacity(&enter_opacity)
+            .bind_translate_x(&enter_x)
             .z_index(30)
             .w(px(344.0))
             .h_full()
@@ -1437,6 +1478,9 @@ fn desktop_side_panel() -> impl IntoElement {
             .backdrop_material(BackdropMaterial::Regular)
             .glass_effect(nsh_core::GlassEffect::Regular)
             .bg(frosted_drawer_surface)
+            .transition_colors()
+            .duration(ui_palette_fade_ms)
+            .ease_out()
             .border_l_1()
             .border_color(glass_hairline)
             // Top bar: "Up next" title + Save to Playlist, Clear Queue, Close buttons
@@ -2026,6 +2070,9 @@ fn mobile_bottom_nav() -> impl IntoElement {
         .backdrop_blur(px(motion::GLASS_BLUR_BAR))
         .backdrop_material(BackdropMaterial::Chrome)
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_hairline)
         .child(mobile_nav_item(AppTab::Home, "Home", IconKind::Home))
@@ -2059,6 +2106,9 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
             .backdrop_material(BackdropMaterial::Regular)
             .glass_effect(nsh_core::GlassEffect::Regular)
             .bg(frosted_card_surface)
+            .transition_colors()
+            .duration(ui_palette_fade_ms)
+            .ease_out()
             .border_1()
             .border_color(glass_hairline)
             .border_t_color(glass_specular_hairline)
@@ -2265,6 +2315,9 @@ fn desktop_volume_popover() -> impl IntoElement {
             .backdrop_material(BackdropMaterial::Regular)
             .glass_effect(nsh_core::GlassEffect::Regular)
             .bg(frosted_card_surface)
+            .transition_colors()
+            .duration(ui_palette_fade_ms)
+            .ease_out()
             .border_1()
             .border_color(glass_hairline)
             .border_t_color(glass_specular_hairline)

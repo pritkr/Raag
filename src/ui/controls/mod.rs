@@ -35,7 +35,7 @@ pub use navigation::{
     dispatch_global_shortcut, is_text_input_focused, last_interaction_was_keyboard,
     mark_keyboard_interaction, mark_pointer_interaction, mobile_bottom_nav_bar, nav_pill_button,
     register_global_shortcuts, search_shortcut_badge, section_header_row, set_text_input_focused,
-    ui_press_ms, ui_press_scale, ui_sidebar_ms,
+    ui_palette_fade_ms, ui_press_ms, ui_press_scale, ui_sidebar_ms,
 };
 pub use primitives::{
     active_state_dot, artwork_box, back_button, confirm_destructive, destructive_button,
