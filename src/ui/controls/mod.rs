@@ -32,10 +32,11 @@ pub use context_menu::{TrackMenuContext, track_context_menu};
 pub use media_rows::{compact_mix_row, skeleton_row, track_row_view};
 pub use navigation::{
     GLOBAL_SHORTCUT_GROUPS, ShortcutGroup, desktop_responsive_shell_helpers,
-    dispatch_global_shortcut, is_text_input_focused, last_interaction_was_keyboard,
-    mark_keyboard_interaction, mark_pointer_interaction, mobile_bottom_nav_bar, nav_pill_button,
-    register_global_shortcuts, search_shortcut_badge, section_header_row, set_text_input_focused,
-    ui_palette_fade_ms, ui_press_ms, ui_press_scale, ui_sidebar_ms,
+    dispatch_global_shortcut, finish_vertical_dismiss_pan, is_text_input_focused,
+    last_interaction_was_keyboard, mark_keyboard_interaction, mark_pointer_interaction,
+    mobile_bottom_nav_bar, nav_pill_button, register_global_shortcuts, search_shortcut_badge,
+    section_header_row, set_text_input_focused, ui_palette_fade_ms, ui_press_ms, ui_press_scale,
+    ui_sidebar_ms,
 };
 pub use primitives::{
     active_state_dot, artwork_box, back_button, confirm_destructive, destructive_button,

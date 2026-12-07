@@ -73,6 +73,35 @@ pub fn ui_palette_fade_ms() -> f32 {
     motion::crossfade_ms(motion::PALETTE_FADE_MS, store::reduced_motion())
 }
 
+/// Completes a vertical drag-to-dismiss gesture (mobile/Android sheet or mobile Now Playing).
+/// Reads the live bound offset (`value_y`) so interrupted mid-spring catches dismiss accurately,
+/// calls `on_dismiss` immediately past thresholds (no exit animation), and otherwise springs
+/// back to rest carrying the gesture's release velocity (instant snap under reduced motion).
+pub fn finish_vertical_dismiss_pan(
+    drag_y: AnimatedValue,
+    e: &PanEvent,
+    min_distance: f32,
+    min_velocity: f32,
+    on_dismiss: &dyn Fn(),
+) {
+    let dy = e.value_y.unwrap_or(e.translation.y.0);
+    let should_dismiss =
+        !e.cancelled && (dy >= min_distance || (dy > 24.0 && e.velocity_y >= min_velocity));
+    if should_dismiss {
+        on_dismiss();
+    } else if store::reduced_motion() {
+        drag_y.set(0.0);
+    } else {
+        drag_y.spring(
+            0.0,
+            Spring {
+                velocity: Some(e.velocity_y),
+                ..Spring::default()
+            },
+        );
+    }
+}
+
 
 /// Accessible navigation pill button (>= 48dp touch height).
 pub fn nav_pill_button(
@@ -166,6 +195,9 @@ where
         .items_center()
         .justify_around()
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_hairline)
         .children(items)

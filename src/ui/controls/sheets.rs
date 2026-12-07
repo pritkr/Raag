@@ -40,7 +40,7 @@ pub fn modal_sheet_backdrop(
     let scrim_enter_opacity = animated_value(if is_mobile_sheet { 0.0 } else { 1.0 });
     let panel_enter_opacity = animated_value(if is_mobile_sheet { 0.0 } else { 1.0 });
     let panel_enter_y = animated_value(if is_mobile_sheet && !reduced {
-        40.0
+        32.0
     } else {
         0.0
     });
@@ -93,23 +93,13 @@ pub fn modal_sheet_backdrop(
                     )
                     .pan_values(None, Some(&drag_y))
                     .on_pan_end(move |e: &PanEvent| {
-                        let dy = e.translation.y.0;
-                        let should_dismiss = !e.cancelled
-                            && (dy >= motion::SHEET_DISMISS_DISTANCE
-                                || (dy > 24.0 && e.velocity_y >= motion::SHEET_DISMISS_VELOCITY));
-                        if should_dismiss {
-                            dismiss_pan();
-                        } else if store::reduced_motion() {
-                            drag_y.set(0.0);
-                        } else {
-                            drag_y.spring(
-                                0.0,
-                                Spring {
-                                    velocity: Some(e.velocity_y),
-                                    ..Spring::default()
-                                },
-                            );
-                        }
+                        crate::ui::controls::finish_vertical_dismiss_pan(
+                            drag_y,
+                            e,
+                            motion::SHEET_DISMISS_DISTANCE,
+                            motion::SHEET_DISMISS_VELOCITY,
+                            &*dismiss_pan,
+                        );
                     })
                 })
                 .child(panel),

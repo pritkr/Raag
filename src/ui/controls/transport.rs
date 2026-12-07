@@ -56,9 +56,19 @@ pub fn seek_slider(
         .track_class("w-full h-6 justify-center")
         .indicator_class("w-full h-1.5 rounded-full bg-muted")
         .range_class("rounded-full")
-        .range_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .range_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .thumb_class("size-4 rounded-full shadow-sm")
-        .thumb_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .thumb_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .on_change(move |v: &SliderValue| {
             on_seek(v.start().max(0.0).round() as u64);
         })
@@ -78,9 +88,19 @@ pub fn volume_slider(
         .track_class("w-16 h-6 justify-center")
         .indicator_class("w-full h-1 rounded-full bg-muted")
         .range_class("rounded-full")
-        .range_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .range_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .thumb_class("size-2.5 rounded-full")
-        .thumb_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .thumb_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .on_change(move |v: &SliderValue| {
             on_change(v.start() as f32);
         })
@@ -154,6 +174,9 @@ pub fn desktop_player_bar() -> impl IntoElement {
                         .range_class("h-1 rounded-full")
                         .range_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                                .transition_colors()
+                                .duration(ui_palette_fade_ms)
+                                .ease_out()
                         })
                         .thumb_class(if cfg!(target_os = "android") {
                             "size-4 rounded-full opacity-100 shadow-sm"

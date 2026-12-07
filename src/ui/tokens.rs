@@ -45,7 +45,7 @@ pub mod motion {
     /// Desktop sidebar collapse/expand transition duration (ms).
     pub const SIDEBAR_MS: f32 = 200.0;
     /// Floating status toast entrance duration (ms).
-    pub const TOAST_ENTER_MS: f32 = 200.0;
+    pub const TOAST_ENTER_MS: f32 = 180.0;
     /// Desktop right-hand side panel entrance duration (ms).
     pub const PANEL_ENTER_MS: f32 = 200.0;
     /// Mobile/Android modal bottom sheet entrance duration (ms).

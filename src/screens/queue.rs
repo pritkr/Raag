@@ -229,6 +229,9 @@ fn queue_header() -> impl IntoElement {
         .backdrop_blur(px(crate::ui::tokens::motion::GLASS_BLUR_CARD))
         .backdrop_material(BackdropMaterial::Thin)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(crate::ui::controls::ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .child(

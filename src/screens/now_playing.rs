@@ -18,10 +18,11 @@ use resonance_contract::{DownloadStatus, LyricSyncKind, RepeatMode, format_durat
 use crate::screens::lyrics::{LyricsScrollMode, update_lyrics_scroll_mode};
 use crate::store::{self, AppTab, NowPlayingTab};
 use crate::ui::controls::{
-    active_state_dot, artwork_box, confirm_destructive, last_interaction_was_keyboard,
-    mark_pointer_interaction, open_sleep_timer_sheet, open_speed_sheet, secondary_button,
-    seek_slider, setting_switch, sleep_timer_badge_label, speed_badge_label, status_card,
-    svg_icon_button, ui_palette_fade_ms, ui_press_ms, ui_press_scale, volume_slider,
+    active_state_dot, artwork_box, confirm_destructive, finish_vertical_dismiss_pan,
+    last_interaction_was_keyboard, mark_pointer_interaction, open_sleep_timer_sheet,
+    open_speed_sheet, secondary_button, seek_slider, setting_switch, sleep_timer_badge_label,
+    speed_badge_label, status_card, svg_icon_button, ui_palette_fade_ms, ui_press_ms,
+    ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, reactive_icon};
 use crate::ui::text_format::quote_term;
@@ -2072,7 +2073,7 @@ fn mobile_now_playing() -> impl IntoElement {
     let art_size = if is_narrow_viewport() { 236.0 } else { 268.0 };
     let reduced = store::reduced_motion();
     let enter_opacity = animated_value(0.0);
-    let enter_y = animated_value(if reduced { 0.0 } else { 36.0 });
+    let enter_y = animated_value(if reduced { 0.0 } else { 28.0 });
     let drag_y = animated_value(0.0);
 
     enter_opacity.timing(
@@ -2093,31 +2094,27 @@ fn mobile_now_playing() -> impl IntoElement {
         .items_center()
         .pan_values(None, Some(&drag_y))
         .on_pan_end(move |e: &PanEvent| {
-            let dy = e.translation.y.0;
-            let should_collapse = !e.cancelled
-                && (dy >= motion::PLAYER_DISMISS_DISTANCE
-                    || (dy > 28.0 && e.velocity_y >= motion::PLAYER_DISMISS_VELOCITY));
-            if should_collapse {
-                store::go_back();
-            } else if store::reduced_motion() {
-                drag_y.set(0.0);
-            } else {
-                drag_y.spring(
-                    0.0,
-                    Spring {
-                        velocity: Some(e.velocity_y),
-                        ..Spring::default()
-                    },
-                );
-            }
+            finish_vertical_dismiss_pan(
+                drag_y,
+                e,
+                motion::PLAYER_DISMISS_DISTANCE,
+                motion::PLAYER_DISMISS_VELOCITY,
+                &store::go_back,
+            );
         })
         .child(
             view()
-                .w(px(36.0))
-                .h(px(4.0))
-                .rounded_full()
-                .bg(move || theme().muted_foreground.opacity(0.42))
-                .accessibility_elements_hidden(true),
+                .w_full()
+                .items_center()
+                .py_0p5()
+                .accessibility_elements_hidden(true)
+                .child(
+                    view()
+                        .w(px(36.0))
+                        .h(px(4.0))
+                        .rounded_full()
+                        .bg(move || theme().muted_foreground.opacity(0.42)),
+                ),
         )
         .child(top_header_bar(false));
 
@@ -2131,7 +2128,10 @@ fn mobile_now_playing() -> impl IntoElement {
                 .flex_1()
                 .min_h(px(0.0))
                 .bind_translate_y(&drag_y.interpolate(&[-32.0, 0.0, 460.0], &[-6.0, 0.0, 460.0]))
-                .bind_opacity(&drag_y.interpolate(&[0.0, 320.0], &[1.0, 0.72]))
+                .when(!reduced, move |v| {
+                    v.bind_scale(&drag_y.interpolate(&[0.0, 360.0], &[1.0, 0.96]))
+                })
+                .bind_opacity(&drag_y.interpolate(&[0.0, 320.0], &[1.0, 0.80]))
                 .child(swipe_collapse_header)
                 .child(
                     scroll().flex_1().child(

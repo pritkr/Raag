@@ -500,7 +500,8 @@ fn status_toast() -> impl IntoElement {
             || {
                 let reduced = store::reduced_motion();
                 let enter_opacity = animated_value(0.0);
-                let enter_y = animated_value(if reduced { 0.0 } else { 12.0 });
+                let enter_y = animated_value(if reduced { 0.0 } else { 10.0 });
+                let enter_scale = animated_value(if reduced { 1.0 } else { 0.98 });
                 enter_opacity.timing(
                     1.0,
                     motion::crossfade_ms(motion::TOAST_ENTER_MS, reduced),
@@ -508,12 +509,14 @@ fn status_toast() -> impl IntoElement {
                 );
                 if !reduced {
                     enter_y.timing(0.0, motion::TOAST_ENTER_MS, Easing::EaseOut);
+                    enter_scale.timing(1.0, motion::TOAST_ENTER_MS, Easing::EaseOut);
                 }
 
                 view()
                     .test_id("global-status-toast")
                     .bind_opacity(&enter_opacity)
                     .bind_translate_y(&enter_y)
+                    .bind_scale(&enter_scale)
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -570,6 +573,7 @@ fn status_toast() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
+                                .on_press_down(mark_pointer_interaction)
                                 .on_press(store::invoke_status_banner_action)
                                 .child(
                                     text(move || {
@@ -600,6 +604,7 @@ fn status_toast() -> impl IntoElement {
                             .focus_visible(|s| {
                                 s.outline(px(2.0)).outline_color(move || theme().ring)
                             })
+                            .on_press_down(mark_pointer_interaction)
                             .on_press(store::dismiss_banner)
                             .child(icon(IconKind::Close, 16.0, move || {
                                 theme().muted_foreground
@@ -772,6 +777,9 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
             s.rounded(radius_panel)
                 .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
                 .bg(frosted_card_surface)
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 .border_1()
                 .border_color(glass_hairline)
                 .border_t_color(glass_specular_hairline)
@@ -1453,7 +1461,7 @@ fn desktop_side_panel() -> impl IntoElement {
         let reduced = store::reduced_motion();
         let from_keyboard = last_interaction_was_keyboard();
         let enter_opacity = animated_value(if from_keyboard { 1.0 } else { 0.0 });
-        let enter_x = animated_value(if reduced || from_keyboard { 0.0 } else { 18.0 });
+        let enter_x = animated_value(if reduced || from_keyboard { 0.0 } else { 14.0 });
         if !from_keyboard {
             enter_opacity.timing(
                 1.0,
@@ -1935,6 +1943,9 @@ fn mobile_top_header() -> impl IntoElement {
                 .py_1p5()
                 .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
                 .bg(frosted_header_surface)
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 .border_b_1()
                 .border_color(glass_hairline)
                 .child(
@@ -2128,7 +2139,10 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                             };
                             percentage(ratio)
                         })
-                        .bg(|| ambient_progress_color(store::active_ambient_palette())),
+                        .bg(|| ambient_progress_color(store::active_ambient_palette()))
+                        .transition_colors()
+                        .duration(ui_palette_fade_ms)
+                        .ease_out(),
                 ),
             )
             .child(
