@@ -466,7 +466,7 @@ fn render_playlists_view(
                             .child(
                                 input()
                                     .test_id("library-new-playlist-input")
-                                    .accessibility_label("New playlist title")
+                                    .label("New playlist title")
                                     .flex_1()
                                     .min_h(px(MOBILE_MIN_TOUCH_TARGET))
                                     .px_3p5()

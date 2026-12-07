@@ -14,7 +14,7 @@ env:
   CARGO_TERM_COLOR: always
   APP_NAME: Raag
   APP_ID: dev.resonance.ytmusic
-  NSH_VERSION: "0.7.0"
+  NSH_VERSION: "0.8.1"
 
 jobs:
   verify:
@@ -85,7 +85,7 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
 
-      - name: Install NSH CLI (0.7.0)
+      - name: Install NSH CLI (0.8.1)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -162,7 +162,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install NSH CLI (0.7.0)
+      - name: Install NSH CLI (0.8.1)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -238,7 +238,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install NSH CLI (0.7.0)
+      - name: Install NSH CLI (0.8.1)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -326,9 +326,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install NSH CLI (0.7.0)
+      - name: Install NSH CLI (0.8.1)
         shell: pwsh
         run: |
+          $env:NSH_VERSION = "${{ env.NSH_VERSION }}"
           try { irm https://nsh.dev/install.ps1 | iex } catch { Write-Warning "nsh install failed; will fallback to cargo" }
           "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
@@ -392,7 +393,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install NSH CLI (0.7.0)
+      - name: Install NSH CLI (0.8.1)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -457,7 +458,7 @@ jobs:
         with:
           path: artifacts
 
-      - name: Install NSH CLI (0.7.0)
+      - name: Install NSH CLI (0.8.1)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"

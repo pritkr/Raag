@@ -250,7 +250,7 @@ pub fn labeled_input(
         .child(
             input()
                 .test_id(test_id)
-                .accessibility_label(label)
+                .label(label)
                 .value(value)
                 .on_change(on_change)
                 .on_focus(|| crate::ui::controls::set_text_input_focused(true))
@@ -294,7 +294,7 @@ pub fn labeled_input_with_submit(
         .child(
             input()
                 .test_id(test_id)
-                .accessibility_label(label)
+                .label(label)
                 .value(value)
                 .on_change(on_change)
                 .on_submit(on_submit)
@@ -575,6 +575,7 @@ fn styled_switch(
         .checked(checked)
         .on_change(move |v: &bool| on_change(*v))
         .accessibility_label(label)
+        .hover(|s| s.opacity(0.92))
         .rounded_full()
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .disabled_style(|s| s.opacity(0.5))
@@ -588,7 +589,6 @@ fn styled_switch(
                 .transition_colors()
                 .duration(switch_duration_ms)
                 .ease_out()
-                .hover(|s| s.opacity(0.92))
                 .checked(|s| s.bg(move || theme().primary))
         })
         .thumb_style(|s| {

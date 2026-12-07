@@ -5,7 +5,7 @@ Thank you for your interest in contributing to Resonance!
 ## Development Guidelines
 
 1. **Pure Rust NSH UI:**
-   - Keep `nsh-core`, `nsh-base`, `nsh-engine`, and `nsh-testing` pinned to `=0.6.1`.
+   - Keep `nsh-core`, `nsh-base`, `nsh-engine`, and `nsh-testing` pinned to `=0.8.1`.
    - Compose screens in `src/screens/` exclusively from `src/ui/` and semantic tokens in `theme.json` (`nsh_base::theme()`). Do not introduce raw color literals (`rgb(`, `rgba(`, `0xFF`) in `src/screens/` or `src/ui/controls.rs`.
    - Keep interactive mobile targets `>= 48dp`, use `.pb_safe_area()`, avoid backdrop blur in virtualized lists, and honor `motion::duration_ms`.
    - Never implement app screens or state in `src/App.tsx` (it is only a preview bridge to `nsh_preview`).

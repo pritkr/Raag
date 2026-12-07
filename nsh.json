@@ -8,6 +8,9 @@
   "theme": "theme.json",
   "rust": ".",
   "root": "App",
+  "application": {
+    "quitMode": "platform"
+  },
   "updater": {
     "url": "https://github.com/pritkr/Raag/releases/latest/download/latest.json",
     "publicKey": "XCAFjL7IAgZEX/PkPjQal+br//wftMJxl+Gstj9+0zU=",

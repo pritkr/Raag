@@ -1,6 +1,6 @@
 //! Pure Rust NSH Live Preview Host (`nsh_preview`).
 //!
-//! Runs the REAL Pure Rust NSH `resonance::App` (`nsh-engine =0.7.0`, `nsh-core`,
+//! Runs the REAL Pure Rust NSH `resonance::App` (`nsh-engine =0.8.1`, `nsh-core`,
 //! `nsh-base`, `theme.json`, `src/screens/*.rs`, `src/store.rs`) inside a real
 //! `nsh_engine::Engine` instance, captures every `MountBatch` frame emitted by
 //! NSH's Taffy layout & reactive signal engine, and serves the live Native View
@@ -910,7 +910,7 @@ mod host {
             let host_reduced = resonance::store::host_reduced_motion();
             TreeResponse {
                 version: self.scene.version,
-                engine: "Pure Rust NSH 0.7.0 (nsh-engine + nsh-core + nsh-base)",
+                engine: "Pure Rust NSH 0.8.1 (nsh-engine + nsh-core + nsh-base)",
                 device: self.scene.device.clone(),
                 scheme: effective_scheme,
                 width: self.scene.width,
@@ -1182,6 +1182,9 @@ mod host {
                                     pressure,
                                     tilt_x: 0.0,
                                     tilt_y: 0.0,
+                                    coalesced: Vec::new(),
+                                    eraser: false,
+                                    barrel: false,
                                 }],
                                 activated: None,
                                 modifiers: Default::default(),

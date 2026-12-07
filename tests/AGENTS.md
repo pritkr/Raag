@@ -3,7 +3,7 @@
 Run targeted suites matching changed subsystems (`cargo test --test <name>`); headless UI tests seed deterministic data via `resonance::store::enable_fixture_mode(true)` + `nsh_testing::Headless`.
 
 - **Architecture & UI Remediation Gates:**
-  - `architecture_gates_v2` — NSH `=0.7.0` pin, Gate 0 proofs, EJS/memo, `client_matrix.json`, `HybridMusicProvider`, `<3s` cold / `<1.5s` warm / `<100MB` RSS, 50% prefetch, format matrix.
+  - `architecture_gates_v2` — NSH `=0.8.1` pin, Gate 0 proofs, EJS/memo, `client_matrix.json`, `HybridMusicProvider`, `<3s` cold / `<1.5s` warm / `<100MB` RSS, 50% prefetch, format matrix.
   - `architecture_v3_verification` — Modular store/controls/playback/parser decomposition, PO-token chain, EJS L2 memo, circuit breaker, Proxy v2 dual-buffer/coalescing, DSP pipeline, Offline Vault isolation.
   - `interface_remediation_gate` — Static UI/a11y hygiene (`src/screens/`, `src/ui/controls/`, `src/App.tsx`), destructive confirmation dialogs, Escape dismissal, 320px Light/Dark reflow.
   - `phase4_hardening_and_qa` — WCAG AA contrast, `>= 48dp` targets, `0ms` reduced motion, zero raw colors, Android manifest/receiver gates, 500+ virtual list recycling, startup/proxy latency.

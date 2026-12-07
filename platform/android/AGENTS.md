@@ -1,6 +1,6 @@
 # AGENTS.md — `platform/android/` (Android Host & Build)
 
-Targets Android API 26+ (`compileSdk = 35`, `targetSdk = 35`, `arm64-v8a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.7.0` lacks Android platform APIs.
+Targets Android API 26+ (`compileSdk = 35`, `targetSdk = 35`, `arm64-v8a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.8.1` lacks Android platform APIs.
 
 - **Toolchain & Layout:** `.cargo/config.toml` configures NDK 28.2 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` (no `gradlew`). `build.gradle.kts` reads `jniLibs` from `../../target/android-jniLibs` and pins Media3 `1.5.1`.
 - **Kotlin Shims (`src/main/kotlin/dev/resonance/ytmusic/`):**

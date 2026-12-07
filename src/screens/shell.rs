@@ -554,7 +554,7 @@ fn status_toast() -> impl IntoElement {
                                     store::status_banner_action_label().map(SharedString::from)
                                 })
                                 .min_h(move || {
-                                    px(if desktop() {
+                                    px(if is_desktop_layout() {
                                         32.0
                                     } else {
                                         MOBILE_MIN_TOUCH_TARGET

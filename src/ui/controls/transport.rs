@@ -361,9 +361,9 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                         .ease_out()
                                         .scale(move || {
                                             if is_liked() && !store::reduced_motion() {
-                                                1.08
+                                                1.08_f32
                                             } else {
-                                                1.0
+                                                1.0_f32
                                             }
                                         })
                                         .child(reactive_icon(

@@ -27,7 +27,7 @@ pub fn raag_brand_icon(size_px: f32) -> impl IntoElement {
         let markup = format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><circle cx="24" cy="24" r="22" fill="{bg}"/><circle cx="24" cy="24" r="14.5" fill="none" stroke="{fg}" stroke-width="2.4"/><polygon points="21,17 33,24 21,31" fill="{fg}"/></svg>"##
         );
-        ImageSrc::svg_markup(markup)
+        ImageSrc::svg_markup(&markup)
     })
     .w(px(size_px))
     .h(px(size_px))
@@ -48,7 +48,7 @@ pub fn liked_music_tile_svg(size_px: f32) -> impl IntoElement {
         let markup = format!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48"><defs><linearGradient id="lg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="{start}"/><stop offset="100%" stop-color="{end}"/></linearGradient></defs><rect width="48" height="48" rx="8" fill="url(#lg)"/><path d="M16 25v11h-4V25h4zm3 11h9.2c1.1 0 2-.7 2.3-1.7l2.2-7.1c.4-1.3-.6-2.7-2-2.7H26l1-4.8.1-.5c0-.5-.2-1-.6-1.4L25.4 17l-5.7 5.7c-.4.4-.7 1-.7 1.6V36z" fill="{fg}"/></svg>"##
         );
-        ImageSrc::svg_markup(markup)
+        ImageSrc::svg_markup(&markup)
     })
     .w(px(size_px))
     .h(px(size_px))

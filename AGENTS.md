@@ -1,6 +1,6 @@
 # AGENTS.md — Resonance (`Raag`)
 
-Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resonance`, app ID `dev.resonance.ytmusic`) on **NSH `=0.7.0`** (`nsh.json`: `"root": "App"`, `"rust": "."`, `"theme": "theme.json"`). Targets Desktop and Android API 26+ (`targetSdk = 35`, `arm64-v8a`).
+Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resonance`, app ID `dev.resonance.ytmusic`) on **NSH `=0.8.1`** (`nsh.json`: `"root": "App"`, `"rust": "."`, `"theme": "theme.json"`). Targets Desktop and Android API 26+ (`targetSdk = 35`, `arm64-v8a`).
 
 ## Workspace & Nested Docs
 - `crates/` ([crates/AGENTS.md](crates/AGENTS.md)) — Workspace crates: `contract` (frozen traits/domain/state), `core` (InnerTube/hybrid providers, EJS solver, PO-token chain, 3-tier cache, Proxy v2, PCM/DSP engine, offline vault, local media, Listen Together rooms, LAN casting, updater, integrations), and `room-relay` (zero-DB Listen Together relay binary).
@@ -11,7 +11,7 @@ Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resona
 - `.nsh/`, `target/`, `_refs/` — Generated/ignored. **Never** edit `.nsh/rust/`. `_refs/` is study-only.
 
 ## Hard Invariants (Enforced by `tests/`)
-- **NSH pin:** Keep `nsh-core`, `nsh-base`, `nsh-engine`, `nsh-testing` pinned to `=0.7.0`.
+- **NSH pin:** Keep `nsh-core`, `nsh-base`, `nsh-engine`, `nsh-testing` pinned to `=0.8.1`.
 - **UI & Theme:** Compose `src/screens/` from `src/ui/` + `theme.json` (`nsh_base::theme()`). Zero raw color literals (`rgb(`, `rgba(`, `0xFF`) in `src/screens/` or `src/ui/controls/`; `>= 48dp` touch targets; `.pb_safe_area()`; no blur in virtual lists; honor `motion::duration_ms`; call `set_text_input_focused` and use `theme().input` on every `input()`; never hide scrollbars (`.scrollbar(false)`); use US spelling `"Canceled"`. Never implement app screens/state in `src/App.tsx`.
 - **Threading & RT Audio:** Never block the NSH engine thread (`src/store/`, `platform/nsh_audio.rs`); run Tokio/network/SQLite in `src/live_engine/` over `crossbeam_channel`. Keep `RtAudioRenderCallback::render` (`platform/pcm_backend.rs`) allocation-, lock-, syscall-, and log-free.
 - **Security & Auth:** Never send browser cookies or Web PO tokens to `ANDROID_VR` or `IOS` (`AuthMode::AnonymousOnly`). Keep Android `usesCleartextTraffic="false"` (`127.0.0.1` only in `network_security_config.xml`) and `RECEIVER_NOT_EXPORTED`. Redact secrets/cookies/OAuth/PO tokens/signed URLs in logs.
