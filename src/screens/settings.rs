@@ -13,15 +13,16 @@ use resonance_contract::{CredentialBackendKind, PoTokenHealthStatus};
 use crate::screens::settings_updater_card::{UpdaterCardProps, settings_updater_card};
 use crate::store::{self, AppearancePreset, SettingsSection, ThemeChoice};
 use crate::ui::controls::{
-    confirm_destructive, destructive_button, diagnostics_badge, glass_pill_button, labeled_input,
-    secondary_button, set_text_input_focused, setting_switch, setting_switch_with_description,
+    GLOBAL_SHORTCUT_GROUPS, confirm_destructive, destructive_button, diagnostics_badge,
+    glass_pill_button, labeled_input, secondary_button, set_text_input_focused, setting_switch,
+    setting_switch_with_description,
 };
 use crate::ui::icons::{IconKind, icon};
-use crate::ui::text_format::{format_mb, pluralize};
+use crate::ui::text_format::{format_mb, pluralize, quote_term};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, ambient_preset_preview_pair, color_on_cover,
     color_player_accent, color_status_ok, frosted_settings_card, glass_hairline, is_desktop_layout,
-    motion, pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
+    pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
 };
 
 fn backend_badge_label(kind: CredentialBackendKind) -> &'static str {
@@ -71,19 +72,11 @@ fn setting_info_row(
                 ),
         )
         .child(
-            view()
-                .px_3()
-                .py_1()
-                .rounded(radius_pill)
-                .bg(pill_glass_surface)
-                .border_1()
-                .border_color(glass_hairline)
-                .child(
-                    text(value)
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().foreground),
-                ),
+            text(value)
+                .flex_shrink_0()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || theme().muted_foreground),
         )
 }
 
@@ -505,6 +498,10 @@ fn playback_section() -> impl IntoElement {
                                         })
                                         .border_1()
                                         .border_color(glass_hairline)
+                                        .hover(|s| s.bg(pill_glass_hover))
+                                        .focus_visible(|s| {
+                                            s.outline(px(2.0)).outline_color(move || theme().ring)
+                                        })
                                         .on_press(move || store::set_playback_speed(spd))
                                         .child(
                                             text(lbl)
@@ -593,6 +590,10 @@ fn lyrics_section() -> impl IntoElement {
                                         })
                                         .border_1()
                                         .border_color(glass_hairline)
+                                        .hover(|s| s.bg(pill_glass_hover))
+                                        .focus_visible(|s| {
+                                            s.outline(px(2.0)).outline_color(move || theme().ring)
+                                        })
                                         .on_press(move || {
                                             store::set_lyrics_target_lang(lang.to_owned())
                                         })
@@ -657,6 +658,11 @@ fn lyrics_section() -> impl IntoElement {
                                             })
                                             .border_1()
                                             .border_color(glass_hairline)
+                                            .hover(|s| s.bg(pill_glass_hover))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
                                             .on_press(move || {
                                                 store::set_lyrics_style(st.to_owned())
                                             })
@@ -740,6 +746,10 @@ fn lyrics_section() -> impl IntoElement {
                                     })
                                     .border_1()
                                     .border_color(glass_hairline)
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
                                     .on_press(move || store::set_lyrics_line_weight(w.to_owned()))
                                     .child(
                                         text(w)
@@ -783,17 +793,10 @@ fn theme_gallery_card(preset: AppearancePreset) -> impl IntoElement {
             }
         })
         .transition()
-        .duration(move || motion::transition_ms(motion::PRESS_MS, store::reduced_motion()))
+        .duration(crate::ui::controls::ui_press_ms)
         .ease_out()
         .hover(|s| s.bg(pill_glass_hover))
-        .active(|s| {
-            s.scale(if store::reduced_motion() {
-                1.0
-            } else {
-                motion::PRESS_SCALE
-            })
-            .opacity(0.84)
-        })
+        .active(|s| s.scale(crate::ui::controls::ui_press_scale).opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .on_press(move || store::set_appearance_preset(preset))
         // Mini-app visual preview tinted live by the currently playing song's extracted OKLab palette
@@ -1351,6 +1354,11 @@ fn general_section() -> impl IntoElement {
                                             })
                                             .border_1()
                                             .border_color(glass_hairline)
+                                            .hover(|s| s.bg(pill_glass_hover))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
                                             .on_press(move || {
                                                 store::set_startup_screen(scr.to_owned())
                                             })
@@ -1371,23 +1379,20 @@ fn general_section() -> impl IntoElement {
 // ── 7. Keyboard Shortcuts Section ───────────────────────────────────────────
 
 fn shortcuts_section() -> impl IntoElement {
-    let global_media_keys = signal(true);
-
     view()
         .gap_4()
         .child(
             glass_card()
                 .child(
-                    text("System-wide shortcuts")
+                    text("System-wide media keys")
                         .text_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(setting_switch_with_description(
-                    "Hardware Media Keys",
-                    "Respond to MPRIS, macOS Now Playing, and SMTC keys.",
-                    move || global_media_keys.get(),
-                    move |v| global_media_keys.set(v),
+                .child(setting_info_row(
+                    "Hardware media keys",
+                    "Automatically handled via MPRIS on Linux, Now Playing on macOS, and MediaSession on Android.",
+                    "Active",
                 )),
         )
         .child(
@@ -1398,13 +1403,12 @@ fn shortcuts_section() -> impl IntoElement {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(shortcut_row("Play / Pause", "Space / K"))
-                .child(shortcut_row("Next track", "N / Ctrl + →"))
-                .child(shortcut_row("Previous track", "P / Ctrl + ←"))
-                .child(shortcut_row("Seek forward 5s", "→ / L"))
-                .child(shortcut_row("Seek backward 5s", "← / J"))
-                .child(shortcut_row("Mute / Unmute", "M"))
-                .child(shortcut_row("Volume up / down", "↑ / ↓")),
+                .children(GLOBAL_SHORTCUT_GROUPS.iter().flat_map(|group| {
+                    group
+                        .items
+                        .iter()
+                        .map(|(keys, action)| shortcut_row(action, keys))
+                })),
         )
 }
 
@@ -1659,7 +1663,7 @@ fn settings_search_results(query: &str, cookie_draft: Signal<String>) -> AnyElem
         return glass_card()
             .items_center()
             .child(
-                text(format!("No settings match \"{query}\""))
+                text(format!("No settings match {}", quote_term(query)))
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(move || theme().foreground),
@@ -1812,6 +1816,10 @@ pub fn settings_sections() -> impl IntoElement {
                             })
                             .border_1()
                             .border_color(glass_hairline)
+                            .hover(|s| s.bg(pill_glass_hover))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
                             .on_press(move || {
                                 store::set_settings_search_query(String::new());
                                 store::set_settings_section(sec);

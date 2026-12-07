@@ -1153,6 +1153,7 @@ mod host {
             }
             (Method::POST, "/api/nsh/press") => {
                 if let Ok(p) = serde_json::from_slice::<PressReq>(&body_bytes) {
+                    resonance::ui::controls::mark_pointer_interaction();
                     let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
                     let lx = p.x.unwrap_or(8.0);
                     let ly = p.y.unwrap_or(8.0);

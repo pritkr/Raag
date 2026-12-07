@@ -24,10 +24,12 @@ use crate::screens::{
 };
 use crate::store::{self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist};
 use crate::ui::controls::{
-    active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop, animated_play_pause_icon,
+    GLOBAL_SHORTCUT_GROUPS, active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop,
     artwork_box, back_button, cast_picker_sheet, confirm_destructive, desktop_player_bar,
-    last_interaction_was_keyboard, live_equalizer_indicator, mini_player_bar, setting_switch,
-    sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet, volume_slider,
+    last_interaction_was_keyboard, live_equalizer_indicator, mark_pointer_interaction,
+    mini_player_bar, modal_sheet_backdrop, search_shortcut_badge, setting_switch,
+    sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet, ui_palette_fade_ms,
+    ui_press_ms, ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
 use crate::ui::tokens::{
@@ -35,24 +37,16 @@ use crate::ui::tokens::{
     color_lyric_inactive, color_on_cover, cover_gradient_pair, eyebrow_label, frosted_bar_surface,
     frosted_card_surface, frosted_drawer_surface, frosted_header_surface, frosted_sidebar_surface,
     glass_hairline, glass_specular_hairline, is_desktop_layout, is_desktop_panel_visible, motion,
-    overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card, radius_panel, radius_pill,
-    radius_tab_inner, sidebar_active_surface,
+    pill_glass_hover, pill_glass_surface, radius_card, radius_panel, radius_pill, radius_tab_inner,
+    sidebar_active_surface,
 };
 
 fn shell_transition_ms() -> f32 {
-    motion::effective_duration_ms(
-        motion::PRESS_MS,
-        store::reduced_motion(),
-        last_interaction_was_keyboard(),
-    )
+    ui_press_ms()
 }
 
 fn shell_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    ui_press_scale()
 }
 
 fn side_panel_queue_artwork(
@@ -160,13 +154,13 @@ fn desktop_nav_item(
     tab_kind: AppTab,
     label: &'static str,
     icon_kind: IconKind,
-    show_static_bg: bool,
 ) -> impl IntoElement {
     let selected = move || store::active_tab() == tab_kind;
     let collapsed = store::sidebar_collapsed;
 
     button()
         .test_id(nav_test_id(tab_kind))
+        .selected(selected)
         .accessibility_label(label)
         .on_press(move || store::set_tab(tab_kind))
         .w_full()
@@ -176,19 +170,13 @@ fn desktop_nav_item(
         .style_when(collapsed, |s| s.justify_center().px_2())
         .style_when(move || !collapsed(), |s| s.gap_3().px_3())
         .rounded(radius_card)
-        .style_when(
-            move || show_static_bg && selected(),
-            |s| {
-                s.bg(sidebar_active_surface)
-                    .border_1()
-                    .border_color(glass_hairline)
-            },
-        )
-        .transition()
-        .duration(shell_transition_ms)
-        .ease_out()
+        .style_when(selected, |s| {
+            s.bg(sidebar_active_surface)
+                .border_1()
+                .border_color(glass_hairline)
+        })
         .hover(|s| s.bg(pill_glass_surface))
-        .active(|s| s.scale(shell_press_scale).opacity(0.84))
+        .active(|s| s.opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .child(icon(icon_kind, 18.0, move || {
             if selected() {
@@ -222,6 +210,7 @@ fn mobile_nav_item(tab_kind: AppTab, label: &'static str, icon_kind: IconKind) -
 
     button()
         .test_id(nav_test_id(tab_kind))
+        .selected(selected)
         .accessibility_label(label)
         .on_press(move || store::set_tab(tab_kind))
         .flex_1()
@@ -233,10 +222,8 @@ fn mobile_nav_item(tab_kind: AppTab, label: &'static str, icon_kind: IconKind) -
         .py_1()
         .rounded(radius_card)
         .style_when(selected, |s| s.bg(sidebar_active_surface))
-        .transition()
-        .duration(shell_transition_ms)
         .hover(|s| s.bg(pill_glass_surface))
-        .active(|s| s.scale(shell_press_scale).opacity(0.84))
+        .active(|s| s.opacity(0.84))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .child(icon(icon_kind, 20.0, move || {
             if selected() {
@@ -511,8 +498,25 @@ fn status_toast() -> impl IntoElement {
         .child(when(
             || store::status_banner().is_some(),
             || {
+                let reduced = store::reduced_motion();
+                let enter_opacity = animated_value(0.0);
+                let enter_y = animated_value(if reduced { 0.0 } else { 10.0 });
+                let enter_scale = animated_value(if reduced { 1.0 } else { 0.98 });
+                enter_opacity.timing(
+                    1.0,
+                    motion::crossfade_ms(motion::TOAST_ENTER_MS, reduced),
+                    Easing::EaseOut,
+                );
+                if !reduced {
+                    enter_y.timing(0.0, motion::TOAST_ENTER_MS, Easing::EaseOut);
+                    enter_scale.timing(1.0, motion::TOAST_ENTER_MS, Easing::EaseOut);
+                }
+
                 view()
                     .test_id("global-status-toast")
+                    .bind_opacity(&enter_opacity)
+                    .bind_translate_y(&enter_y)
+                    .bind_scale(&enter_scale)
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -524,6 +528,9 @@ fn status_toast() -> impl IntoElement {
                     .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
                     .backdrop_material(BackdropMaterial::Regular)
                     .bg(frosted_card_surface)
+                    .transition_colors()
+                    .duration(ui_palette_fade_ms)
+                    .ease_out()
                     .border_1()
                     .border_color(glass_hairline)
                     .border_t_color(glass_specular_hairline)
@@ -546,7 +553,13 @@ fn status_toast() -> impl IntoElement {
                                 .accessibility_label(move || {
                                     store::status_banner_action_label().map(SharedString::from)
                                 })
-                                .min_h(px(32.0))
+                                .min_h(move || {
+                                    px(if desktop() {
+                                        32.0
+                                    } else {
+                                        MOBILE_MIN_TOUCH_TARGET
+                                    })
+                                })
                                 .px_3()
                                 .items_center()
                                 .justify_center()
@@ -560,6 +573,7 @@ fn status_toast() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
+                                .on_press_down(mark_pointer_interaction)
                                 .on_press(store::invoke_status_banner_action)
                                 .child(
                                     text(move || {
@@ -590,6 +604,7 @@ fn status_toast() -> impl IntoElement {
                             .focus_visible(|s| {
                                 s.outline(px(2.0)).outline_color(move || theme().ring)
                             })
+                            .on_press_down(mark_pointer_interaction)
                             .on_press(store::dismiss_banner)
                             .child(icon(IconKind::Close, 16.0, move || {
                                 theme().muted_foreground
@@ -762,6 +777,9 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
             s.rounded(radius_panel)
                 .backdrop_blur(px(motion::GLASS_BLUR_OVERLAY))
                 .bg(frosted_card_surface)
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 .border_1()
                 .border_color(glass_hairline)
                 .border_t_color(glass_specular_hairline)
@@ -806,22 +824,18 @@ fn keyboard_shortcuts_popover() -> impl IntoElement {
                                 .text_color(move || theme().foreground),
                         ),
                 )
-                .child(view().h(px(1.0)).w_full().bg(glass_hairline))
-                .child(eyebrow_label("Playback"))
-                .child(shortcut_legend_row("Space", "Play / Pause"))
-                .child(shortcut_legend_row("← / →", "Seek ±5 seconds"))
-                .child(shortcut_legend_row("Shift + ← / →", "Seek ±15 seconds"))
-                .child(shortcut_legend_row("N / P", "Next / Previous track"))
-                .child(shortcut_legend_row("S / R", "Shuffle / Repeat"))
-                .child(view().h(px(1.0)).w_full().bg(glass_hairline))
-                .child(eyebrow_label("Audio & Library"))
-                .child(shortcut_legend_row("↑ / ↓", "Volume up / down"))
-                .child(shortcut_legend_row("M", "Mute / Unmute"))
-                .child(shortcut_legend_row("L", "Like current track"))
-                .child(view().h(px(1.0)).w_full().bg(glass_hairline))
-                .child(eyebrow_label("Navigation"))
-                .child(shortcut_legend_row("⌘K / /", "Focus search"))
-                .child(shortcut_legend_row("Esc", "Close active overlay")),
+                .children(GLOBAL_SHORTCUT_GROUPS.iter().map(|group| {
+                    view()
+                        .gap_1p5()
+                        .child(view().h(px(1.0)).w_full().bg(glass_hairline))
+                        .child(eyebrow_label(group.title))
+                        .children(
+                            group
+                                .items
+                                .iter()
+                                .map(|(keys, action)| shortcut_legend_row(keys, action)),
+                        )
+                })),
         )
 }
 
@@ -840,6 +854,9 @@ fn desktop_sidebar() -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Thin)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_sidebar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_r_1()
         .border_color(glass_hairline)
         // Top header row: Hamburger menu toggle + Raag emblem + "Raag" wordmark
@@ -866,6 +883,7 @@ fn desktop_sidebar() -> impl IntoElement {
                         .hover(|s| s.bg(pill_glass_hover))
                         .active(|s| s.scale(shell_press_scale))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                        .on_press_down(mark_pointer_interaction)
                         .on_press(store::toggle_sidebar)
                         .child(icon(IconKind::Menu, 18.0, move || theme().foreground)),
                 )
@@ -890,98 +908,26 @@ fn desktop_sidebar() -> impl IntoElement {
                 )),
         )
         // Primary navigation in exact ytm-rs order: Home, Explore, Library, Listen together
-        // Backed by a single spring-driven sliding active indicator (40px row + 4px gap = 44px stride).
-        .child({
-            let primary_index = |tab: AppTab| -> Option<f32> {
-                match tab {
-                    AppTab::Home => Some(0.0),
-                    AppTab::Explore => Some(1.0),
-                    AppTab::Library => Some(2.0),
-                    AppTab::ListenTogether => Some(3.0),
-                    _ => None,
-                }
-            };
-            let init_idx = primary_index(store::active_tab());
-            let indicator_y = animated_value(init_idx.unwrap_or(0.0) * 44.0);
-            let indicator_opacity = animated_value(if init_idx.is_some() { 1.0 } else { 0.0 });
-            let y_eff = indicator_y;
-            let op_eff = indicator_opacity;
-            effect(move || {
-                let target = primary_index(store::active_tab());
-                let instant = store::reduced_motion() || last_interaction_was_keyboard();
-                match target {
-                    Some(idx) => {
-                        let y = idx * 44.0;
-                        if instant {
-                            y_eff.set(y);
-                            op_eff.set(1.0);
-                        } else {
-                            y_eff.spring(
-                                y,
-                                Spring {
-                                    stiffness: 460.0,
-                                    damping: 34.0,
-                                    ..Spring::default()
-                                },
-                            );
-                            op_eff.timing(1.0, motion::PRESS_MS, Easing::EaseOut);
-                        }
-                    }
-                    None => {
-                        if instant {
-                            op_eff.set(0.0);
-                        } else {
-                            op_eff.timing(0.0, motion::PRESS_MS, Easing::EaseOut);
-                        }
-                    }
-                }
-            });
-
+        .child(
             view()
-                .relative()
                 .gap_1()
-                .child(
-                    view()
-                        .test_id("sidebar-active-indicator")
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .right_0()
-                        .h(px(40.0))
-                        .rounded(radius_card)
-                        .bg(sidebar_active_surface)
-                        .border_1()
-                        .border_color(glass_hairline)
-                        .pointer_events(PointerEvents::None)
-                        .accessibility_elements_hidden(true)
-                        .bind_translate_y(&indicator_y)
-                        .bind_opacity(&indicator_opacity),
-                )
-                .child(desktop_nav_item(
-                    AppTab::Home,
-                    "Home",
-                    IconKind::Home,
-                    false,
-                ))
+                .child(desktop_nav_item(AppTab::Home, "Home", IconKind::Home))
                 .child(desktop_nav_item(
                     AppTab::Explore,
                     "Explore",
                     IconKind::Explore,
-                    false,
                 ))
                 .child(desktop_nav_item(
                     AppTab::Library,
                     "Library",
                     IconKind::Library,
-                    false,
                 ))
                 .child(desktop_nav_item(
                     AppTab::ListenTogether,
                     "Listen together",
                     IconKind::ListenTogether,
-                    false,
-                ))
-        })
+                )),
+        )
         // Divider + PLAYLISTS header
         .child(view().h(px(1.0)).w_full().bg(glass_hairline).my_2())
         .child(when(
@@ -1003,7 +949,6 @@ fn desktop_sidebar() -> impl IntoElement {
             AppTab::Settings,
             "Settings",
             IconKind::Settings,
-            true,
         ))
 }
 
@@ -1231,10 +1176,13 @@ fn desktop_top_header() -> impl IntoElement {
                 .gap_4()
                 .px_6()
                 .py_3()
-                .backdrop_blur(px(16.0))
+                .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
                 .backdrop_material(BackdropMaterial::Thin)
                 .glass_effect(nsh_core::GlassEffect::Regular)
                 .bg(frosted_header_surface)
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 // Left: Back / Forward / Refresh circular ghost buttons
                 .child(
                     view()
@@ -1420,7 +1368,7 @@ fn desktop_top_header() -> impl IntoElement {
                                                 .border_color(glass_hairline)
                                                 .accessibility_elements_hidden(true)
                                                 .child(
-                                                    text("⌘K")
+                                                    text(search_shortcut_badge())
                                                         .text_size(px(11.0))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(move || {
@@ -1510,8 +1458,25 @@ fn desktop_side_panel() -> impl IntoElement {
     let is_related = move || store::desktop_side_panel() == DesktopSidePanel::Related;
 
     when(show_panel, move || {
+        let reduced = store::reduced_motion();
+        let from_keyboard = last_interaction_was_keyboard();
+        let enter_opacity = animated_value(if from_keyboard { 1.0 } else { 0.0 });
+        let enter_x = animated_value(if reduced || from_keyboard { 0.0 } else { 14.0 });
+        if !from_keyboard {
+            enter_opacity.timing(
+                1.0,
+                motion::crossfade_ms(motion::PANEL_ENTER_MS, reduced),
+                Easing::EaseOut,
+            );
+            if !reduced {
+                enter_x.timing(0.0, motion::PANEL_ENTER_MS, Easing::EaseOut);
+            }
+        }
+
         view()
             .test_id("desktop-side-panel")
+            .bind_opacity(&enter_opacity)
+            .bind_translate_x(&enter_x)
             .z_index(30)
             .w(px(344.0))
             .h_full()
@@ -1521,6 +1486,9 @@ fn desktop_side_panel() -> impl IntoElement {
             .backdrop_material(BackdropMaterial::Regular)
             .glass_effect(nsh_core::GlassEffect::Regular)
             .bg(frosted_drawer_surface)
+            .transition_colors()
+            .duration(ui_palette_fade_ms)
+            .ease_out()
             .border_l_1()
             .border_color(glass_hairline)
             // Top bar: "Up next" title + Save to Playlist, Clear Queue, Close buttons
@@ -1973,8 +1941,11 @@ fn mobile_top_header() -> impl IntoElement {
                 .justify_between()
                 .px_4()
                 .py_1p5()
-                .backdrop_blur(px(16.0))
+                .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
                 .bg(frosted_header_surface)
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
                 .border_b_1()
                 .border_color(glass_hairline)
                 .child(
@@ -2107,9 +2078,12 @@ fn mobile_bottom_nav() -> impl IntoElement {
         .px_2()
         .pt_1()
         .pb_safe_area_plus(px(4.0))
-        .backdrop_blur(px(18.0))
+        .backdrop_blur(px(motion::GLASS_BLUR_BAR))
         .backdrop_material(BackdropMaterial::Chrome)
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_hairline)
         .child(mobile_nav_item(AppTab::Home, "Home", IconKind::Home))
@@ -2143,6 +2117,9 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
             .backdrop_material(BackdropMaterial::Regular)
             .glass_effect(nsh_core::GlassEffect::Regular)
             .bg(frosted_card_surface)
+            .transition_colors()
+            .duration(ui_palette_fade_ms)
+            .ease_out()
             .border_1()
             .border_color(glass_hairline)
             .border_t_color(glass_specular_hairline)
@@ -2162,7 +2139,10 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                             };
                             percentage(ratio)
                         })
-                        .bg(|| ambient_progress_color(store::active_ambient_palette())),
+                        .bg(|| ambient_progress_color(store::active_ambient_palette()))
+                        .transition_colors()
+                        .duration(ui_palette_fade_ms)
+                        .ease_out(),
                 ),
             )
             .child(
@@ -2223,7 +2203,7 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                             .child(svg_icon_button(
                                 IconKind::ChevronUp,
                                 15.0,
-                                28.0,
+                                32.0,
                                 "Expand Miniplayer",
                                 true,
                                 move || theme().muted_foreground,
@@ -2235,7 +2215,7 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                             .child(svg_icon_button(
                                 IconKind::Close,
                                 15.0,
-                                28.0,
+                                32.0,
                                 "Close Miniplayer",
                                 true,
                                 move || theme().muted_foreground,
@@ -2270,14 +2250,20 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                                         IconKind::SkipBack,
                                         16.0,
                                         32.0,
-                                        "Miniplayer Previous",
+                                        "Previous Track",
                                         true,
                                         move || theme().foreground,
                                         store::previous_track,
                                     ))
                                     .child(
                                         button()
-                                            .accessibility_label("Miniplayer Play or Pause")
+                                            .accessibility_label(move || {
+                                                Some(SharedString::from(if is_playing() {
+                                                    "Pause"
+                                                } else {
+                                                    "Play"
+                                                }))
+                                            })
                                             .w(px(36.0))
                                             .h(px(36.0))
                                             .items_center()
@@ -2294,8 +2280,14 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                                                     .outline_color(move || theme().ring)
                                             })
                                             .on_press(store::toggle_play_pause)
-                                            .child(animated_play_pause_icon(
-                                                is_playing,
+                                            .child(reactive_icon(
+                                                move || {
+                                                    if is_playing() {
+                                                        IconKind::Pause
+                                                    } else {
+                                                        IconKind::Play
+                                                    }
+                                                },
                                                 16.0,
                                                 color_control_fg,
                                             )),
@@ -2304,7 +2296,7 @@ fn floating_miniplayer_overlay() -> impl IntoElement {
                                         IconKind::SkipForward,
                                         16.0,
                                         32.0,
-                                        "Miniplayer Next",
+                                        "Next Track",
                                         true,
                                         move || theme().foreground,
                                         store::next_track,
@@ -2337,15 +2329,24 @@ fn desktop_volume_popover() -> impl IntoElement {
             .backdrop_material(BackdropMaterial::Regular)
             .glass_effect(nsh_core::GlassEffect::Regular)
             .bg(frosted_card_surface)
+            .transition_colors()
+            .duration(ui_palette_fade_ms)
+            .ease_out()
             .border_1()
             .border_color(glass_hairline)
             .border_t_color(glass_specular_hairline)
             .shadow_2xl()
             .child(
                 button()
-                    .accessibility_label("Player Bar Mute")
-                    .w(px(30.0))
-                    .h(px(30.0))
+                    .accessibility_label(move || {
+                        Some(SharedString::from(if is_muted() {
+                            "Unmute"
+                        } else {
+                            "Mute"
+                        }))
+                    })
+                    .w(px(32.0))
+                    .h(px(32.0))
                     .items_center()
                     .justify_center()
                     .rounded_full()
@@ -2381,6 +2382,15 @@ fn desktop_volume_popover() -> impl IntoElement {
     })
 }
 
+fn any_modal_open() -> bool {
+    store::active_track_sheet().is_some()
+        || store::add_to_playlist_track().is_some()
+        || store::is_sleep_timer_sheet_open()
+        || store::is_speed_sheet_open()
+        || store::auth_sheet_open()
+        || store::cast_sheet_open()
+}
+
 pub fn app_shell() -> impl IntoElement {
     let desktop = is_desktop_layout;
 
@@ -2392,52 +2402,57 @@ pub fn app_shell() -> impl IntoElement {
         // Full-window dynamic moving blurred-glass ambient backdrop (outside all virtual lists)
         .child(ambient_shell_backdrop())
         .child(
-            view().relative().flex_1().min_h(px(0.0)).child(
-                when(desktop, || {
-                    view()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .child(
-                            view()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .flex_row()
-                                // Full-window Now Playing slides over the left sidebar (matching ytm-rs)
-                                .child(when(
-                                    move || store::active_tab() != AppTab::NowPlaying,
-                                    desktop_sidebar,
-                                ))
-                                .child(
-                                    view()
-                                        .relative()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .min_h(px(0.0))
-                                        .child(desktop_top_header())
-                                        .child(dynamic(move || {
-                                            updater_top_banner(
-                                                store::updater_available(),
-                                                Rc::new(|| store::set_tab(AppTab::Settings)),
-                                                Rc::new(store::dismiss_updater_banner),
-                                            )
-                                            .into_element()
-                                        }))
-                                        .child(active_screen()),
-                                )
-                                .child(desktop_side_panel()),
-                        )
-                        .child(desktop_player_bar())
-                })
-                .otherwise(|| {
-                    view()
-                        .flex_1()
-                        .pt_safe_area()
-                        .child(mobile_top_header())
-                        .child(active_screen())
-                        .child(persistent_mini_player())
-                        .child(mobile_bottom_nav())
-                }),
-            ),
+            view()
+                .relative()
+                .flex_1()
+                .min_h(px(0.0))
+                .accessibility_elements_hidden(any_modal_open)
+                .child(
+                    when(desktop, || {
+                        view()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_h(px(0.0))
+                                    .flex_row()
+                                    // Full-window Now Playing slides over the left sidebar (matching ytm-rs)
+                                    .child(when(
+                                        move || store::active_tab() != AppTab::NowPlaying,
+                                        desktop_sidebar,
+                                    ))
+                                    .child(
+                                        view()
+                                            .relative()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .min_h(px(0.0))
+                                            .child(desktop_top_header())
+                                            .child(dynamic(move || {
+                                                updater_top_banner(
+                                                    store::updater_available(),
+                                                    Rc::new(|| store::set_tab(AppTab::Settings)),
+                                                    Rc::new(store::dismiss_updater_banner),
+                                                )
+                                                .into_element()
+                                            }))
+                                            .child(active_screen()),
+                                    )
+                                    .child(desktop_side_panel()),
+                            )
+                            .child(desktop_player_bar())
+                    })
+                    .otherwise(|| {
+                        view()
+                            .flex_1()
+                            .pt_safe_area()
+                            .child(mobile_top_header())
+                            .child(active_screen())
+                            .child(persistent_mini_player())
+                            .child(mobile_bottom_nav())
+                    }),
+                ),
         )
         .child(status_toast())
         .child(floating_miniplayer_overlay())
@@ -2462,15 +2477,10 @@ pub fn app_shell() -> impl IntoElement {
             },
         ))
         .child(when(store::cast_sheet_open, || {
-            view()
-                .test_id("cast-picker-overlay")
-                .absolute()
-                .inset_0()
-                .bg(overlay_scrim)
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(view().w_full().max_w(px(420.0)).child(dynamic(|| {
+            modal_sheet_backdrop(
+                "cast-picker-overlay",
+                || store::set_cast_sheet_open(false),
+                view().w_full().max_w(px(420.0)).child(dynamic(|| {
                     cast_picker_sheet(
                         store::cast_devices(),
                         store::cast_session(),
@@ -2480,6 +2490,7 @@ pub fn app_shell() -> impl IntoElement {
                         || store::set_cast_sheet_open(false),
                     )
                     .into_element()
-                })))
+                })),
+            )
         }))
 }

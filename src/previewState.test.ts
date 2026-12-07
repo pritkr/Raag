@@ -7,7 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampBackdropBlurPx,
+  computeAmbientRampRate,
   computeDragVelocityPxMs,
+  computeSheetDismissOffsetPx,
+  computeWaapiProgressSpec,
   extrapolateProgressRatio,
   formatHostError,
   formatScrubTimestamp,
@@ -128,11 +131,12 @@ test('clampBackdropBlurPx enforces < 20px glass blur budget', () => {
   assert.equal(clampBackdropBlurPx(42), 18);
 });
 
-test('resolveAmbientPlaybackRate smoothly scales drift without snapping', () => {
-  assert.equal(resolveAmbientPlaybackRate(true, false), 1.0);
-  assert.equal(resolveAmbientPlaybackRate(false, false), 0.28);
-  assert.equal(resolveAmbientPlaybackRate(true, true), 0);
-  assert.equal(resolveAmbientPlaybackRate(false, true), 0);
+test('resolveAmbientPlaybackRate drifts only on immersive stage while playing', () => {
+  assert.equal(resolveAmbientPlaybackRate(true, false, true), 1.0);
+  assert.equal(resolveAmbientPlaybackRate(false, false, true), 0);
+  assert.equal(resolveAmbientPlaybackRate(true, false, false), 0);
+  assert.equal(resolveAmbientPlaybackRate(true, true, true), 0);
+  assert.equal(resolveAmbientPlaybackRate(false, true, false), 0);
 });
 
 test('shouldDismissSheetSwipe honors velocity > 0.11 px/ms and 96px distance', () => {
@@ -142,7 +146,7 @@ test('shouldDismissSheetSwipe honors velocity > 0.11 px/ms and 96px distance', (
   assert.equal(shouldDismissSheetSwipe(110, 2000), true); // distance > 96px
 });
 
-test('overlayAnimationClass applies origin-aware popovers, mobile drawers, and reduced-motion gating', () => {
+test('overlayAnimationClass applies origin-aware popovers, anchored volume popover, mobile drawers, and gentle reduced-motion fades', () => {
   assert.equal(
     overlayAnimationClass('shortcuts-popover', false, false),
     'nsh-popover-enter nsh-popover-from-top-right',
@@ -150,6 +154,14 @@ test('overlayAnimationClass applies origin-aware popovers, mobile drawers, and r
   assert.equal(
     overlayAnimationClass('volume-popover', false, false),
     'nsh-popover-enter nsh-popover-from-bottom-right',
+  );
+  assert.equal(
+    overlayAnimationClass('floating-miniplayer', false, false),
+    'nsh-popover-enter nsh-popover-from-bottom-right',
+  );
+  assert.equal(
+    overlayAnimationClass('search-suggestions-dropdown', false, false),
+    undefined,
   );
   assert.equal(
     overlayAnimationClass('modal-sheet-panel', true, false),
@@ -160,7 +172,9 @@ test('overlayAnimationClass applies origin-aware popovers, mobile drawers, and r
     'nsh-popover-enter nsh-popover-from-center',
   );
   assert.equal(overlayAnimationClass('global-status-toast', false, false), 'nsh-toast-enter');
-  assert.equal(overlayAnimationClass('modal-sheet-panel', true, true), undefined);
+  assert.equal(overlayAnimationClass('modal-sheet-panel', true, true), 'nsh-reduced-fade');
+  assert.equal(overlayAnimationClass('volume-popover', false, true), 'nsh-reduced-fade');
+  assert.equal(overlayAnimationClass('global-status-toast', false, true), 'nsh-reduced-fade');
 });
 
 test('resolveInputHints maps search, url, and room inputs to native mobile keyboards', () => {
@@ -306,10 +320,10 @@ test('extrapolateProgressRatio projects smooth 60fps progress while playing and 
   assert.equal(extrapolateProgressRatio(paused, 5000), 0.25);
 });
 
-test('overlayAnimationClass maps desktop-side-panel to GPU slide-in right drawer', () => {
+test('overlayAnimationClass mounts desktop-side-panel immediately without slide delay', () => {
   assert.equal(
     overlayAnimationClass('desktop-side-panel', false, false),
-    'nsh-drawer-right',
+    undefined,
   );
   assert.equal(
     overlayAnimationClass('desktop-side-panel', false, true),
@@ -317,6 +331,55 @@ test('overlayAnimationClass maps desktop-side-panel to GPU slide-in right drawer
   );
 });
 
+test('computeAmbientRampRate is refresh-rate-independent across 60Hz and 120Hz', () => {
+  // Two 8.33ms steps (120Hz) should equal one 16.67ms step (60Hz)
+  const one60Hz = computeAmbientRampRate(0, 1, 16.6667, 110);
+  const step1 = computeAmbientRampRate(0, 1, 8.33335, 110);
+  const two120Hz = computeAmbientRampRate(step1, 1, 8.33335, 110);
+  assert.ok(Math.abs(one60Hz - two120Hz) < 1e-4, `expected 60Hz (${one60Hz}) == 120Hz (${two120Hz})`);
+  // Snaps cleanly to target once within epsilon
+  assert.equal(computeAmbientRampRate(0.995, 1, 16.67, 110), 1);
+  assert.equal(computeAmbientRampRate(0.005, 0, 16.67, 110), 0);
+});
 
+test('computeSheetDismissOffsetPx clears sheet panel off-screen downward', () => {
+  assert.equal(computeSheetDismissOffsetPx(320), 352);
+  assert.equal(computeSheetDismissOffsetPx(100), 272);
+  assert.equal(computeSheetDismissOffsetPx(Number.NaN), 392);
+});
 
+test('computeWaapiProgressSpec computes bounded compositor scaleX animation and skips paused tracks', () => {
+  const spec = computeWaapiProgressSpec({
+    positionMs: 30_000,
+    durationMs: 120_000,
+    rate: 1.5,
+    isPlaying: true,
+  });
+  assert.ok(spec);
+  assert.equal(spec.startRatio, 0.25);
+  assert.equal(spec.durationMs, 5000);
+  // 30_000 + 5000 * 1.5 = 37_500 -> ratio 0.3125 -> scale = 0.3125 / 0.25 = 1.25
+  assert.ok(Math.abs(spec.endScale - 1.25) < 1e-6);
 
+  // Near track end caps duration to remaining track wall time and never overshoots 100%
+  const nearEnd = computeWaapiProgressSpec({
+    positionMs: 118_000,
+    durationMs: 120_000,
+    rate: 1.0,
+    isPlaying: true,
+  });
+  assert.ok(nearEnd);
+  assert.equal(nearEnd.durationMs, 2000);
+  assert.ok(nearEnd.startRatio * nearEnd.endScale <= 1 + 1e-6);
+
+  // Paused returns null
+  assert.equal(
+    computeWaapiProgressSpec({
+      positionMs: 30_000,
+      durationMs: 120_000,
+      rate: 1.0,
+      isPlaying: false,
+    }),
+    null,
+  );
+});

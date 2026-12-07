@@ -10,20 +10,16 @@ use crate::store::ui_slice::{SleepTimerMode, SleepTimerTickAction};
 use crate::ui::controls::sheets::{modal_panel_container, modal_sheet_backdrop};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, glass_hairline, motion, pill_glass_hover, pill_glass_surface,
-    radius_card, radius_pill, sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, glass_hairline, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_pill, sidebar_active_surface,
 };
 
 fn timer_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    crate::ui::controls::ui_press_ms()
 }
 
 fn timer_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    crate::ui::controls::ui_press_scale()
 }
 
 pub fn open_sleep_timer_sheet() {
@@ -128,6 +124,7 @@ fn preset_row(
         .child(
             text(label)
                 .text_sm()
+                .tabular_nums()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(move || theme().foreground),
         )
@@ -212,6 +209,7 @@ pub fn sleep_timer_sheet() -> impl IntoElement {
                                 .child(
                                     text("+5 minutes")
                                         .text_sm()
+                                        .tabular_nums()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(move || theme().primary),
                                 )
@@ -219,7 +217,7 @@ pub fn sleep_timer_sheet() -> impl IntoElement {
                     ))
                     .child(
                         button()
-                            .accessibility_label("Close Sleep Timer")
+                            .accessibility_label("Done — Close sleep timer")
                             .on_press(close_sleep_timer_sheet)
                             .min_h(px(MOBILE_MIN_TOUCH_TARGET))
                             .px_4()

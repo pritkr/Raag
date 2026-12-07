@@ -66,9 +66,9 @@ fn phase5_mini_player_now_playing_volume_lyrics_queue_and_offline_toast() -> Res
     app.wait_for("Volume 100%")?;
     app.press("label:Decrease Volume")?;
     app.wait_for("Volume 90%")?;
-    app.press("label:Toggle Mute")?;
+    app.press("label:Mute")?;
     app.wait_for("Volume 0%")?;
-    app.press("label:Toggle Mute")?;
+    app.press("label:Unmute")?;
     app.wait_for("Volume 100%")?;
 
     // 3. Open Synced Lyrics -> verify Synced badge + Line counter + -5s / +5s micro-seek
@@ -176,13 +176,13 @@ fn phase5_desktop_shortcuts_and_zero_raw_colors_in_controls() -> Result<(), Stri
     // Exercise desktop Now Playing & persistent player bar controls on the live NSH engine thread
     desktop.press("id:nav-now-playing")?;
     desktop.wait_for("0:26 / 4:04")?;
-    desktop.press("label:Player Bar Play or Pause")?;
-    desktop.press("label:Player Bar Play or Pause")?;
-    desktop.press("label:Player Bar Shuffle")?;
-    desktop.press("label:Player Bar Shuffle (On)")?;
-    desktop.press("label:Player Bar Repeat Mode")?;
-    desktop.press("label:Player Bar Repeat Mode (All)")?;
-    desktop.press("label:Player Bar Repeat Mode (One)")?;
+    desktop.press("label:Pause")?;
+    desktop.press("label:Play")?;
+    desktop.press("label:Shuffle")?;
+    desktop.press("label:Shuffle (On)")?;
+    desktop.press("label:Repeat Mode")?;
+    desktop.press("label:Repeat Mode (All)")?;
+    desktop.press("label:Repeat Mode (One)")?;
 
     // Pure shortcut mapping verification across all media keys
     use resonance::store::{ShortcutAction, map_shortcut_key};

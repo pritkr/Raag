@@ -71,8 +71,8 @@ fn mobile_dark_fixture_journey_covers_now_playing_lyrics_queue_search_and_librar
     app.wait_for("High Quality")?;
 
     // Pause -> Resume transport toggle
-    app.press("label:Play or Pause")?;
-    app.press("label:Play or Pause")?;
+    app.press("label:Pause")?;
+    app.press("label:Play")?;
 
     // Seek +15s updates tabular-nums position (26s + 15s = 41s)
     app.press("+15s")?;
@@ -101,7 +101,7 @@ fn mobile_dark_fixture_journey_covers_now_playing_lyrics_queue_search_and_librar
     // Open Queue (Priority Surface #3)
     app.press("Up Next Queue")?;
     app.wait_for("Queue")?;
-    app.wait_for("Autoplay Radio")?;
+    app.wait_for("Autoplay similar songs")?;
 
     // Open Search & filter by Tokyo
     app.press("id:nav-search")?;

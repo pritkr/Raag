@@ -11,11 +11,13 @@ use std::sync::Arc;
 use nsh_base::{button, theme};
 use nsh_core::prelude::*;
 
-use crate::ui::controls::{labeled_input, modal_panel_container, primary_button, secondary_button};
+use crate::ui::controls::{
+    labeled_input, modal_panel_container, modal_sheet_backdrop, primary_button, secondary_button,
+};
 use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, glass_hairline, overlay_scrim, pill_glass_hover, pill_glass_surface,
-    radius_card, radius_pill,
+    MOBILE_MIN_TOUCH_TARGET, glass_hairline, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_pill,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -64,20 +66,16 @@ pub fn auth_sign_in_sheet(
         move || open.get(),
         move || {
             let cb_close = Arc::clone(&cb.on_close);
+            let cb_close_backdrop = Arc::clone(&cb.on_close);
             let cb_start_tv = Arc::clone(&cb.on_start_tv_oauth);
             let cb_start_tv_2 = Arc::clone(&cb.on_start_tv_oauth);
             let cb_cancel_tv = Arc::clone(&cb.on_cancel_tv_oauth);
             let cb_cookies = Arc::clone(&cb.on_submit_cookies);
 
-            view()
-                .test_id("auth-sign-in-sheet")
-                .absolute()
-                .inset_0()
-                .bg(overlay_scrim)
-                .items_center()
-                .justify_center()
-                .p_4()
-                .child(modal_panel_container(
+            modal_sheet_backdrop(
+                "auth-sign-in-sheet",
+                move || cb_close_backdrop(),
+                modal_panel_container(
                     "Sign in to YouTube Music",
                     "Credentials are stored only in OS Keychain / Keystore.",
                     view()
@@ -132,50 +130,59 @@ pub fn auth_sign_in_sheet(
                                                 }),
                                         ),
                                 )
-                                .child(
-                                    button()
-                                        .selected(move || active_tab.get() == AuthSheetTab::WebView)
-                                        .on_press(move || active_tab.set(AuthSheetTab::WebView))
-                                        .min_h(px(MOBILE_MIN_TOUCH_TARGET))
-                                        .px_4()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_center()
-                                        .gap_2()
-                                        .rounded(radius_pill)
-                                        .bg(move || {
-                                            if active_tab.get() == AuthSheetTab::WebView {
-                                                theme().primary
-                                            } else {
-                                                pill_glass_surface()
-                                            }
-                                        })
-                                        .border_1()
-                                        .border_color(glass_hairline)
-                                        .hover(|s| s.opacity(0.92))
-                                        .focus_visible(|s| {
-                                            s.outline(px(2.0)).outline_color(move || theme().ring)
-                                        })
-                                        .child(icon(IconKind::Home, 15.0, move || {
-                                            if active_tab.get() == AuthSheetTab::WebView {
-                                                theme().primary_foreground
-                                            } else {
-                                                theme().foreground
-                                            }
-                                        }))
-                                        .child(
-                                            text("Android WebView")
-                                                .text_sm()
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(move || {
-                                                    if active_tab.get() == AuthSheetTab::WebView {
-                                                        theme().primary_foreground
-                                                    } else {
-                                                        theme().foreground
-                                                    }
-                                                }),
-                                        ),
-                                ),
+                                .when(cfg!(target_os = "android"), |row| {
+                                    row.child(
+                                        button()
+                                            .selected(move || {
+                                                active_tab.get() == AuthSheetTab::WebView
+                                            })
+                                            .on_press(move || {
+                                                active_tab.set(AuthSheetTab::WebView)
+                                            })
+                                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                            .px_4()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_2()
+                                            .rounded(radius_pill)
+                                            .bg(move || {
+                                                if active_tab.get() == AuthSheetTab::WebView {
+                                                    theme().primary
+                                                } else {
+                                                    pill_glass_surface()
+                                                }
+                                            })
+                                            .border_1()
+                                            .border_color(glass_hairline)
+                                            .hover(|s| s.opacity(0.92))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
+                                            .child(icon(IconKind::Home, 15.0, move || {
+                                                if active_tab.get() == AuthSheetTab::WebView {
+                                                    theme().primary_foreground
+                                                } else {
+                                                    theme().foreground
+                                                }
+                                            }))
+                                            .child(
+                                                text("Android WebView")
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(move || {
+                                                        if active_tab.get()
+                                                            == AuthSheetTab::WebView
+                                                        {
+                                                            theme().primary_foreground
+                                                        } else {
+                                                            theme().foreground
+                                                        }
+                                                    }),
+                                            ),
+                                    )
+                                }),
                         )
                         .child(when(
                             move || active_tab.get() == AuthSheetTab::WebView,
@@ -394,7 +401,8 @@ pub fn auth_sign_in_sheet(
                                 move || cb_close(),
                             )),
                         ),
-                ))
+                ),
+            )
         },
     )
 }

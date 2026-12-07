@@ -240,9 +240,37 @@ export function clampBackdropBlurPx(blurPx: number): number {
 export function resolveAmbientPlaybackRate(
   isPlaying: boolean,
   reducedMotion: boolean,
+  isImmersive = true,
 ): number {
-  if (reducedMotion) return 0;
-  return isPlaying ? 1.0 : 0.28;
+  if (reducedMotion || !isPlaying || !isImmersive) return 0;
+  return 1.0;
+}
+
+/**
+ * Refresh-rate-independent exponential damping step for WAAPI ambient `playbackRate`
+ * transitions (`tauMs = 110ms` matches calm physical deceleration on 60Hz/120Hz/240Hz displays).
+ */
+export function computeAmbientRampRate(
+  current: number,
+  target: number,
+  dtMs: number,
+  tauMs = 110,
+): number {
+  if (!Number.isFinite(current) || !Number.isFinite(target)) return 0;
+  const clampedDt = Math.max(0, Math.min(100, Number.isFinite(dtMs) ? dtMs : 16.67));
+  const safeTau = Math.max(1, Number.isFinite(tauMs) ? tauMs : 110);
+  const alpha = 1 - Math.exp(-clampedDt / safeTau);
+  const next = current + (target - current) * alpha;
+  return Math.abs(target - next) < 0.012 ? target : next;
+}
+
+/**
+ * Off-screen downward travel target (in px) for a dismissed mobile sheet so release
+ * continues smoothly out of view instead of snapping back up while awaiting unmount.
+ */
+export function computeSheetDismissOffsetPx(panelHeight: number): number {
+  const safeHeight = Number.isFinite(panelHeight) ? Math.max(240, panelHeight) : 360;
+  return Math.ceil(safeHeight + 32);
 }
 
 export function shouldDismissSheetSwipe(deltaY: number, elapsedMs: number): boolean {
@@ -313,19 +341,27 @@ export function overlayAnimationClass(
   isPhoneViewport: boolean,
   reducedMotion: boolean,
 ): string | undefined {
-  if (reducedMotion || !testId) return undefined;
+  if (!testId) return undefined;
+  const isAnimatedOverlay =
+    testId === 'shortcuts-popover' ||
+    testId === 'volume-popover' ||
+    testId === 'floating-miniplayer' ||
+    testId === 'global-status-toast' ||
+    testId === 'modal-sheet-panel';
+  if (!isAnimatedOverlay) return undefined;
+  if (reducedMotion) {
+    // Reduced motion drops spatial movement/scale while preserving a gentle opacity crossfade
+    return 'nsh-reduced-fade';
+  }
   switch (testId) {
     case 'shortcuts-popover':
       return 'nsh-popover-enter nsh-popover-from-top-right';
     case 'volume-popover':
+      return 'nsh-popover-enter nsh-popover-from-bottom-right';
     case 'floating-miniplayer':
       return 'nsh-popover-enter nsh-popover-from-bottom-right';
-    case 'search-suggestions-dropdown':
-      return 'nsh-popover-enter nsh-popover-from-top';
     case 'global-status-toast':
       return 'nsh-toast-enter';
-    case 'desktop-side-panel':
-      return 'nsh-drawer-right';
     case 'modal-sheet-panel':
       return isPhoneViewport
         ? 'nsh-drawer-mobile'
@@ -525,6 +561,34 @@ export function extrapolateProgressRatio(
   const rate = playback.isPlaying ? Math.max(0.25, Math.min(3.0, playback.rate || 1)) : 0;
   const estMs = playback.positionMs + clampedElapsed * rate;
   return Math.max(0, Math.min(1, estMs / playback.durationMs));
+}
+
+export interface WaapiProgressSpec {
+  startRatio: number;
+  endScale: number;
+  durationMs: number;
+}
+
+/**
+ * Computes a bounded compositor-only WAAPI `scaleX` extrapolation spec between server ticks,
+ * avoiding per-frame JS `requestAnimationFrame` loops on progress bars.
+ */
+export function computeWaapiProgressSpec(
+  playback: Pick<NshPlaybackTelemetry, 'positionMs' | 'durationMs' | 'rate' | 'isPlaying'> | null | undefined,
+  maxExtrapolateMs = 5000,
+): WaapiProgressSpec | null {
+  if (!playback || !playback.isPlaying || playback.durationMs <= 0) return null;
+  const rate = Math.max(0.25, Math.min(3.0, playback.rate || 1));
+  const startRatio = Math.max(0, Math.min(1, playback.positionMs / playback.durationMs));
+  if (startRatio <= 0.001 || startRatio >= 1) return null;
+  const remainingTrackMs = Math.max(0, playback.durationMs - playback.positionMs);
+  const remainingWallMs = remainingTrackMs / rate;
+  const durationMs = Math.min(maxExtrapolateMs, remainingWallMs);
+  if (durationMs < 50) return null;
+  const endPositionMs = Math.min(playback.durationMs, playback.positionMs + durationMs * rate);
+  const endRatio = Math.min(1, endPositionMs / playback.durationMs);
+  const endScale = Math.max(1, endRatio / startRatio);
+  return { startRatio, endScale, durationMs };
 }
 
 

@@ -1,5 +1,5 @@
 //! Priority Visual Surface #3: Persistent Queue.
-//! Frosted header with summary & shuffle/repeat controls, Autoplay Radio switch,
+//! Frosted header with summary & shuffle/repeat controls, Autoplay similar songs switch,
 //! and virtualized track list with active highlight, jump-to-track, and >= 48dp
 //! Move Up / Move Down / Remove actions using crisp SVG icons (zero backdrop blur in rows).
 //! Uses semantic design tokens from `theme.json` and `crate::ui::tokens`.
@@ -33,7 +33,7 @@ pub fn queue_screen() -> impl IntoElement {
             .child(queue_header())
             .child(now_playing_pinned_card())
             .child(setting_switch(
-                "Autoplay Radio",
+                "Autoplay similar songs",
                 || store::player_snapshot().queue.autoplay_radio,
                 store::set_autoplay_radio,
             ))
@@ -226,9 +226,12 @@ fn queue_header() -> impl IntoElement {
         .p_3p5()
         .gap_3()
         .rounded(radius_card)
-        .backdrop_blur(px(14.0))
+        .backdrop_blur(px(crate::ui::tokens::motion::GLASS_BLUR_CARD))
         .backdrop_material(BackdropMaterial::Thin)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(crate::ui::controls::ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .child(

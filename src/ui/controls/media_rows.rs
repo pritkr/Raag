@@ -12,21 +12,9 @@ use crate::ui::controls::primitives::{artwork_box, confirm_destructive};
 use crate::ui::icons::{IconKind, icon, reactive_icon};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, color_liked, color_player_accent, color_status_ok,
-    frosted_bar_surface, glass_hairline, is_desktop_layout, motion, pill_glass_hover,
-    pill_glass_surface, radius_card,
+    frosted_bar_surface, glass_hairline, is_desktop_layout, pill_glass_hover, pill_glass_surface,
+    radius_card,
 };
-
-fn row_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
-}
-
-fn row_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
-}
 
 /// Reactive per-track download state badge & quick action button (>= 48dp touch target).
 pub fn download_state_badge(track: Track) -> impl IntoElement {
@@ -63,11 +51,8 @@ pub fn download_state_badge(track: Track) -> impl IntoElement {
         .justify_center()
         .gap_1()
         .rounded_full()
-        .transition()
-        .duration(row_transition_ms)
-        .ease_out()
         .hover(|s| s.bg(pill_glass_hover))
-        .active(|s| s.scale(row_press_scale).opacity(0.8))
+        .active(|s| s.opacity(0.8))
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .on_press(move || match store::download_record(&track_id) {
             None => store::enqueue_download(track_for_press.clone()),
@@ -180,9 +165,6 @@ pub fn compact_mix_row(
                 .items_center()
                 .gap_3()
                 .rounded(move || theme().radius)
-                .transition()
-                .duration(row_transition_ms)
-                .ease_out()
                 .active(|s| s.opacity(0.78))
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                 .on_press(on_play)
@@ -257,6 +239,7 @@ pub fn compact_mix_row(
                             text(subtitle)
                                 .number_of_lines(1)
                                 .text_xs()
+                                .tabular_nums()
                                 .text_color(move || theme().muted_foreground),
                         ),
                 ),
@@ -269,11 +252,8 @@ pub fn compact_mix_row(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .transition()
-                .duration(row_transition_ms)
-                .ease_out()
                 .hover(|s| s.bg(pill_glass_hover))
-                .active(|s| s.scale(row_press_scale))
+                .active(|s| s.opacity(0.8))
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                 .on_press(move || store::toggle_like_track(track_for_like.clone()))
                 .child(reactive_icon(
@@ -344,9 +324,6 @@ pub fn track_row_view(
                 .items_center()
                 .gap_3()
                 .rounded(move || theme().radius)
-                .transition()
-                .duration(row_transition_ms)
-                .ease_out()
                 .active(|s| s.opacity(0.78))
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                 .on_press(on_play)
@@ -477,11 +454,8 @@ pub fn track_row_view(
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .transition()
-                        .duration(row_transition_ms)
-                        .ease_out()
                         .hover(|s| s.bg(pill_glass_hover))
-                        .active(|s| s.scale(row_press_scale))
+                        .active(|s| s.opacity(0.8))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                         .on_press(move || store::toggle_like_track(like_track.clone()))
                         .child(reactive_icon(

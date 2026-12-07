@@ -6,29 +6,27 @@ use nsh_core::prelude::*;
 use resonance_contract::format_duration_ms;
 
 use crate::store::{self, AppTab, DesktopSidePanel};
-use crate::ui::controls::ambient::{animated_like_heart, animated_play_pause_icon};
 use crate::ui::controls::context_menu::{TrackMenuContext, track_context_menu};
+use crate::ui::controls::navigation::{
+    mark_pointer_interaction, ui_palette_fade_ms, ui_press_ms, ui_press_scale,
+};
 use crate::ui::controls::primitives::{active_state_dot, svg_icon_button};
 use crate::ui::controls::sleep_timer_sheet::{open_sleep_timer_sheet, sleep_timer_badge_label};
 use crate::ui::controls::speed_sheet::{open_speed_sheet, speed_badge_label};
 use crate::ui::icons::{IconKind, icon, reactive_icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, color_control, color_control_fg, color_liked,
-    color_on_cover, color_player_accent, cover_gradient_pair, frosted_bar_surface, glass_hairline,
-    glass_specular_hairline, is_desktop_panel_visible, motion, pill_glass_hover,
-    pill_glass_surface, sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, artwork_outline, color_control,
+    color_control_fg, color_liked, color_on_cover, color_player_accent, cover_gradient_pair,
+    frosted_bar_surface, glass_hairline, glass_specular_hairline, is_desktop_panel_visible, motion,
+    pill_glass_hover, pill_glass_surface, sidebar_active_surface,
 };
 
 fn btn_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    ui_press_ms()
 }
 
 fn btn_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    ui_press_scale()
 }
 
 /// Interactive `nsh_base::slider` for track seeking (used in player bar & Now Playing).
@@ -58,9 +56,19 @@ pub fn seek_slider(
         .track_class("w-full h-6 justify-center")
         .indicator_class("w-full h-1.5 rounded-full bg-muted")
         .range_class("rounded-full")
-        .range_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
-        .thumb_class("size-3.5 rounded-full")
-        .thumb_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .range_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
+        .thumb_class("size-4 rounded-full shadow-sm")
+        .thumb_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .on_change(move |v: &SliderValue| {
             on_seek(v.start().max(0.0).round() as u64);
         })
@@ -80,9 +88,19 @@ pub fn volume_slider(
         .track_class("w-16 h-6 justify-center")
         .indicator_class("w-full h-1 rounded-full bg-muted")
         .range_class("rounded-full")
-        .range_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .range_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .thumb_class("size-2.5 rounded-full")
-        .thumb_style(|s| s.bg(|| ambient_progress_color(store::active_ambient_palette())))
+        .thumb_style(|s| {
+            s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                .transition_colors()
+                .duration(ui_palette_fade_ms)
+                .ease_out()
+        })
         .on_change(move |v: &SliderValue| {
             on_change(v.start() as f32);
         })
@@ -122,6 +140,9 @@ pub fn desktop_player_bar() -> impl IntoElement {
         .backdrop_material(BackdropMaterial::Chrome)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_hairline)
         // Thin full-width interactive progress bar flush along the top edge (expands cleanly on hover/focus)
@@ -149,14 +170,19 @@ pub fn desktop_player_bar() -> impl IntoElement {
                         .step(500.0)
                         .accessibility_label("Desktop Playback Seek Bar")
                         .track_class("w-full h-5 justify-start")
-                        .indicator_class("w-full h-0.5 group-hover:h-1.5 bg-muted")
-                        .range_class("h-0.5 group-hover:h-1.5")
+                        .indicator_class("w-full h-1 rounded-full bg-muted")
+                        .range_class("h-1 rounded-full")
                         .range_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
+                                .transition_colors()
+                                .duration(ui_palette_fade_ms)
+                                .ease_out()
                         })
-                        .thumb_class(
-                            "size-0 group-hover:size-3 group-focus-within:size-3 rounded-full",
-                        )
+                        .thumb_class(if cfg!(target_os = "android") {
+                            "size-4 rounded-full opacity-100 shadow-sm"
+                        } else {
+                            "size-3 rounded-full opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 group-focus-within:opacity-100 group-focus-within:scale-100 transition-[opacity,transform]"
+                        })
                         .thumb_style(|s| {
                             s.bg(|| ambient_progress_color(store::active_ambient_palette()))
                         })
@@ -215,7 +241,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                             cover_gradient_pair(&seed).0
                                         })
                                         .border_1()
-                                        .border_color(glass_hairline)
+                                        .border_color(artwork_outline)
                                         .items_center()
                                         .justify_center()
                                         .overflow_hidden()
@@ -296,7 +322,14 @@ pub fn desktop_player_bar() -> impl IntoElement {
                         )
                         .child(
                             button()
-                                .accessibility_label("Player Bar Like")
+                                .selected(is_liked)
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(if is_liked() {
+                                        "Remove Like"
+                                    } else {
+                                        "Like"
+                                    }))
+                                })
                                 .w(px(34.0))
                                 .h(px(34.0))
                                 .items_center()
@@ -310,22 +343,56 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
+                                .test_id("player-bar-like-btn")
+                                .on_press_down(mark_pointer_interaction)
                                 .on_press(store::toggle_like_current)
-                                .child(animated_like_heart(
-                                    is_liked,
-                                    16.0,
-                                    color_liked,
-                                    move || theme().muted_foreground,
-                                )),
+                                .child(
+                                    view()
+                                        .items_center()
+                                        .justify_center()
+                                        .transition()
+                                        .duration(|| {
+                                            motion::effective_duration_ms(
+                                                motion::ICON_FEEDBACK_MS,
+                                                store::reduced_motion(),
+                                                crate::ui::controls::last_interaction_was_keyboard(),
+                                            )
+                                        })
+                                        .ease_out()
+                                        .scale(move || {
+                                            if is_liked() && !store::reduced_motion() {
+                                                1.08
+                                            } else {
+                                                1.0
+                                            }
+                                        })
+                                        .child(reactive_icon(
+                                            move || {
+                                                if is_liked() {
+                                                    IconKind::HeartFilled
+                                                } else {
+                                                    IconKind::Heart
+                                                }
+                                            },
+                                            16.0,
+                                            move || {
+                                                if is_liked() {
+                                                    color_liked()
+                                                } else {
+                                                    theme().muted_foreground
+                                                }
+                                            },
+                                        )),
+                                ),
                         )
                         .child(
                             button()
                                 .selected(is_disliked)
                                 .accessibility_label(move || {
                                     Some(SharedString::from(if is_disliked() {
-                                        "Player Bar Dislike (Active)"
+                                        "Dislike (Active)"
                                     } else {
-                                        "Player Bar Dislike"
+                                        "Dislike"
                                     }))
                                 })
                                 .w(px(34.0))
@@ -381,9 +448,9 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .selected(is_shuffle)
                                 .accessibility_label(move || {
                                     Some(SharedString::from(if is_shuffle() {
-                                        "Player Bar Shuffle (On)"
+                                        "Shuffle (On)"
                                     } else {
-                                        "Player Bar Shuffle"
+                                        "Shuffle"
                                     }))
                                 })
                                 .w(px(36.0))
@@ -416,14 +483,20 @@ pub fn desktop_player_bar() -> impl IntoElement {
                             IconKind::SkipBack,
                             18.0,
                             36.0,
-                            "Player Bar Previous Track",
+                            "Previous Track",
                             true,
                             move || theme().foreground,
                             store::previous_track,
                         ))
                         .child(
                             button()
-                                .accessibility_label("Player Bar Play or Pause")
+                                .accessibility_label(move || {
+                                    Some(SharedString::from(if is_playing() {
+                                        "Pause"
+                                    } else {
+                                        "Play"
+                                    }))
+                                })
                                 .w(px(42.0))
                                 .h(px(42.0))
                                 .items_center()
@@ -438,18 +511,39 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
+                                .test_id("player-bar-play-btn")
+                                .on_press_down(mark_pointer_interaction)
                                 .on_press(store::toggle_play_pause)
-                                .child(animated_play_pause_icon(
-                                    is_playing,
-                                    18.0,
-                                    color_control_fg,
-                                )),
+                                .child(
+                                    view()
+                                        .items_center()
+                                        .justify_center()
+                                        .transition()
+                                        .duration(|| {
+                                            motion::crossfade_ms(
+                                                motion::ICON_FEEDBACK_MS,
+                                                store::reduced_motion(),
+                                            )
+                                        })
+                                        .ease_out()
+                                        .child(reactive_icon(
+                                            move || {
+                                                if is_playing() {
+                                                    IconKind::Pause
+                                                } else {
+                                                    IconKind::Play
+                                                }
+                                            },
+                                            18.0,
+                                            color_control_fg,
+                                        )),
+                                ),
                         )
                         .child(svg_icon_button(
                             IconKind::SkipForward,
                             18.0,
                             36.0,
-                            "Player Bar Next Track",
+                            "Next Track",
                             true,
                             move || theme().foreground,
                             store::next_track,
@@ -463,14 +557,12 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .accessibility_label(move || {
                                     Some(SharedString::from(
                                         match store::player_snapshot().queue.repeat {
-                                            resonance_contract::RepeatMode::None => {
-                                                "Player Bar Repeat Mode"
-                                            }
+                                            resonance_contract::RepeatMode::None => "Repeat Mode",
                                             resonance_contract::RepeatMode::All => {
-                                                "Player Bar Repeat Mode (All)"
+                                                "Repeat Mode (All)"
                                             }
                                             resonance_contract::RepeatMode::One => {
-                                                "Player Bar Repeat Mode (One)"
+                                                "Repeat Mode (One)"
                                             }
                                         },
                                     ))
@@ -738,6 +830,7 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
+                                .on_press_down(mark_pointer_interaction)
                                 .on_press(|| {
                                     if is_desktop_panel_visible() {
                                         store::toggle_desktop_side_panel(DesktopSidePanel::Queue);
@@ -839,11 +932,16 @@ pub fn mini_player_bar(
     on_next: impl Fn() + 'static,
 ) -> impl IntoElement {
     let monogram_rc = std::rc::Rc::new(monogram);
+    let is_playing_rc = std::rc::Rc::new(is_playing);
+    let is_playing_label = is_playing_rc.clone();
     view()
         .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
         .backdrop_material(BackdropMaterial::Chrome)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_bar_surface)
+        .transition_colors()
+        .duration(ui_palette_fade_ms)
+        .ease_out()
         .border_t_1()
         .border_color(glass_specular_hairline)
         .child(
@@ -898,7 +996,7 @@ pub fn mini_player_bar(
                                     cover_gradient_pair(&seed).0
                                 })
                                 .border_1()
-                                .border_color(glass_hairline)
+                                .border_color(artwork_outline)
                                 .items_center()
                                 .justify_center()
                                 .overflow_hidden()
@@ -961,7 +1059,13 @@ pub fn mini_player_bar(
                 .child(
                     button()
                         .on_press(on_toggle_play)
-                        .accessibility_label("Toggle Play Pause")
+                        .accessibility_label(move || {
+                            Some(SharedString::from(if is_playing_label() {
+                                "Pause"
+                            } else {
+                                "Play"
+                            }))
+                        })
                         .w(px(MOBILE_MIN_TOUCH_TARGET))
                         .h(px(MOBILE_MIN_TOUCH_TARGET))
                         .items_center()
@@ -974,7 +1078,17 @@ pub fn mini_player_bar(
                         .hover(|s| s.opacity(0.92))
                         .active(|s| s.scale(btn_press_scale).opacity(0.86))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
-                        .child(animated_play_pause_icon(is_playing, 18.0, color_control_fg)),
+                        .child(reactive_icon(
+                            move || {
+                                if is_playing_rc() {
+                                    IconKind::Pause
+                                } else {
+                                    IconKind::Play
+                                }
+                            },
+                            18.0,
+                            color_control_fg,
+                        )),
                 )
                 .child(svg_icon_button(
                     IconKind::SkipForward,

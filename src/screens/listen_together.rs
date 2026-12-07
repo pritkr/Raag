@@ -14,13 +14,14 @@ use resonance_contract::RoomRole;
 use resonance_core::rooms::RoomStateSnapshot;
 
 use crate::ui::controls::{
-    confirm_destructive, glass_pill_button, hero_pill_button, secondary_button,
-    set_text_input_focused,
+    confirm_destructive, glass_pill_button, hero_pill_button, mark_pointer_interaction,
+    secondary_button, set_text_input_focused, ui_press_ms, ui_press_scale,
 };
 use crate::ui::icons::IconKind;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_destructive_foreground, frosted_settings_card,
-    glass_hairline, is_desktop_layout, pill_glass_surface, radius_card, radius_pill,
+    glass_hairline, is_desktop_layout, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_pill,
 };
 
 #[derive(Clone)]
@@ -65,6 +66,12 @@ pub fn listen_together_screen(
     let display_name_draft = signal(String::from("Listener"));
     let join_code_draft = signal(String::new());
     let show_relay_field = signal(false);
+    let reaction_pops = [
+        animated_value(1.0),
+        animated_value(1.0),
+        animated_value(1.0),
+        animated_value(1.0),
+    ];
     let desktop = is_desktop_layout();
 
     let cb_create = Arc::clone(&cb.on_create_room);
@@ -212,9 +219,11 @@ pub fn listen_together_screen(
                                                     ("✨", "Send sparkle reaction"),
                                                 ]
                                                 .into_iter()
-                                                .map(|(emoji, a11y)| {
+                                                .enumerate()
+                                                .map(|(idx, (emoji, a11y))| {
                                                     let cb_e = Arc::clone(&cb_rx_inner);
                                                     let label = emoji.to_owned();
+                                                    let pop_scale = reaction_pops[idx];
                                                     button()
                                                         .accessibility_label(a11y)
                                                         .min_w(px(MOBILE_MIN_TOUCH_TARGET))
@@ -226,15 +235,36 @@ pub fn listen_together_screen(
                                                         .bg(pill_glass_surface)
                                                         .border_1()
                                                         .border_color(glass_hairline)
+                                                        .transition()
+                                                        .duration(ui_press_ms)
+                                                        .ease_out()
+                                                        .hover(|s| s.bg(pill_glass_hover))
+                                                        .active(|s| {
+                                                            s.scale(ui_press_scale).opacity(0.84)
+                                                        })
                                                         .focus_visible(|s| {
                                                             s.outline(px(2.0)).outline_color(
                                                                 move || theme().ring,
                                                             )
                                                         })
-                                                        .on_press(move || cb_e(label.clone()))
-                                                        .child(text(emoji).text_sm().text_color(
-                                                            move || theme().foreground,
-                                                        ))
+                                                        .on_press_down(mark_pointer_interaction)
+                                                        .on_press(move || {
+                                                            if !crate::store::reduced_motion() {
+                                                                pop_scale.set(1.22);
+                                                                pop_scale.spring(
+                                                                    1.0,
+                                                                    Spring::default(),
+                                                                );
+                                                            }
+                                                            cb_e(label.clone());
+                                                        })
+                                                        .child(
+                                                            view().bind_scale(&pop_scale).child(
+                                                                text(emoji).text_sm().text_color(
+                                                                    move || theme().foreground,
+                                                                ),
+                                                            ),
+                                                        )
                                                 }),
                                             ),
                                     ),

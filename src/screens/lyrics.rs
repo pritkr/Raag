@@ -72,7 +72,7 @@ pub fn lyrics_screen() -> impl IntoElement {
     let last_scrolled_line = Rc::new(Cell::new(None::<usize>));
     let last_prog_scroll_ms = Rc::new(Cell::new(0u64));
 
-    let list_ref_eff = list_ref;
+    let list_ref_eff = list_ref.clone();
     let last_line_eff = last_scrolled_line.clone();
     let last_prog_eff = last_prog_scroll_ms.clone();
     effect(move || {
@@ -165,13 +165,6 @@ pub fn lyrics_screen() -> impl IntoElement {
                                             let active_px = 24.0 * scale;
                                             let inactive_px = 18.0 * scale;
                                             let sub_px = (13.0 * scale).clamp(11.0, 18.0);
-                                            let base_weight =
-                                                match settings.lyrics_line_weight.as_str() {
-                                                    "Light" => FontWeight::LIGHT,
-                                                    "Normal" => FontWeight::NORMAL,
-                                                    "Bold" => FontWeight::BOLD,
-                                                    _ => FontWeight::MEDIUM,
-                                                };
                                             let is_centered = settings
                                                 .lyrics_style
                                                 .eq_ignore_ascii_case("Centered")
@@ -182,6 +175,17 @@ pub fn lyrics_screen() -> impl IntoElement {
                                             let active_idx = store::current_lyrics()
                                                 .and_then(|d| d.active_line_index(pos));
                                             let active_now = active_idx == Some(at.index());
+                                            let line_px =
+                                                if active_now { active_px } else { inactive_px };
+                                            let base_weight =
+                                                match settings.lyrics_line_weight.as_str() {
+                                                    "Light" if line_px >= 18.0 => FontWeight::LIGHT,
+                                                    "Light" | "Normal" | "Regular" => {
+                                                        FontWeight::NORMAL
+                                                    }
+                                                    "Bold" => FontWeight::BOLD,
+                                                    _ => FontWeight::MEDIUM,
+                                                };
                                             let dist = active_idx
                                                 .map(|a| at.index().abs_diff(a))
                                                 .unwrap_or(1);
@@ -276,6 +280,14 @@ pub fn lyrics_screen() -> impl IntoElement {
                                                         } else {
                                                             inactive_opacity
                                                         })
+                                                        .transition()
+                                                        .duration(|| {
+                                                            crate::ui::tokens::motion::crossfade_ms(
+                                                                crate::ui::tokens::motion::LYRIC_MS,
+                                                                store::reduced_motion(),
+                                                            )
+                                                        })
+                                                        .ease_out()
                                                         .text_color(move || {
                                                             if active_now {
                                                                 color_lyric_active()
@@ -361,7 +373,7 @@ pub fn lyrics_screen() -> impl IntoElement {
                             && matches!(scroll_mode.get(), LyricsScrollMode::UserBrowsing { .. })
                     },
                     move || {
-                        let list_sync = list_ref;
+                        let list_sync = list_ref.clone();
                         let last_prog_sync = last_prog_scroll_ms.clone();
                         view().w_full().items_center().pt_1().child(
                             button()
@@ -407,9 +419,12 @@ fn lyrics_header(has_lyrics: impl Fn() -> bool + Copy + 'static) -> impl IntoEle
         .p_3p5()
         .gap_3()
         .rounded(radius_card)
-        .backdrop_blur(px(14.0))
+        .backdrop_blur(px(crate::ui::tokens::motion::GLASS_BLUR_CARD))
         .backdrop_material(BackdropMaterial::Thin)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(crate::ui::controls::ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .child(

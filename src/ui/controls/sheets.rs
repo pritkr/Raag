@@ -8,6 +8,7 @@ use crate::store::{self, AppTab};
 use crate::ui::controls::context_menu::{track_sheet_header_preview, track_youtube_music_url};
 use crate::ui::controls::primitives::{confirm_destructive, labeled_input};
 use crate::ui::icons::{IconKind, icon};
+use crate::ui::text_format::quote_term;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, frosted_card_surface, glass_hairline, glass_specular_hairline,
     is_desktop_layout, motion, overlay_scrim, pill_glass_hover, pill_glass_surface, radius_card,
@@ -15,24 +16,95 @@ use crate::ui::tokens::{
 };
 
 fn sheet_transition_ms() -> f32 {
-    motion::transition_ms(motion::PRESS_MS, store::reduced_motion())
+    crate::ui::controls::ui_press_ms()
 }
 
 fn sheet_press_scale() -> f32 {
-    if store::reduced_motion() {
-        1.0
-    } else {
-        motion::PRESS_SCALE
-    }
+    crate::ui::controls::ui_press_scale()
 }
 
 /// Shared modal backdrop scrim with click/tap-outside dismissal behind the foreground sheet panel.
-/// Automatically anchors sheets to the bottom drawer edge on mobile viewports (`< 820px`).
+/// Automatically anchors sheets to the bottom drawer edge on mobile/Android viewports (`< 820px`)
+/// with a native slide-up entrance and velocity-aware drag-to-dismiss gesture.
 pub fn modal_sheet_backdrop(
     test_id_name: &'static str,
     on_dismiss: impl Fn() + 'static,
     panel: impl IntoElement,
 ) -> impl IntoElement {
+    let is_mobile_sheet = !is_desktop_layout();
+    let reduced = store::reduced_motion();
+    let on_dismiss = std::rc::Rc::new(on_dismiss);
+    let dismiss_scrim = std::rc::Rc::clone(&on_dismiss);
+    let dismiss_pan = std::rc::Rc::clone(&on_dismiss);
+
+    let scrim_enter_opacity = animated_value(if is_mobile_sheet { 0.0 } else { 1.0 });
+    let panel_enter_opacity = animated_value(if is_mobile_sheet { 0.0 } else { 1.0 });
+    let panel_enter_y = animated_value(if is_mobile_sheet && !reduced {
+        32.0
+    } else {
+        0.0
+    });
+    let drag_y = animated_value(0.0);
+
+    if is_mobile_sheet {
+        let fade_ms = motion::crossfade_ms(motion::SHEET_ENTER_MS, reduced);
+        scrim_enter_opacity.timing(1.0, fade_ms, Easing::EaseOut);
+        panel_enter_opacity.timing(1.0, fade_ms, Easing::EaseOut);
+        if !reduced {
+            panel_enter_y.timing(0.0, motion::SHEET_ENTER_MS, Easing::EaseOut);
+        }
+    }
+
+    let scrim = view()
+        .absolute()
+        .inset_0()
+        .bind_opacity(&scrim_enter_opacity)
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .when(is_mobile_sheet, |v| {
+                    v.bind_opacity(&drag_y.interpolate(&[0.0, 260.0], &[1.0, 0.2]))
+                })
+                .child(
+                    button()
+                        .test_id("modal-sheet-scrim")
+                        .accessibility_label("Dismiss sheet")
+                        .absolute()
+                        .inset_0()
+                        .bg(overlay_scrim)
+                        .on_press(move || dismiss_scrim()),
+                ),
+        );
+
+    let panel_slot = view()
+        .relative()
+        .w_full()
+        .items_center()
+        .bind_opacity(&panel_enter_opacity)
+        .bind_translate_y(&panel_enter_y)
+        .child(
+            view()
+                .w_full()
+                .items_center()
+                .when(is_mobile_sheet, move |v| {
+                    v.bind_translate_y(
+                        &drag_y.interpolate(&[-36.0, 0.0, 420.0], &[-6.0, 0.0, 420.0]),
+                    )
+                    .pan_values(None, Some(&drag_y))
+                    .on_pan_end(move |e: &PanEvent| {
+                        crate::ui::controls::finish_vertical_dismiss_pan(
+                            drag_y,
+                            e,
+                            motion::SHEET_DISMISS_DISTANCE,
+                            motion::SHEET_DISMISS_VELOCITY,
+                            &*dismiss_pan,
+                        );
+                    })
+                })
+                .child(panel),
+        );
+
     view()
         .test_id(test_id_name)
         .absolute()
@@ -41,16 +113,8 @@ pub fn modal_sheet_backdrop(
         .justify_center()
         .p_4()
         .style_when(|| !is_desktop_layout(), |s| s.justify_end().p_2())
-        .child(
-            button()
-                .test_id("modal-sheet-scrim")
-                .accessibility_label("Dismiss sheet")
-                .absolute()
-                .inset_0()
-                .bg(overlay_scrim)
-                .on_press(on_dismiss),
-        )
-        .child(view().relative().w_full().items_center().child(panel))
+        .child(scrim)
+        .child(panel_slot)
 }
 
 /// Frosted glassmorphism panel container (`BackdropMaterial::Thick`) for modals & sheets.
@@ -75,6 +139,9 @@ pub fn modal_panel_container(
         .backdrop_material(BackdropMaterial::Thick)
         .glass_effect(nsh_core::GlassEffect::Regular)
         .bg(frosted_card_surface)
+        .transition_colors()
+        .duration(crate::ui::controls::ui_palette_fade_ms)
+        .ease_out()
         .border_1()
         .border_color(glass_hairline)
         .border_t_color(glass_specular_hairline)
@@ -108,7 +175,11 @@ pub fn modal_panel_container(
                         .text_color(move || theme().muted_foreground),
                 ),
         )
-        .child(scroll().max_h(px(520.0)).child(content))
+        .child(
+            scroll()
+                .max_h(move || px((window().height.0 - 180.0).clamp(220.0, 520.0)))
+                .child(content),
+        )
 }
 
 /// Accessible >= 48dp action sheet row with leading icon and label.
@@ -237,12 +308,14 @@ pub fn track_action_sheet() -> impl IntoElement {
                                 Some(DownloadStatus::Completed) => {
                                     let id = vid_dl.clone();
                                     let title = t_dl.title.clone();
-                                    let undo_track = t_dl.clone();
-                                    store::delete_download(&id);
-                                    store::set_status_banner_with_action(
-                                        format!("Removed “{title}” from Downloads"),
-                                        "Undo",
-                                        move || store::enqueue_download(undo_track.clone()),
+                                    confirm_destructive(
+                                        "Remove offline download?",
+                                        format!(
+                                            "Remove {} from offline downloads on this device?",
+                                            quote_term(&title)
+                                        ),
+                                        "Remove Download",
+                                        move || store::delete_download(&id),
                                     );
                                 }
                             }
@@ -414,7 +487,7 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
                                 .child(labeled_input(
                                     "Playlist name",
                                     "new-playlist-title-input",
-                                    "e.g. Late Night Raag",
+                                    "Late Night Raag",
                                     move || new_title.get(),
                                     move |s| new_title.set(s.to_owned()),
                                 ))
