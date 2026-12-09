@@ -1,0 +1,28 @@
+{
+  "version": "0.1.0-beta.1",
+  "description": "Pure-Rust YouTube Music client with offline downloads, DSP, and Listen Together",
+  "homepage": "https://github.com/resonance-ytmusic/resonance",
+  "license": "GPL-3.0-or-later",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/resonance-ytmusic/resonance/releases/download/v0.1.0-beta.1/Raag-0.1.0-beta.1-windows-x86_64.zip",
+      "hash": "REPLACE_WITH_RELEASE_SHA256"
+    }
+  },
+  "bin": [
+    ["raag.exe", "raag"]
+  ],
+  "shortcuts": [
+    ["raag.exe", "Raag"]
+  ],
+  "checkver": {
+    "github": "https://github.com/resonance-ytmusic/resonance"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/resonance-ytmusic/resonance/releases/download/v$version/Raag-$version-windows-x86_64.zip"
+      }
+    }
+  }
+}

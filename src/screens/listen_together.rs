@@ -10,14 +10,14 @@ use std::sync::Arc;
 
 use nsh_base::{button, input, theme};
 use nsh_core::prelude::*;
-use resonance_contract::RoomRole;
+use resonance_contract::{QueuePermission, RoomRole};
 use resonance_core::rooms::RoomStateSnapshot;
 
 use crate::ui::controls::{
     confirm_destructive, glass_pill_button, hero_pill_button, mark_pointer_interaction,
     secondary_button, set_text_input_focused, ui_press_ms, ui_press_scale,
 };
-use crate::ui::icons::IconKind;
+use crate::ui::icons::{IconKind, icon};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, color_destructive_foreground, frosted_settings_card,
     glass_hairline, is_desktop_layout, pill_glass_hover, pill_glass_surface, radius_card,
@@ -35,6 +35,10 @@ pub struct ListenTogetherCallbacks {
     pub on_kick_participant: Arc<dyn Fn(String)>,
     pub on_transfer_host: Arc<dyn Fn(String)>,
     pub on_copy_invite: Arc<dyn Fn(String)>,
+    pub on_suggest_current_track: Arc<dyn Fn()>,
+    pub on_remove_queue_track: Arc<dyn Fn(usize)>,
+    pub on_move_queue_track: Arc<dyn Fn(usize, usize)>,
+    pub on_set_queue_permission: Arc<dyn Fn(QueuePermission)>,
 }
 
 impl Default for ListenTogetherCallbacks {
@@ -49,6 +53,10 @@ impl Default for ListenTogetherCallbacks {
             on_kick_participant: Arc::new(|_| {}),
             on_transfer_host: Arc::new(|_| {}),
             on_copy_invite: Arc::new(|_| {}),
+            on_suggest_current_track: Arc::new(|| {}),
+            on_remove_queue_track: Arc::new(|_| {}),
+            on_move_queue_track: Arc::new(|_, _| {}),
+            on_set_queue_permission: Arc::new(|_| {}),
         }
     }
 }
@@ -83,6 +91,10 @@ pub fn listen_together_screen(
     let cb_kick = Arc::clone(&cb.on_kick_participant);
     let cb_transfer = Arc::clone(&cb.on_transfer_host);
     let cb_copy = Arc::clone(&cb.on_copy_invite);
+    let cb_suggest = Arc::clone(&cb.on_suggest_current_track);
+    let cb_remove_q = Arc::clone(&cb.on_remove_queue_track);
+    let cb_move_q = Arc::clone(&cb.on_move_queue_track);
+    let cb_set_perm = Arc::clone(&cb.on_set_queue_permission);
 
     scroll()
         .flex_1()
@@ -122,11 +134,26 @@ pub fn listen_together_screen(
                         let cb_k_inner = Arc::clone(&cb_kick);
                         let cb_tr_inner = Arc::clone(&cb_transfer);
                         let cb_cp_inner = Arc::clone(&cb_copy);
+                        let cb_suggest_inner = Arc::clone(&cb_suggest);
+                        let cb_remove_q_inner = Arc::clone(&cb_remove_q);
+                        let cb_move_q_inner = Arc::clone(&cb_move_q);
+                        let cb_set_perm_inner = Arc::clone(&cb_set_perm);
                         let room_code_copy = snap.room_code.clone();
                         let is_host = snap.role == RoomRole::Host;
+                        let current_perm = snap.queue_permission;
+                        let can_edit_queue =
+                            is_host || current_perm == QueuePermission::GuestsCanAdd;
                         let role_label = match snap.role {
                             RoomRole::Host => "Host",
                             RoomRole::Guest => "Guest",
+                        };
+                        let perm_label = match current_perm {
+                            QueuePermission::GuestsCanAdd => "Queue: Guests can edit",
+                            QueuePermission::HostOnly => "Queue: Host only",
+                        };
+                        let next_perm = match current_perm {
+                            QueuePermission::GuestsCanAdd => QueuePermission::HostOnly,
+                            QueuePermission::HostOnly => QueuePermission::GuestsCanAdd,
                         };
                         let track_label = snap
                             .playback
@@ -168,7 +195,16 @@ pub fn listen_together_screen(
                                     .child(
                                         view()
                                             .flex_row()
+                                            .flex_wrap()
                                             .gap_2()
+                                            .when(is_host, |row| {
+                                                let cb_perm = Arc::clone(&cb_set_perm_inner);
+                                                row.child(glass_pill_button(
+                                                    perm_label,
+                                                    None,
+                                                    move || cb_perm(next_perm),
+                                                ))
+                                            })
                                             .child(glass_pill_button("Copy invite", None, move || {
                                                 cb_cp_inner(room_code_copy.clone())
                                             }))
@@ -269,25 +305,111 @@ pub fn listen_together_screen(
                                             ),
                                     ),
                             )
-                            .when(!snap.playback.queue.is_empty(), |v| {
+                            .when(!snap.playback.queue.is_empty() || can_edit_queue, |v| {
+                                let queue_len = snap.playback.queue.len();
+                                let cb_add = Arc::clone(&cb_suggest_inner);
                                 v.child(
                                     view()
-                                        .gap_1()
+                                        .gap_2()
                                         .child(
-                                            text(format!(
-                                                "Up Next ({})",
-                                                snap.playback.queue.len()
-                                            ))
-                                            .text_sm()
-                                            .tabular_nums()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(move || theme().foreground),
+                                            view()
+                                                .flex_row()
+                                                .flex_wrap()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_2()
+                                                .child(
+                                                    text(format!("Up Next ({queue_len})"))
+                                                        .text_sm()
+                                                        .tabular_nums()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(move || theme().foreground),
+                                                )
+                                                .when(can_edit_queue, |row| {
+                                                    row.child(secondary_button(
+                                                        "+ Add current track",
+                                                        move || cb_add(),
+                                                    ))
+                                                }),
                                         )
-                                        .children(snap.playback.queue.iter().map(|q| {
-                                            text(format!("• {} — {}", q.title, q.artist))
-                                                .text_xs()
-                                                .text_color(move || theme().muted_foreground)
-                                        })),
+                                        .when(snap.playback.queue.is_empty(), |box_v| {
+                                            box_v.child(
+                                                text("Queue is empty — add the current track or suggest songs together.")
+                                                    .text_xs()
+                                                    .text_color(move || theme().muted_foreground),
+                                            )
+                                        })
+                                        .children(snap.playback.queue.iter().enumerate().map(
+                                            |(idx, q)| {
+                                                let cb_up = Arc::clone(&cb_move_q_inner);
+                                                let cb_down = Arc::clone(&cb_move_q_inner);
+                                                let cb_rm = Arc::clone(&cb_remove_q_inner);
+                                                view()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .gap_2()
+                                                    .px_3()
+                                                    .py_1p5()
+                                                    .rounded(radius_card)
+                                                    .bg(pill_glass_surface)
+                                                    .child(
+                                                        text(format!(
+                                                            "{}. {} — {}",
+                                                            idx + 1,
+                                                            q.title,
+                                                            q.artist
+                                                        ))
+                                                        .flex_1()
+                                                        .min_w(px(0.0))
+                                                        .number_of_lines(1)
+                                                        .text_xs()
+                                                        .tabular_nums()
+                                                        .text_color(move || theme().foreground),
+                                                    )
+                                                    .when(can_edit_queue, |row| {
+                                                        row.child(
+                                                            view()
+                                                                .flex_row()
+                                                                .items_center()
+                                                                .flex_shrink_0()
+                                                                .when(idx > 0, |acts| {
+                                                                    acts.child(
+                                                                        room_queue_icon_button(
+                                                                            IconKind::ArrowUp,
+                                                                            "Move track up in jam queue",
+                                                                            move || theme().foreground,
+                                                                            move || {
+                                                                                cb_up(idx, idx - 1)
+                                                                            },
+                                                                        ),
+                                                                    )
+                                                                })
+                                                                .when(idx + 1 < queue_len, |acts| {
+                                                                    acts.child(
+                                                                        room_queue_icon_button(
+                                                                            IconKind::ArrowDown,
+                                                                            "Move track down in jam queue",
+                                                                            move || theme().foreground,
+                                                                            move || {
+                                                                                cb_down(
+                                                                                    idx,
+                                                                                    idx + 1,
+                                                                                )
+                                                                            },
+                                                                        ),
+                                                                    )
+                                                                })
+                                                                .child(room_queue_icon_button(
+                                                                    IconKind::Close,
+                                                                    "Remove track from jam queue",
+                                                                    move || theme().destructive,
+                                                                    move || cb_rm(idx),
+                                                                )),
+                                                        )
+                                                    })
+                                            },
+                                        )),
                                 )
                             })
                             .child(
@@ -679,4 +801,24 @@ pub fn listen_together_screen(
                     }
                 })),
         )
+}
+
+fn room_queue_icon_button(
+    kind: IconKind,
+    a11y_label: &'static str,
+    color_fn: impl Fn() -> AdaptiveColor + Copy + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .accessibility_label(a11y_label)
+        .w(px(MOBILE_MIN_TOUCH_TARGET))
+        .h(px(MOBILE_MIN_TOUCH_TARGET))
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .hover(|s| s.bg(pill_glass_hover))
+        .active(|s| s.opacity(0.72))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .on_press(on_press)
+        .child(icon(kind, 15.0, color_fn))
 }

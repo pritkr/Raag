@@ -151,69 +151,132 @@ jobs:
           path: dist-android/*.apk
 
   macos:
-    name: macOS (.dmg + .zip)
+    name: macOS Universal (.dmg + .zip)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          else
+            RAW_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
+          fi
+          SHORT_VER="${RAW_VER%%-*}"
+          echo "raw=${RAW_VER:-0.1.0}" >> "$GITHUB_OUTPUT"
+          echo "short=${SHORT_VER:-0.1.0}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER:-1}" >> "$GITHUB_OUTPUT"
 
       - name: Install NSH CLI (0.7.0)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Package macOS app
+      - name: Package, sign & notarize universal macOS app
+        env:
+          SHORT_VER: ${{ steps.ver.outputs.short }}
+          BUILD_NUM: ${{ steps.ver.outputs.build }}
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
         run: |
           mkdir -p dist-macos
+          APP_BUNDLE="dist-macos/dmg-staging/${{ env.APP_NAME }}.app"
           if command -v nsh >/dev/null 2>&1; then
             nsh package --target macos
-            APP_BUNDLE=$(ls -d .nsh/out/*.app | head -n1)
-            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-macos/${{ env.APP_NAME }}-macos.zip"
-            hdiutil create -volname "${{ env.APP_NAME }}" -srcfolder "$APP_BUNDLE" -ov -format UDZO "dist-macos/${{ env.APP_NAME }}-macos.dmg"
+            NSH_BUNDLE=$(ls -d .nsh/out/*.app | head -n1)
+            mkdir -p dist-macos/dmg-staging
+            cp -R "$NSH_BUNDLE" "$APP_BUNDLE"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true
           else
-            cargo build --release --bin resonance --features desktop-native
-            APP_BUNDLE="dist-macos/dmg-staging/${{ env.APP_NAME }}.app"
+            cargo build --release --target aarch64-apple-darwin --bin resonance --features desktop-native
+            cargo build --release --target x86_64-apple-darwin --bin resonance --features desktop-native
             mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-            cp target/release/resonance "$APP_BUNDLE/Contents/MacOS/${{ env.APP_NAME }}"
+            lipo -create \
+              target/aarch64-apple-darwin/release/resonance \
+              target/x86_64-apple-darwin/release/resonance \
+              -output "$APP_BUNDLE/Contents/MacOS/${{ env.APP_NAME }}"
             chmod +x "$APP_BUNDLE/Contents/MacOS/${{ env.APP_NAME }}"
             cp assets/icon.png "$APP_BUNDLE/Contents/Resources/icon.png"
-            sed 's/^            //' <<'PLIST' > "$APP_BUNDLE/Contents/Info.plist"
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0">
-            <dict>
-              <key>CFBundleName</key>
-              <string>Raag</string>
-              <key>CFBundleDisplayName</key>
-              <string>Raag</string>
-              <key>CFBundleIdentifier</key>
-              <string>dev.resonance.ytmusic</string>
-              <key>CFBundleVersion</key>
-              <string>1</string>
-              <key>CFBundleShortVersionString</key>
-              <string>0.1.0</string>
-              <key>CFBundlePackageType</key>
-              <string>APPL</string>
-              <key>CFBundleExecutable</key>
-              <string>Raag</string>
-              <key>CFBundleIconFile</key>
-              <string>icon.png</string>
-              <key>LSMinimumSystemVersion</key>
-              <string>13.0</string>
-              <key>NSHighResolutionCapable</key>
-              <true/>
-              <key>NSSupportsAutomaticGraphicsSwitching</key>
-              <true/>
-            </dict>
-            </plist>
-            PLIST
-            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-macos/${{ env.APP_NAME }}-macos.zip"
-            hdiutil create -volname "${{ env.APP_NAME }}" -srcfolder "dist-macos/dmg-staging" -ov -format UDZO "dist-macos/${{ env.APP_NAME }}-macos.dmg"
-            rm -rf "dist-macos/dmg-staging"
+            cat <<PLIST > "$APP_BUNDLE/Contents/Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Raag</string>
+            <key>CFBundleDisplayName</key>
+            <string>Raag</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.resonance.ytmusic</string>
+            <key>CFBundleVersion</key>
+            <string>${BUILD_NUM}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${SHORT_VER}</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleExecutable</key>
+            <string>Raag</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.png</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>13.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSSupportsAutomaticGraphicsSwitching</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
           fi
+
+          # Optional Apple Developer code signing & notarization
+          if [ -n "$APPLE_CERTIFICATE_BASE64" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/raag-signing.keychain-db"
+            KEYCHAIN_PASS=$(openssl rand -hex 24)
+            CERT_PATH="$RUNNER_TEMP/apple-cert.p12"
+            echo "$APPLE_CERTIFICATE_BASE64" | base64 -d > "$CERT_PATH"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            codesign --force --deep --options runtime --timestamp \
+              --sign "$APPLE_SIGNING_IDENTITY" "$APP_BUNDLE"
+            codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+            rm -f "$CERT_PATH"
+          else
+            echo "Apple signing secrets not configured; producing ad-hoc unsigned bundle"
+          fi
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-macos/${{ env.APP_NAME }}-macos-universal.zip"
+          hdiutil create -volname "${{ env.APP_NAME }}" -srcfolder "dist-macos/dmg-staging" -ov -format UDZO "dist-macos/${{ env.APP_NAME }}-macos-universal.dmg"
+
+          if [ -n "$APPLE_SIGNING_IDENTITY" ] && [ -n "$APPLE_NOTARY_KEY_ID" ] && [ -n "$APPLE_NOTARY_ISSUER_ID" ] && [ -n "$APPLE_NOTARY_KEY_BASE64" ]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "dist-macos/${{ env.APP_NAME }}-macos-universal.dmg"
+            NOTARY_KEY="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
+            echo "$APPLE_NOTARY_KEY_BASE64" | base64 -d > "$NOTARY_KEY"
+            xcrun notarytool submit "dist-macos/${{ env.APP_NAME }}-macos-universal.dmg" \
+              --key "$NOTARY_KEY" \
+              --key-id "$APPLE_NOTARY_KEY_ID" \
+              --issuer "$APPLE_NOTARY_ISSUER_ID" \
+              --wait
+            xcrun stapler staple "dist-macos/${{ env.APP_NAME }}-macos-universal.dmg"
+            rm -f "$NOTARY_KEY"
+          fi
+          rm -rf "dist-macos/dmg-staging"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -236,18 +299,35 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          else
+            RAW_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
+          fi
+          SHORT_VER="${RAW_VER%%-*}"
+          echo "short=${SHORT_VER:-0.1.0}" >> "$GITHUB_OUTPUT"
+          echo "build=${GITHUB_RUN_NUMBER:-1}" >> "$GITHUB_OUTPUT"
+
       - name: Install NSH CLI (0.7.0)
         run: |
           curl -fsSL https://nsh.dev/install.sh | sh -s -- --version "$NSH_VERSION" || true
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Package iOS app
+        env:
+          SHORT_VER: ${{ steps.ver.outputs.short }}
+          BUILD_NUM: ${{ steps.ver.outputs.build }}
         run: |
           mkdir -p dist-ios
           if command -v nsh >/dev/null 2>&1; then
             nsh package --target ios
             APP_BUNDLE=$(ls -d .nsh/out/*.app 2>/dev/null | head -n1 || true)
             if [ -n "$APP_BUNDLE" ]; then
+              /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
+              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
               ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-ios/raag-ios.zip"
             elif ls .nsh/out/*.ipa >/dev/null 2>&1; then
               cp .nsh/out/*.ipa "dist-ios/raag-ios.ipa"
@@ -263,47 +343,52 @@ jobs:
             APP_BUNDLE="dist-ios/${{ env.APP_NAME }}.app"
             mkdir -p "$APP_BUNDLE"
             cp target/aarch64-apple-ios/release/resonance "$APP_BUNDLE/${{ env.APP_NAME }}" 2>/dev/null || true
+            cp target/aarch64-apple-ios/release/libresonance.a "$APP_BUNDLE/" 2>/dev/null || true
             cp target/aarch64-apple-ios/release/libresonance.dylib "$APP_BUNDLE/" 2>/dev/null || true
             cp assets/icon.png "$APP_BUNDLE/" 2>/dev/null || true
-            sed 's/^            //' <<'PLIST' > "$APP_BUNDLE/Info.plist"
-            <?xml version="1.0" encoding="UTF-8"?>
-            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-            <plist version="1.0">
-            <dict>
-              <key>CFBundleName</key>
-              <string>Raag</string>
-              <key>CFBundleDisplayName</key>
-              <string>Raag</string>
-              <key>CFBundleIdentifier</key>
-              <string>dev.resonance.ytmusic</string>
-              <key>CFBundleVersion</key>
-              <string>1</string>
-              <key>CFBundleShortVersionString</key>
-              <string>0.1.0</string>
-              <key>CFBundlePackageType</key>
-              <string>APPL</string>
-              <key>CFBundleExecutable</key>
-              <string>Raag</string>
-              <key>CFBundleIconFile</key>
-              <string>icon.png</string>
-              <key>LSRequiresIPhoneOS</key>
-              <true/>
-              <key>MinimumOSVersion</key>
-              <string>16.0</string>
-              <key>UIDeviceFamily</key>
-              <array>
-                <integer>1</integer>
-                <integer>2</integer>
-              </array>
-              <key>UISupportedInterfaceOrientations</key>
-              <array>
-                <string>UIInterfaceOrientationPortrait</string>
-                <string>UIInterfaceOrientationLandscapeLeft</string>
-                <string>UIInterfaceOrientationLandscapeRight</string>
-              </array>
-            </dict>
-            </plist>
-            PLIST
+            cat <<PLIST > "$APP_BUNDLE/Info.plist"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Raag</string>
+            <key>CFBundleDisplayName</key>
+            <string>Raag</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.resonance.ytmusic</string>
+            <key>CFBundleVersion</key>
+            <string>${BUILD_NUM}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${SHORT_VER}</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleExecutable</key>
+            <string>Raag</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.png</string>
+            <key>LSRequiresIPhoneOS</key>
+            <true/>
+            <key>MinimumOSVersion</key>
+            <string>16.0</string>
+            <key>UIBackgroundModes</key>
+            <array>
+              <string>audio</string>
+            </array>
+            <key>UIDeviceFamily</key>
+            <array>
+              <integer>1</integer>
+              <integer>2</integer>
+            </array>
+            <key>UISupportedInterfaceOrientations</key>
+            <array>
+              <string>UIInterfaceOrientationPortrait</string>
+              <string>UIInterfaceOrientationLandscapeLeft</string>
+              <string>UIInterfaceOrientationLandscapeRight</string>
+            </array>
+          </dict>
+          </plist>
+          PLIST
             ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-ios/raag-ios.zip"
           fi
 
@@ -330,9 +415,19 @@ jobs:
           try { irm https://nsh.dev/install.ps1 | iex } catch { Write-Warning "nsh install failed; will fallback to cargo" }
           "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Package Windows app
+      - name: Package & sign Windows app
         shell: pwsh
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
         run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $appVersion = $env:GITHUB_REF_NAME.TrimStart("v")
+          } else {
+            $cargoLine = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1)
+            $appVersion = if ($cargoLine) { $cargoLine.Matches[0].Groups[1].Value } else { "0.1.0" }
+          }
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
           if (Get-Command nsh -ErrorAction SilentlyContinue) {
             nsh package --target windows
@@ -344,13 +439,23 @@ jobs:
             Copy-Item "target\release\resonance.exe" "$fallbackDir\${{ env.APP_NAME }}.exe"
             $outDir = Resolve-Path $fallbackDir
           }
+
+          $signTool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          $pfxPath = Join-Path $env:RUNNER_TEMP "raag-win.pfx"
+          $tsUrl = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { "http://timestamp.digicert.com" }
+          $canSign = ($env:WINDOWS_CERT_BASE64 -and $env:WINDOWS_CERT_PASSWORD -and $signTool)
+          if ($canSign) {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_BASE64))
+            & $signTool.FullName sign /fd SHA256 /tr $tsUrl /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD "$outDir\${{ env.APP_NAME }}.exe"
+          }
+
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
             choco install innosetup -y
           }
           $iss = @"
           [Setup]
           AppName=${{ env.APP_NAME }}
-          AppVersion=0.1.0
+          AppVersion=$appVersion
           DefaultDirName={autopf}\${{ env.APP_NAME }}
           DefaultGroupName=${{ env.APP_NAME }}
           OutputDir=dist-windows
@@ -367,6 +472,13 @@ jobs:
           "@
           $iss | Out-File -FilePath raag.iss -Encoding utf8
           iscc raag.iss
+
+          if ($canSign) {
+            & $signTool.FullName sign /fd SHA256 /tr $tsUrl /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD "dist-windows\${{ env.APP_NAME }}-windows-setup.exe"
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfxPath
+          } else {
+            Write-Host "Windows Authenticode certificate not configured; keeping unsigned installer"
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -397,6 +509,15 @@ jobs:
 
       - name: Package Linux (.tar.gz + .deb)
         run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VER="${GITHUB_REF_NAME#v}"
+          else
+            RAW_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
+          fi
+          # Map SemVer pre-release `-beta.1` to dpkg `~beta.1` so 0.1.0~beta.1 < 0.1.0 cleanly.
+          DEB_VER="${RAW_VER//-/\~}"
+          DEB_VER="${DEB_VER:-0.1.0}"
+
           mkdir -p dist-linux
           PKG_ROOT="pkg-deb"
           mkdir -p "$PKG_ROOT/DEBIAN" "$PKG_ROOT/opt/${{ env.APP_NAME }}" "$PKG_ROOT/usr/share/applications" "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps"
@@ -424,13 +545,13 @@ jobs:
           Type=Application
           Categories=AudioVideo;Audio;Music;Player;
           DESKTOP
-          cat > "$PKG_ROOT/DEBIAN/control" <<'CONTROL'
+          cat > "$PKG_ROOT/DEBIAN/control" <<CONTROL
           Package: raag
-          Version: 0.1.0
+          Version: ${DEB_VER}
           Section: sound
           Priority: optional
           Architecture: amd64
-          Depends: libgtk-4-1, libasound2t64
+          Depends: libgtk-4-1, libasound2t64 | libasound2
           Maintainer: Raag Contributors
           Description: Pure Rust YouTube Music client built on Native Shell (NSH)
           CONTROL
@@ -516,7 +637,55 @@ jobs:
               --key "$KEY_FILE" \
               -o artifacts/manifest/ || true
           elif [ -n "$RESONANCE_UPDATER_ED25519_PRIVKEY_HEX" ]; then
-            python3 -c 'import glob, hashlib, json, os, time; repo = os.environ.get("GITHUB_REPOSITORY", ""); tag = os.environ.get("RELEASE_TAG", "v0.1.0"); ver = os.environ.get("RELEASE_VERSION", "0.1.0"); ch = os.environ.get("RELEASE_CHANNEL", "stable"); mapping = [("macos-aarch64", "artifacts/macos-bundle/*.zip"), ("windows-x86_64", "artifacts/windows-installer/*.exe"), ("linux-x86_64", "artifacts/linux-bundle/*.tar.gz"), ("android-arm64-v8a", "artifacts/android-apk/*.apk")]; entries = [{"target": t, "url": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(m[0])}", "sha256": hashlib.sha256(open(m[0], "rb").read()).hexdigest(), "size_bytes": os.path.getsize(m[0])} for t, pat in mapping for m in [sorted(glob.glob(pat))] if m]; print(json.dumps({"schema_version": 1, "version": ver, "channel": ch, "released_at_unix_secs": int(time.time()), "notes_markdown": f"Release {tag}", "artifacts": entries}, indent=2))' > artifacts/manifest/latest.json
+            python3 - <<'PY' > artifacts/manifest/latest.json
+          import glob, hashlib, json, os, time
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          tag = os.environ.get("RELEASE_TAG", "v0.1.0")
+          ver = os.environ.get("RELEASE_VERSION", "0.1.0")
+          ch = os.environ.get("RELEASE_CHANNEL", "stable")
+
+          notes = f"Release {tag}"
+          if os.path.isfile("CHANGELOG.md"):
+              with open("CHANGELOG.md", "r", encoding="utf-8") as fh:
+                  text = fh.read().strip()
+                  if text:
+                      notes = text[:8192]
+
+          # Canonical target slugs aligned with crates/core/src/updater/manifest.rs::current_platform_target()
+          mapping = [
+              ("macos-universal", "artifacts/macos-bundle/*.zip"),
+              ("macos-aarch64", "artifacts/macos-bundle/*.zip"),
+              ("macos-x86_64", "artifacts/macos-bundle/*.zip"),
+              ("windows-x86_64", "artifacts/windows-installer/*.exe"),
+              ("linux-x86_64", "artifacts/linux-bundle/*.tar.gz"),
+              ("android-arm64", "artifacts/android-apk/*.apk"),
+              ("ios-arm64", "artifacts/ios-bundle/*.zip"),
+          ]
+          entries = []
+          for target, pat in mapping:
+              matches = sorted(glob.glob(pat))
+              if not matches:
+                  continue
+              path = matches[0]
+              with open(path, "rb") as fh:
+                  digest = hashlib.sha256(fh.read()).hexdigest()
+              entries.append({
+                  "target": target,
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(path)}",
+                  "sha256": digest,
+                  "size_bytes": os.path.getsize(path),
+              })
+
+          print(json.dumps({
+              "schema_version": 1,
+              "version": ver,
+              "channel": ch,
+              "released_at_unix_secs": int(time.time()),
+              "notes_markdown": notes,
+              "artifacts": entries,
+          }, indent=2))
+          PY
             cargo run --release --bin sign_config -- \
               --sign --key-env RESONANCE_UPDATER_ED25519_PRIVKEY_HEX \
               artifacts/manifest/latest.json

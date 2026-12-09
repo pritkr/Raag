@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# F-Droid / IzzyOnDroid build metadata for Resonance (Raag)
+Categories:
+  - Multimedia
+License: GPL-3.0-or-later
+AuthorName: Resonance Contributors
+SourceCode: https://github.com/resonance-ytmusic/resonance
+IssueTracker: https://github.com/resonance-ytmusic/resonance/issues
+Changelog: https://github.com/resonance-ytmusic/resonance/blob/main/CHANGELOG.md
+
+AutoName: Raag
+Summary: Pure-Rust YouTube Music client with offline downloads and DSP
+Description: |
+  Raag (Resonance) is a native, pure-Rust YouTube Music client built on NSH.
+  Features include zero-setup playback, offline downloads, 10-band EQ & ReplayGain DSP,
+  synced lyrics, local folder playback, Android Auto support, LAN casting, and Listen Together rooms.
+
+RepoType: git
+Repo: https://github.com/resonance-ytmusic/resonance.git
+
+Builds:
+  - versionName: 0.1.0-beta.1
+    versionCode: 100
+    commit: v0.1.0-beta.1
+    subdir: platform/android
+    gradle:
+      - yes
+    prebuild:
+      - rustup target add aarch64-linux-android
+      - cargo install cargo-ndk --locked
+      - cargo ndk -t arm64-v8a -o platform/android/app/src/main/jniLibs build --release --lib
+    output: app/build/outputs/apk/release/app-release-unsigned.apk
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags
+CurrentVersion: 0.1.0-beta.1
+CurrentVersionCode: 100

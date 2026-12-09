@@ -71,6 +71,24 @@ impl AppEngine {
             EngineCommand::TransferRoomHost(peer_id) => {
                 self.send_room_cmd(RoomTaskCmd::TransferHost(peer_id));
             }
+            EngineCommand::SuggestRoomTrack(track) => {
+                self.send_room_cmd(RoomTaskCmd::SuggestTrack(track));
+            }
+            EngineCommand::RemoveRoomTrack(index) => {
+                self.send_room_cmd(RoomTaskCmd::RemoveTrack(index));
+            }
+            EngineCommand::MoveRoomTrack {
+                from_index,
+                to_index,
+            } => {
+                self.send_room_cmd(RoomTaskCmd::MoveTrack {
+                    from_index,
+                    to_index,
+                });
+            }
+            EngineCommand::SetRoomQueuePermission(perm) => {
+                self.send_room_cmd(RoomTaskCmd::SetQueuePermission(perm));
+            }
             _ => unreachable!("non-room command routed to dispatch_rooms"),
         }
     }
@@ -187,6 +205,26 @@ impl AppEngine {
                                 RoomTaskCmd::TransferHost(new_host_peer_id) => {
                                     if let Err(e) = room.send_wire_message(RoomWireMessage::TransferHost { new_host_peer_id }).await {
                                         surface_error(&ui_tx, "Transfer host failed", &e);
+                                    }
+                                }
+                                RoomTaskCmd::SuggestTrack(track) => {
+                                    if let Err(e) = room.guest_suggest_track(track).await {
+                                        surface_error(&ui_tx, "Add to jam queue failed", &e);
+                                    }
+                                }
+                                RoomTaskCmd::RemoveTrack(index) => {
+                                    if let Err(e) = room.guest_remove_track(index).await {
+                                        surface_error(&ui_tx, "Remove from jam queue failed", &e);
+                                    }
+                                }
+                                RoomTaskCmd::MoveTrack { from_index, to_index } => {
+                                    if let Err(e) = room.guest_move_track(from_index, to_index).await {
+                                        surface_error(&ui_tx, "Reorder jam queue failed", &e);
+                                    }
+                                }
+                                RoomTaskCmd::SetQueuePermission(perm) => {
+                                    if let Err(e) = room.set_queue_permission(perm).await {
+                                        surface_error(&ui_tx, "Update queue permissions failed", &e);
                                     }
                                 }
                             }

@@ -270,6 +270,34 @@ impl RoomController {
             .await
     }
 
+    pub async fn guest_remove_track(&mut self, index: usize) -> Result<(), String> {
+        self.send_wire_message(RoomWireMessage::GuestRemoveTrack { index })
+            .await
+    }
+
+    pub async fn guest_move_track(
+        &mut self,
+        from_index: usize,
+        to_index: usize,
+    ) -> Result<(), String> {
+        self.send_wire_message(RoomWireMessage::GuestMoveTrack {
+            from_index,
+            to_index,
+        })
+        .await
+    }
+
+    pub async fn set_queue_permission(
+        &mut self,
+        queue_permission: QueuePermission,
+    ) -> Result<(), String> {
+        if self.role != RoomRole::Host {
+            return Err("only host can change queue permissions".to_owned());
+        }
+        self.send_wire_message(RoomWireMessage::SetQueuePermission { queue_permission })
+            .await
+    }
+
     pub async fn send_clock_ping(&mut self, client_send_ms: u64) -> Result<(), String> {
         self.send_wire_message(RoomWireMessage::ClockPing { client_send_ms })
             .await

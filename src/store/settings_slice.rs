@@ -115,6 +115,7 @@ pub struct SettingsSlice {
     pub lyrics_text_size_pct: u16,
     pub lyrics_line_weight: String,
     pub lyrics_blur_inactive: bool,
+    pub lyrics_offset_ms: i32,
     pub stream_deck_enabled: bool,
     pub lastfm_connected: bool,
     pub listenbrainz_connected: bool,
@@ -215,11 +216,12 @@ impl SettingsSlice {
             lyrics_text_size_pct: defaults.lyrics_text_size_pct,
             lyrics_line_weight: defaults.lyrics_line_weight,
             lyrics_blur_inactive: defaults.lyrics_blur_inactive,
-            stream_deck_enabled: false,
+            lyrics_offset_ms: defaults.lyrics_offset_ms,
+            stream_deck_enabled: defaults.stream_deck_enabled,
             lastfm_connected: false,
             listenbrainz_connected: false,
             listenbrainz_token: String::new(),
-            discord_rpc_enabled: false,
+            discord_rpc_enabled: defaults.discord_rpc_enabled,
         }
     }
 
@@ -254,6 +256,9 @@ impl SettingsSlice {
         self.lyrics_text_size_pct = persisted.lyrics_text_size_pct.clamp(75, 160);
         self.lyrics_line_weight = persisted.lyrics_line_weight.clone();
         self.lyrics_blur_inactive = persisted.lyrics_blur_inactive;
+        self.lyrics_offset_ms = persisted.lyrics_offset_ms.clamp(-5_000, 5_000);
+        self.stream_deck_enabled = persisted.stream_deck_enabled;
+        self.discord_rpc_enabled = persisted.discord_rpc_enabled;
 
         playback.player.sponsorblock_enabled = persisted.sponsorblock_enabled;
         playback.player.offline_mode = persisted.offline_mode;
@@ -293,6 +298,9 @@ impl SettingsSlice {
         settings.lyrics_text_size_pct = self.lyrics_text_size_pct.clamp(75, 160);
         settings.lyrics_line_weight = self.lyrics_line_weight.clone();
         settings.lyrics_blur_inactive = self.lyrics_blur_inactive;
+        settings.lyrics_offset_ms = self.lyrics_offset_ms.clamp(-5_000, 5_000);
+        settings.stream_deck_enabled = self.stream_deck_enabled;
+        settings.discord_rpc_enabled = self.discord_rpc_enabled;
         settings
     }
 

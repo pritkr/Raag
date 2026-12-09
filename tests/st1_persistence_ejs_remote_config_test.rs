@@ -543,3 +543,19 @@ async fn remote_solver_manifest_downloads_and_verifies_sha256_before_hot_swap() 
         // Mock server already stopped.
     }
 }
+
+#[test]
+fn config_and_updater_ed25519_keys_are_distinct_and_valid() {
+    let config_key_hex = resonance_core::innertube::remote_config::DEFAULT_CONFIG_ED25519_PUBKEY_HEX;
+    let updater_key_hex = resonance_core::updater::manifest::EMBEDDED_UPDATER_PUBKEY_HEX
+        .expect("embedded updater pubkey present");
+    assert_ne!(
+        config_key_hex, updater_key_hex,
+        "remote config signing key must be cryptographically isolated from updater signing key"
+    );
+    assert!(
+        resonance_core::innertube::remote_config::parse_verifying_key_hex(config_key_hex).is_ok()
+    );
+    assert!(resonance_core::updater::manifest::parse_verifying_key_hex(updater_key_hex).is_ok());
+}
+

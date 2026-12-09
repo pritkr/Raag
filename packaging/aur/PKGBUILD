@@ -1,0 +1,42 @@
+# Maintainer: Resonance Contributors <maintainers@resonance.invalid>
+# SPDX-License-Identifier: GPL-3.0-or-later
+pkgname=raag
+pkgver=0.1.0beta1
+_tag=v0.1.0-beta.1
+pkgrel=1
+pkgdesc="Pure-Rust YouTube Music client with offline downloads, DSP, and Listen Together"
+arch=('x86_64' 'aarch64')
+url="https://github.com/resonance-ytmusic/resonance"
+license=('GPL-3.0-or-later')
+depends=('gtk4' 'alsa-lib' 'dbus' 'openssl')
+makedepends=('cargo' 'pkgconf')
+optdepends=(
+  'wl-clipboard: Wayland clipboard support'
+  'xclip: X11 clipboard support'
+)
+source=("${pkgname}-${_tag}.tar.gz::${url}/archive/refs/tags/${_tag}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "resonance-${_tag#v}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "resonance-${_tag#v}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export RUSTFLAGS="-C link-arg=-Wl,--allow-multiple-definition"
+  cargo build --frozen --release --bin resonance --features desktop-native
+}
+
+package() {
+  cd "resonance-${_tag#v}"
+  install -Dm755 "target/release/resonance" "${pkgdir}/usr/bin/raag"
+  install -Dm644 "packaging/flatpak/dev.resonance.ytmusic.desktop" \
+    "${pkgdir}/usr/share/applications/dev.resonance.ytmusic.desktop"
+  install -Dm644 "packaging/flatpak/dev.resonance.ytmusic.metainfo.xml" \
+    "${pkgdir}/usr/share/metainfo/dev.resonance.ytmusic.metainfo.xml"
+  install -Dm644 "CHANGELOG.md" "${pkgdir}/usr/share/doc/${pkgname}/CHANGELOG.md"
+}

@@ -26,12 +26,18 @@ use crate::solver::{EjsBundleManifest, QuickJsSolver};
 use crate::unix_secs;
 
 pub const DEFAULT_REMOTE_CONFIG_BASE_URL: &str = "https://pritkr.github.io/Raag/config/v1";
+/// Compile-time Ed25519 verifying key (hex, 32 bytes) dedicated exclusively to remote
+/// `client_matrix.json` and `solver_manifest.json` verification.
+///
+/// Cryptographically separated from [`crate::updater::manifest::EMBEDDED_UPDATER_PUBKEY_HEX`]
+/// so compromise or rotation of CI remote-config signing never impacts binary auto-updates.
+/// Override at build time via `RAAG_CONFIG_ED25519_PUBKEY_HEX` (or `RESONANCE_CONFIG_ED25519_PUBKEY_HEX`).
 pub const DEFAULT_CONFIG_ED25519_PUBKEY_HEX: &str =
     match option_env!("RAAG_CONFIG_ED25519_PUBKEY_HEX") {
         Some(v) => v,
         None => match option_env!("RESONANCE_CONFIG_ED25519_PUBKEY_HEX") {
             Some(v) => v,
-            None => "5c20058cbec80206445ff3e43e341a97e6ebfffc1fb4c27197e1acb63f7ed335",
+            None => "d1cc4ae0b40dcfbea2b09fe1c7d5b44112cd878f2520341af33f273860358530",
         },
     };
 

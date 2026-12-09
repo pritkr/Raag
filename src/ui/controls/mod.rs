@@ -12,6 +12,7 @@
 pub mod ambient;
 pub mod cards;
 pub mod cast_sheet;
+pub mod command_palette;
 pub mod context_menu;
 pub mod media_rows;
 pub mod navigation;
@@ -28,6 +29,7 @@ pub use ambient::{
 };
 pub use cards::{diagnostics_badge, media_square_card, status_card};
 pub use cast_sheet::{active_cast_banner, cast_button, cast_picker_sheet};
+pub use command_palette::command_palette_sheet;
 pub use context_menu::{TrackMenuContext, track_context_menu};
 pub use media_rows::{compact_mix_row, skeleton_row, track_row_view};
 pub use navigation::{

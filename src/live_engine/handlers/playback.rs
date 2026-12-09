@@ -20,6 +20,9 @@ pub(in crate::live_engine) async fn run_playback_actor(
     cast: Arc<CastManager>,
     tx: Sender<LiveUpdate>,
     #[cfg(target_os = "android")] android_bridge: Arc<crate::platform::android::AndroidMediaBridge>,
+    #[cfg(not(target_os = "android"))] pcm_backend: Option<
+        Arc<crate::platform::pcm_backend::PcmAudioBackend>,
+    >,
 ) {
     while let Some(cmd) = rx.recv().await {
         match cmd {
@@ -195,10 +198,14 @@ pub(in crate::live_engine) async fn run_playback_actor(
                 let clamped = speed.clamp(0.25, 3.0);
                 #[cfg(not(target_os = "android"))]
                 {
-                    let _ = preserve_pitch;
-                    crate::platform::nsh_audio::nsh_audio_bus().send_control(
-                        crate::platform::nsh_audio::NshAudioControl::SetPlaybackSpeed(clamped),
-                    );
+                    if let Some(ref pcm) = pcm_backend {
+                        pcm.set_playback_speed(clamped, preserve_pitch);
+                    } else {
+                        let _ = preserve_pitch;
+                        crate::platform::nsh_audio::nsh_audio_bus().send_control(
+                            crate::platform::nsh_audio::NshAudioControl::SetPlaybackSpeed(clamped),
+                        );
+                    }
                 }
                 #[cfg(target_os = "android")]
                 {
@@ -213,8 +220,13 @@ pub(in crate::live_engine) async fn run_playback_actor(
             EngineCommand::UpdateDsp(cfg) => {
                 #[cfg(not(target_os = "android"))]
                 {
-                    crate::platform::nsh_audio::nsh_audio_bus()
-                        .send_control(crate::platform::nsh_audio::NshAudioControl::UpdateDsp(cfg));
+                    if let Some(ref pcm) = pcm_backend {
+                        pcm.set_dsp_config(cfg);
+                    } else {
+                        crate::platform::nsh_audio::nsh_audio_bus().send_control(
+                            crate::platform::nsh_audio::NshAudioControl::UpdateDsp(cfg),
+                        );
+                    }
                 }
                 #[cfg(target_os = "android")]
                 {

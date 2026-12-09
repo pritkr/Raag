@@ -88,7 +88,11 @@ impl AppEngine {
             | EngineCommand::VoteSkipRoom
             | EngineCommand::SendRoomReaction(_)
             | EngineCommand::KickRoomParticipant(_)
-            | EngineCommand::TransferRoomHost(_) => self.dispatch_rooms(cmd),
+            | EngineCommand::TransferRoomHost(_)
+            | EngineCommand::SuggestRoomTrack(_)
+            | EngineCommand::RemoveRoomTrack(_)
+            | EngineCommand::MoveRoomTrack { .. }
+            | EngineCommand::SetRoomQueuePermission(_) => self.dispatch_rooms(cmd),
 
             // LAN Casting
             EngineCommand::StartCastDiscovery

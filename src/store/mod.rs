@@ -578,6 +578,17 @@ fn apply_live_update(update: LiveUpdate) {
                 });
                 live_engine::dispatch(EngineCommand::SetAtrSync(settings.atr_watchtime_sync));
                 live_engine::dispatch(EngineCommand::UpdateDsp(loaded_dsp));
+                if settings.stream_deck_enabled || settings.discord_rpc_enabled {
+                    live_engine::dispatch(EngineCommand::SyncIntegrations(
+                        resonance_core::integrations::IntegrationsConfig {
+                            stream_deck_enabled: settings.stream_deck_enabled,
+                            lastfm_connected: false,
+                            listenbrainz_connected: false,
+                            listenbrainz_token: String::new(),
+                            discord_rpc_enabled: settings.discord_rpc_enabled,
+                        },
+                    ));
+                }
             }
         }
         LiveUpdate::LocalMediaLoaded { roots, tracks } => {

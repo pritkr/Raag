@@ -790,6 +790,52 @@ fn apply_room_message(
             room.broadcast_snapshot();
             Ok(None)
         }
+        RoomWireMessage::GuestRemoveTrack { index } => {
+            if room.queue_permission != QueuePermission::GuestsCanAdd
+                && peer_id != room.host_peer_id
+            {
+                return Err((StatusCode::FORBIDDEN, "host-only queue"));
+            }
+            if index >= room.playback.queue.len() {
+                return Err((StatusCode::BAD_REQUEST, "queue index out of bounds"));
+            }
+            room.playback.queue.remove(index);
+            room.playback.revision = room.playback.revision.saturating_add(1);
+            room.broadcast_snapshot();
+            Ok(None)
+        }
+        RoomWireMessage::GuestMoveTrack {
+            from_index,
+            to_index,
+        } => {
+            if room.queue_permission != QueuePermission::GuestsCanAdd
+                && peer_id != room.host_peer_id
+            {
+                return Err((StatusCode::FORBIDDEN, "host-only queue"));
+            }
+            let len = room.playback.queue.len();
+            if from_index >= len || to_index >= len {
+                return Err((StatusCode::BAD_REQUEST, "queue index out of bounds"));
+            }
+            if from_index != to_index {
+                let item = room.playback.queue.remove(from_index);
+                room.playback.queue.insert(to_index, item);
+                room.playback.revision = room.playback.revision.saturating_add(1);
+                room.broadcast_snapshot();
+            }
+            Ok(None)
+        }
+        RoomWireMessage::SetQueuePermission { queue_permission } => {
+            if !room.is_authorized_host(peer_id, host_secret) {
+                return Err((StatusCode::FORBIDDEN, "host auth required"));
+            }
+            if room.queue_permission != queue_permission {
+                room.queue_permission = queue_permission;
+                room.playback.revision = room.playback.revision.saturating_add(1);
+                room.broadcast_snapshot();
+            }
+            Ok(None)
+        }
         RoomWireMessage::Leave => {
             room.participants.retain(|p| p.peer_id != peer_id);
             if peer_id == room.host_peer_id {

@@ -62,7 +62,7 @@ impl CastManager {
         match protocol {
             CastProtocol::Chromecast => Arc::new(ChromecastTransport::new()),
             CastProtocol::DlnaUpnp => Arc::new(DlnaTransport::new()),
-            CastProtocol::AirPlayNative => Arc::new(AirPlayTransport),
+            CastProtocol::AirPlayNative => Arc::new(AirPlayTransport::new()),
         }
     }
 

@@ -26,8 +26,8 @@ use resonance_contract::{
     LibraryCollectionRef, LibrarySnapshot, LikeAction, LocalFolderRoot, LocalScanProgress,
     LocalTrackRecord, LyricsDocument, MoodCategory, MutationCommand, MutationReceipt,
     PlayerSnapshot, Playlist, PlaylistEditOp, PlaylistPrivacy, PoTokenDiagnostics, QueuePermission,
-    RemoteConfigStatus, RepeatMode, SearchCategory, SearchResults, SettingsV1, SleepTimerState,
-    Track, TrackId, UpdateChannel, UpdateInfo, UpdatePhase, WatchtimeReport,
+    RemoteConfigStatus, RepeatMode, RoomTrackRef, SearchCategory, SearchResults, SettingsV1,
+    SleepTimerState, Track, TrackId, UpdateChannel, UpdateInfo, UpdatePhase, WatchtimeReport,
 };
 use resonance_core::audio_dsp::DspConfig;
 use resonance_core::auth_flows::TvOAuthTokenManager;
@@ -56,6 +56,13 @@ pub(super) enum RoomTaskCmd {
     SendReaction(String),
     KickParticipant(String),
     TransferHost(String),
+    SuggestTrack(RoomTrackRef),
+    RemoveTrack(usize),
+    MoveTrack {
+        from_index: usize,
+        to_index: usize,
+    },
+    SetQueuePermission(QueuePermission),
 }
 
 /// Typed commands dispatched from the NSH UI store to [`AppEngine`].
@@ -215,6 +222,13 @@ pub enum EngineCommand {
     SendRoomReaction(String),
     KickRoomParticipant(String),
     TransferRoomHost(String),
+    SuggestRoomTrack(RoomTrackRef),
+    RemoveRoomTrack(usize),
+    MoveRoomTrack {
+        from_index: usize,
+        to_index: usize,
+    },
+    SetRoomQueuePermission(QueuePermission),
 
     // LAN Casting
     StartCastDiscovery,

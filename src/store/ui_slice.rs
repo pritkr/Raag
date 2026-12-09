@@ -291,6 +291,7 @@ pub struct UiSlice {
     pub text_input_focused: bool,
     pub sleep_timer_sheet_open: bool,
     pub speed_sheet_open: bool,
+    pub command_palette_open: bool,
     pub sleep_timer: SleepTimerController,
 }
 
@@ -316,6 +317,7 @@ impl Default for UiSlice {
             text_input_focused: false,
             sleep_timer_sheet_open: false,
             speed_sheet_open: false,
+            command_palette_open: false,
             sleep_timer: SleepTimerController::default(),
         }
     }

@@ -178,9 +178,46 @@ impl AppEngine {
             let auth_rx = bridge.take_auth_cookie_receiver();
             (bridge.clone() as Arc<dyn AudioBackend>, bridge, auth_rx)
         };
-        #[cfg(not(target_os = "android"))]
-        let audio: Arc<dyn AudioBackend> =
-            Arc::new(crate::platform::nsh_audio::NshAudioBackend::new());
+        #[cfg(target_os = "ios")]
+        let (audio, pcm_backend, desktop_dsp_capability): (
+            Arc<dyn AudioBackend>,
+            Option<Arc<crate::platform::pcm_backend::PcmAudioBackend>>,
+            AudioDspCapability,
+        ) = {
+            log::info!("iOS native AVAudioSession / MPRemoteCommandCenter bridge active");
+            (
+                Arc::new(crate::platform::ios::IosMediaBridge::new()),
+                None,
+                AudioDspCapability::ExternalUrlStreamOnly,
+            )
+        };
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let (audio, pcm_backend, desktop_dsp_capability): (
+            Arc<dyn AudioBackend>,
+            Option<Arc<crate::platform::pcm_backend::PcmAudioBackend>>,
+            AudioDspCapability,
+        ) = match crate::platform::pcm_backend::PcmAudioBackend::try_start_live_output(
+            rt.handle().clone(),
+            resonance_core::audio_dsp::DspConfig::default(),
+        ) {
+            Ok(pcm) => {
+                let pcm_arc = Arc::new(pcm);
+                log::info!("Desktop native PCM + DSP audio pipeline active (cpal + symphonia)");
+                (
+                    pcm_arc.clone() as Arc<dyn AudioBackend>,
+                    Some(pcm_arc),
+                    AudioDspCapability::NativePcmPipeline,
+                )
+            }
+            Err(reason) => {
+                log::info!("Desktop PCM pipeline unavailable ({reason}); using NshAudioBackend");
+                (
+                    Arc::new(crate::platform::nsh_audio::NshAudioBackend::new()),
+                    None,
+                    AudioDspCapability::ExternalUrlStreamOnly,
+                )
+            }
+        };
 
         let audio_telemetry_rx = audio.take_telemetry_receiver();
         let audio_cmd_rx = audio.take_command_receiver();
@@ -256,6 +293,8 @@ impl AppEngine {
             let ui_tx = tx.clone();
             #[cfg(target_os = "android")]
             let bridge = android_bridge.clone();
+            #[cfg(not(target_os = "android"))]
+            let pcm_for_actor = pcm_backend.clone();
             rt.spawn(async move {
                 handlers::playback::run_playback_actor(
                     playback_rx,
@@ -265,6 +304,8 @@ impl AppEngine {
                     ui_tx,
                     #[cfg(target_os = "android")]
                     bridge,
+                    #[cfg(not(target_os = "android"))]
+                    pcm_for_actor,
                 )
                 .await;
             });
@@ -321,7 +362,7 @@ impl AppEngine {
         #[cfg(target_os = "android")]
         let dsp_capability = AudioDspCapability::AndroidAudioProcessorJni;
         #[cfg(not(target_os = "android"))]
-        let dsp_capability = AudioDspCapability::ExternalUrlStreamOnly;
+        let dsp_capability = desktop_dsp_capability;
 
         let _ignored = tx
             .send(LiveUpdate::Ready {
@@ -344,14 +385,17 @@ impl AppEngine {
                 provider.po_token_diagnostics(),
             ))
             .is_ok();
+        let completed_download_tracks: Vec<_> = initial_downloads
+            .iter()
+            .filter(|r| r.status == DownloadStatus::Completed)
+            .map(|r| r.track.clone())
+            .collect();
+        crate::platform::ios::update_ios_carplay_tab("tab_downloads", &completed_download_tracks);
         crate::platform::android::update_android_auto_tab(
             "tab_downloads",
-            initial_downloads
-                .iter()
-                .filter(|r| r.status == DownloadStatus::Completed)
-                .map(|r| r.track.clone())
-                .collect(),
+            completed_download_tracks,
         );
+        crate::platform::ios::update_ios_carplay_tab("tab_queue", &initial_snap.queue.items);
         crate::platform::android::update_android_auto_tab(
             "tab_queue",
             initial_snap.queue.items.clone(),
@@ -374,6 +418,7 @@ impl AppEngine {
 
         // Synchronous local library hydration (< 10ms) before touching the network.
         if let Some(cached_lib) = load_cached_library_snapshot(cache.as_ref()) {
+            crate::platform::ios::update_ios_carplay_tab("tab_library", &cached_lib.liked_songs);
             crate::platform::android::update_android_auto_tab(
                 "tab_library",
                 cached_lib.liked_songs.clone(),

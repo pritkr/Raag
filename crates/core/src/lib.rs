@@ -11,6 +11,7 @@
 pub mod artwork_gen;
 pub mod audio_dsp;
 pub mod auth_flows;
+pub mod backup;
 pub mod cache;
 pub mod casting;
 pub mod fixture;
@@ -23,6 +24,7 @@ pub mod offline;
 pub mod palette;
 pub mod pcm_engine;
 pub mod playback;
+pub mod playlist_io;
 pub mod potoken;
 pub mod providers;
 pub mod proxy;
