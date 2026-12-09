@@ -143,6 +143,7 @@ pub enum EngineCommand {
     CancelTvOAuth,
     LaunchAndroidWebViewSignIn,
     RefreshRemoteConfig,
+    RefreshPoToken,
     ClearCaches,
     PersistSettings {
         settings: SettingsV1,

@@ -53,12 +53,12 @@ pub fn queue_screen() -> impl IntoElement {
                     ),
             )
             .child(
-                virtual_list(store::queue_len, move |at| {
+                list(store::queue_len, move |at| {
                     let track = computed(move || store::queue_track_at(at.index()));
                     let is_active =
                         move || store::player_snapshot().queue.current_index == Some(at.index());
 
-                    // Performance rule: ZERO blur inside virtual_list rows.
+                    // Performance rule: ZERO blur inside list rows.
                     view()
                         .flex_row()
                         .items_center()

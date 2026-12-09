@@ -1,5 +1,5 @@
 //! Architecture Hardening Verification Suite (Requirements 1–6):
-//! 1. Phase 0 Walking-Skeleton Gate (4 proofs + exact NSH pin `=0.8.1` + documented fallbacks)
+//! 1. Phase 0 Walking-Skeleton Gate (4 proofs + exact NSH pin `=0.9.0` + documented fallbacks)
 //! 2. Updatable `yt-dlp-ejs` Solver Bundle in `rquickjs >= 0.12.0` + per-`player_id` `n`-param cache
 //! 3. Data-driven `client_matrix.json` + explicit `PoTokenPolicy` + `client_probe` atomic update
 //! 4. `HybridMusicProvider::from_delegates` (`BrowseDelegate` MIT `ytmapi-rs` seam + owned `PlaybackResolver`) & license check
@@ -47,10 +47,10 @@ use tempfile::tempdir;
 async fn req1_walking_skeleton_gate0_and_exact_nsh_pin_and_fallbacks() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
 
-    // Verify exact NSH version pin (`=0.8.1`) in Cargo.toml
+    // Verify exact NSH version pin (`=0.9.0`) in Cargo.toml
     let cargo_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(cargo_toml.contains("nsh-core = \"=0.8.1\""));
-    assert!(cargo_toml.contains("nsh-base = { version = \"=0.8.1\""));
+    assert!(cargo_toml.contains("nsh-core = \"=0.9.0\""));
+    assert!(cargo_toml.contains("nsh-base = { version = \"=0.9.0\""));
     assert!(
         cargo_toml.contains("license = \"GPL-3.0-or-later\"")
             || cargo_toml.contains("license = \"GPL-3.0-only\"")
@@ -112,7 +112,7 @@ async fn req1_walking_skeleton_gate0_and_exact_nsh_pin_and_fallbacks() {
     let proof_4 = solved.n_param.as_deref() == Some("ejs_abc");
 
     let report = WalkingSkeletonReport {
-        nsh_pinned_version: "=0.8.1".into(),
+        nsh_pinned_version: "=0.9.0".into(),
         checks: vec![
             GateCheckResult {
                 id: "locked_screen_playback".into(),

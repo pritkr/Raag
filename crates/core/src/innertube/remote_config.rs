@@ -25,8 +25,7 @@ use crate::innertube::matrix::ClientMatrix;
 use crate::solver::{EjsBundleManifest, QuickJsSolver};
 use crate::unix_secs;
 
-pub const DEFAULT_REMOTE_CONFIG_BASE_URL: &str =
-    "https://raw.githubusercontent.com/pritkr/Raag/main/config";
+pub const DEFAULT_REMOTE_CONFIG_BASE_URL: &str = "https://pritkr.github.io/Raag/config/v1";
 pub const DEFAULT_CONFIG_ED25519_PUBKEY_HEX: &str =
     match option_env!("RAAG_CONFIG_ED25519_PUBKEY_HEX") {
         Some(v) => v,

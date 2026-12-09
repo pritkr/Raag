@@ -1,7 +1,7 @@
 //! H3.2 Local Library & Folder Manager screen (`src/screens/local_files.rs`).
 //!
 //! Zero raw color literals, `>= 48dp` mobile touch targets, `.pb_safe_area()`,
-//! and no blur inside `virtual_list` cells.
+//! and no blur inside `list` cells.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -403,7 +403,7 @@ pub fn local_files_screen(props: LocalFilesProps) -> impl IntoElement {
                         let tracks_len = Rc::clone(&tracks_rc);
                         let tracks_keys = Rc::clone(&tracks_rc);
                         let tracks_row = Rc::clone(&tracks_rc);
-                        virtual_list(
+                        list(
                             move || tracks_len.len(),
                             move |at| {
                                 let Some(track) = tracks_row.get(at.index()).cloned() else {
@@ -413,7 +413,7 @@ pub fn local_files_screen(props: LocalFilesProps) -> impl IntoElement {
                                 let t_next = track.clone();
                                 let queue = (*tracks_row).clone();
                                 let play_cb = on_play.clone();
-                                // Zero backdrop blur inside virtual_list cells.
+                                // Zero backdrop blur inside list cells.
                                 track_row_view(
                                     track,
                                     false,

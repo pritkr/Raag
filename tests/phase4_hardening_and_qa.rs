@@ -4,7 +4,7 @@
 //! 1. WCAG AA contrast verification (>= 4.5:1) across Light & Dark themes in `theme.json`
 //! 2. Zero raw hex/RGB colors in `src/screens/` (100% semantic design tokens)
 //! 3. Touch targets >= 48dp (`MOBILE_MIN_TOUCH_TARGET`) and Reduced-Motion (`0ms`) verification
-//! 4. `virtual_list` cell recycling stress test over 500+ tracks in `nsh_testing::Headless`
+//! 4. `list` cell recycling stress test over 500+ tracks in `nsh_testing::Headless`
 //! 5. Cold-launch & tap-to-proxy-first-byte latency measurement (< 50ms local target)
 
 #![allow(

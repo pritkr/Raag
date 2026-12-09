@@ -317,6 +317,20 @@ impl HybridMusicProvider {
         }
     }
 
+    pub fn invalidate_po_token(&self) {
+        if let Some(inner) = &self.inner {
+            inner.invalidate_po_token();
+        }
+    }
+
+    pub async fn refresh_po_token(&self) -> CoreResult<PoTokenDiagnostics> {
+        if let Some(inner) = &self.inner {
+            inner.refresh_po_token().await
+        } else {
+            Ok(self.po_token_diagnostics())
+        }
+    }
+
     /// Returns `true` when the primary browse circuit breaker is currently open.
     pub fn is_primary_circuit_open(&self) -> bool {
         self.primary_breaker.is_open()

@@ -119,7 +119,7 @@ pub fn lyrics_screen() -> impl IntoElement {
                     when(has_lyrics, {
                         let last_prog_scroll_ms = last_prog_scroll_ms.clone();
                         move || {
-                            virtual_list(
+                            list(
                                 || store::current_lyrics().map(|d| d.lines.len()).unwrap_or(0),
                                 move |at| {
                                     let line = computed(move || {
@@ -132,7 +132,7 @@ pub fn lyrics_screen() -> impl IntoElement {
                                             .and_then(|d| d.active_line_index(pos))
                                             == Some(at.index())
                                     };
-                                    // Performance rule: ZERO blur inside virtual_list rows.
+                                    // Performance rule: ZERO blur inside list rows.
                                     button()
                                         .w_full()
                                         .min_h(px(MOBILE_MIN_TOUCH_TARGET))

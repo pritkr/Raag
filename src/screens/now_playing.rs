@@ -1269,7 +1269,7 @@ struct PreparedLyricsDoc {
 
 /// Large expressive synced karaoke lyrics rendered directly over the single ambient canvas:
 /// - Pre-memoizes romanization/translation per `(doc, settings)` — zero 5×/sec full-tree rebuilds
-/// - Real `virtual_list` + `element_ref` auto-scroll keeps the active line centered at 38% height
+/// - Real `list` + `element_ref` auto-scroll keeps the active line centered at 38% height
 /// - Manual scroll pauses autoscroll with 5s hysteresis + `"Resume autoscroll"` frosted pill
 /// - Whole-word karaoke highlighting preserves Devanagari/Indic shaping and kerning
 /// - Zero backdrop blur inside virtualized rows (`AGENTS.md` invariant)
@@ -1448,7 +1448,7 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                         .min_h(px(0.0))
                         .gap_2()
                         .child(
-                            virtual_list(
+                            list(
                                 move || prepared_doc.get().map(|d| d.lines.len()).unwrap_or(0),
                                 move |at| {
                                     let idx = at.index();
@@ -1457,7 +1457,7 @@ fn now_playing_lyrics_body() -> impl IntoElement {
                                     let last_line_seek = last_line_click.clone();
                                     let last_prog_seek = last_prog_click.clone();
 
-                                    // Zero backdrop_blur inside virtual_list rows.
+                                    // Zero backdrop_blur inside list rows.
                                     dynamic(move || {
                                         let Some(doc) = prepared_doc.get() else {
                                             return view().into_element();

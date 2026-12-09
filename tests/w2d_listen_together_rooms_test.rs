@@ -275,3 +275,20 @@ fn listen_together_screen_renders_create_join_and_active_room_headless() {
     active_app.wait_for("Participants (2)").unwrap();
     active_app.wait_for("Vote Skip").unwrap();
 }
+
+#[tokio::test]
+async fn room_relay_health_endpoint_reports_active_rooms() {
+    let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+    let relay = spawn_relay(addr, RelayConfig::default()).await.unwrap();
+    let base = format!("http://{}", relay.addr());
+
+    let client = reqwest::Client::new();
+    let resp = client.get(format!("{base}/health")).send().await.unwrap();
+    assert_eq!(resp.status(), reqwest::StatusCode::OK);
+    let body: serde_json::Value = resp.json().await.unwrap();
+    assert_eq!(body["status"], "ok");
+    assert_eq!(body["service"], "resonance-room-relay");
+    assert_eq!(body["active_rooms"], 0);
+
+    relay.shutdown();
+}

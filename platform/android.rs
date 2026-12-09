@@ -13,10 +13,14 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use resonance_contract::{
     AudioBackend, AudioTelemetry, AuthError, AuthSession, AuthStore, CoreError, CoreResult,
-    CredentialBackendKind, MediaCommand, NowPlayingMetadata, PlaybackError, PlayerState,
+    CredentialBackendKind, MediaCommand, NowPlayingMetadata, PlaybackError, PlayerState, PoToken,
+    PoTokenDiagnostics, PoTokenError, PoTokenHealthStatus, PoTokenProvider, PoTokenRequest,
+    PoTokenScope,
 };
 use resonance_core::innertube::FileAuthStore;
 use resonance_core::innertube::auth::{extract_cookie, redact_secrets};
+use resonance_core::potoken::validate_botguard_binding;
+use resonance_core::unix_secs;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 pub const ANDROID_KEYSTORE_KEY: &str = "ytmusic_auth_session_v1";
@@ -115,6 +119,9 @@ pub enum BridgeCall {
         key: String,
     },
     LaunchSignInWebView,
+    MintBotGuardPoToken {
+        identifier: String,
+    },
 }
 
 /// Telemetry & auth callbacks delivered from Kotlin `ResonanceNativeBridge` into Rust.
@@ -157,6 +164,7 @@ pub trait AndroidBridgeInvoker: Send + Sync {
     fn keystore_delete(&self, key: &str) -> Result<(), String>;
 
     fn launch_sign_in_webview(&self) -> CoreResult<()>;
+    fn mint_botguard_po_token(&self, identifier: &str) -> Result<Option<String>, String>;
 }
 
 /// Deterministic in-memory `AndroidBridgeInvoker` used on desktop CI / `cargo test`.
@@ -167,6 +175,8 @@ pub struct MockAndroidBridgeInvoker {
     fail_keystore_write: AtomicBool,
     fail_keystore_read: AtomicBool,
     fail_keystore_delete: AtomicBool,
+    botguard_po_token: Mutex<Option<String>>,
+    fail_botguard: AtomicBool,
 }
 
 impl MockAndroidBridgeInvoker {
@@ -184,6 +194,17 @@ impl MockAndroidBridgeInvoker {
 
     pub fn set_keystore_delete_failure(&self, fail: bool) {
         self.fail_keystore_delete.store(fail, Ordering::SeqCst);
+    }
+
+    pub fn set_botguard_po_token(&self, token: Option<String>) {
+        *self
+            .botguard_po_token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = token;
+    }
+
+    pub fn set_botguard_failure(&self, fail: bool) {
+        self.fail_botguard.store(fail, Ordering::SeqCst);
     }
 
     pub fn calls(&self) -> Vec<BridgeCall> {
@@ -338,6 +359,22 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
             .unwrap_or_else(|e| e.into_inner())
             .push(BridgeCall::LaunchSignInWebView);
         Ok(())
+    }
+
+    fn mint_botguard_po_token(&self, identifier: &str) -> Result<Option<String>, String> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).push(
+            BridgeCall::MintBotGuardPoToken {
+                identifier: identifier.to_owned(),
+            },
+        );
+        if self.fail_botguard.load(Ordering::SeqCst) {
+            return Err("simulated android BotGuard WebView failure".to_owned());
+        }
+        Ok(self
+            .botguard_po_token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone())
     }
 }
 
@@ -622,6 +659,32 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
             Ok(())
         })
         .map_err(|e| CoreError::Auth(AuthError::Keystore(redact_secrets(&e))))
+    }
+
+    fn mint_botguard_po_token(&self, identifier: &str) -> Result<Option<String>, String> {
+        self.with_env(|env, cls| {
+            let j_ident = env
+                .new_string(identifier)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let res = env
+                .call_static_method(
+                    cls,
+                    "mintBotGuardPoToken",
+                    "(Ljava/lang/String;)Ljava/lang/String;",
+                    &[jni::objects::JValue::Object(&j_ident)],
+                )
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let obj = res.l().map_err(|e| redact_secrets(&e.to_string()))?;
+            if obj.is_null() {
+                return Ok(None);
+            }
+            let jstr = jni::objects::JString::from(obj);
+            let rust_str: String = env
+                .get_string(&jstr)
+                .map_err(|e| redact_secrets(&e.to_string()))?
+                .into();
+            Ok(Some(rust_str))
+        })
     }
 }
 
@@ -1064,6 +1127,128 @@ impl AuthStore for AndroidKeystoreAuthStore {
             );
         }
         self.fallback.clear_session()
+    }
+}
+
+const ANDROID_BOTGUARD_TTL_SECS: u64 = 6 * 3600;
+
+/// Zero-setup Android `PoTokenProvider` backed by `BotGuardAttestationBridge.kt`
+/// via `ResonanceNativeBridge.mintBotGuardPoToken(identifier)`.
+///
+/// Runs the blocking WebView JNI call on Tokio's blocking pool so neither the async
+/// runtime nor the NSH engine thread is ever stalled.
+pub struct AndroidBotGuardPoTokenProvider {
+    invoker: Arc<dyn AndroidBridgeInvoker>,
+    last_diag: Mutex<PoTokenDiagnostics>,
+}
+
+impl AndroidBotGuardPoTokenProvider {
+    pub fn new() -> Self {
+        Self::with_invoker(default_invoker())
+    }
+
+    pub fn with_invoker(invoker: Arc<dyn AndroidBridgeInvoker>) -> Self {
+        Self {
+            invoker,
+            last_diag: Mutex::new(PoTokenDiagnostics {
+                status: PoTokenHealthStatus::Healthy,
+                active_provider: "android-webview-botguard".to_owned(),
+                detail: "Android ephemeral WebView BotGuard ready".to_owned(),
+                degraded_fallback_active: false,
+                last_checked_unix_secs: unix_secs(),
+            }),
+        }
+    }
+
+    fn record_diag(&self, status: PoTokenHealthStatus, detail: String, degraded: bool) {
+        let mut guard = self.last_diag.lock().unwrap_or_else(|e| e.into_inner());
+        guard.status = status;
+        guard.active_provider = self.provider_name().to_owned();
+        guard.detail = redact_secrets(&detail);
+        guard.degraded_fallback_active = degraded;
+        guard.last_checked_unix_secs = unix_secs();
+    }
+}
+
+impl Default for AndroidBotGuardPoTokenProvider {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl PoTokenProvider for AndroidBotGuardPoTokenProvider {
+    async fn mint_token(&self, req: &PoTokenRequest) -> Result<PoToken, PoTokenError> {
+        let raw_binding = match req.scope {
+            PoTokenScope::Player | PoTokenScope::Subs => req.video_id.as_str(),
+            PoTokenScope::Gvs => req.identity_key().unwrap_or(req.video_id.as_str()),
+        };
+        let binding = raw_binding.trim().to_owned();
+        validate_botguard_binding(&binding)?;
+
+        let invoker = Arc::clone(&self.invoker);
+        let jni_result =
+            tokio::task::spawn_blocking(move || invoker.mint_botguard_po_token(&binding))
+                .await
+                .map_err(|e| {
+                    let msg = format!("android botguard worker failed: {e}");
+                    self.record_diag(PoTokenHealthStatus::DegradedColdStart, msg.clone(), true);
+                    PoTokenError::Unavailable(redact_secrets(&msg))
+                })?;
+
+        match jni_result {
+            Ok(Some(raw_tok)) => {
+                let trimmed = raw_tok.trim().to_owned();
+                if trimmed.len() < 16 || trimmed.len() > 1024 {
+                    let msg = "android botguard returned invalid PO token length".to_owned();
+                    self.record_diag(PoTokenHealthStatus::DegradedColdStart, msg.clone(), true);
+                    return Err(PoTokenError::MintFailed(msg));
+                }
+                self.record_diag(
+                    PoTokenHealthStatus::Healthy,
+                    "Minted via Android ephemeral WebView BotGuard".to_owned(),
+                    false,
+                );
+                Ok(PoToken {
+                    value: trimmed,
+                    scope: req.scope,
+                    expires_at_unix_secs: unix_secs().saturating_add(ANDROID_BOTGUARD_TTL_SECS),
+                })
+            }
+            Ok(None) => {
+                let msg = "android botguard WebView returned no token".to_owned();
+                self.record_diag(PoTokenHealthStatus::DegradedColdStart, msg.clone(), true);
+                Err(PoTokenError::Unavailable(msg))
+            }
+            Err(err) => {
+                let redacted = redact_secrets(&err);
+                self.record_diag(
+                    PoTokenHealthStatus::DegradedColdStart,
+                    redacted.clone(),
+                    true,
+                );
+                Err(PoTokenError::Unavailable(redacted))
+            }
+        }
+    }
+
+    fn invalidate(&self, _scope: PoTokenScope) {
+        self.record_diag(
+            PoTokenHealthStatus::Healthy,
+            "Android BotGuard token invalidated; next request will re-attest".to_owned(),
+            false,
+        );
+    }
+
+    fn provider_name(&self) -> &'static str {
+        "android-webview-botguard"
+    }
+
+    fn diagnostics(&self) -> PoTokenDiagnostics {
+        self.last_diag
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 

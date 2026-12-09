@@ -172,6 +172,10 @@ fn phase5_desktop_shortcuts_and_zero_raw_colors_in_controls() -> Result<(), Stri
     desktop.press("id:shortcuts-help-btn")?;
     desktop.wait_for("Keyboard Shortcuts")?;
     desktop.wait_for("Play / Pause")?;
+    // NSH 0.9 rejects presses through an interactive cover, so dismiss the
+    // popover before reaching the transport controls beneath it.
+    desktop.press_key("escape")?;
+    desktop.wait_for_gone("id:shortcuts-popover", std::time::Duration::from_secs(2))?;
 
     // Exercise desktop Now Playing & persistent player bar controls on the live NSH engine thread
     desktop.press("id:nav-now-playing")?;

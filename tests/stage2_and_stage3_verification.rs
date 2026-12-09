@@ -3,7 +3,7 @@
 //! - Strict secret redaction (SAPISID, Authorization, Cookie, signed googlevideo URLs)
 //! - Off-UI-thread ambient artwork palette extraction + WCAG AA contrast + track_id caching
 //! - Search filters (All / Songs / Albums) + Desktop right-hand Queue/Lyrics side panel
-//! - Performance rule: ZERO backdrop blur inside virtual_list rows
+//! - Performance rule: ZERO backdrop blur inside list rows
 
 use std::fs;
 use std::path::Path;
@@ -190,7 +190,7 @@ fn stage3_search_filters_desktop_side_panel_and_zero_blur_in_virtual_lists() -> 
     desktop.press("id:search-filter-albums")?;
     desktop.press("id:search-filter-all")?;
 
-    // Static performance guard: NEVER apply backdrop blur inside virtual_list closures
+    // Static performance guard: NEVER apply backdrop blur inside list closures
     for rel in [
         "src/screens/lyrics.rs",
         "src/screens/queue.rs",
@@ -199,14 +199,14 @@ fn stage3_search_filters_desktop_side_panel_and_zero_blur_in_virtual_lists() -> 
     ] {
         let src = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
             .expect("read screen source");
-        if let Some(pos) = src.find("virtual_list(") {
+        if let Some(pos) = src.find(" list(") {
             let after_vl = &src[pos..];
-            // Check inside the virtual_list(...) call itself
+            // Check inside the list(...) call itself
             let end_hint = after_vl.find(".flex_1()").unwrap_or(after_vl.len());
             let vl_body = &after_vl[..end_hint];
             assert!(
                 !vl_body.contains("backdrop_blur") && !vl_body.contains("backdrop_material"),
-                "{rel} must NEVER apply backdrop blur inside virtual_list rows"
+                "{rel} must NEVER apply backdrop blur inside list rows"
             );
         }
     }

@@ -178,6 +178,45 @@ impl InnerTubeClient {
         }
     }
 
+    /// Invalidates cached GVS PO tokens and proactively mints a fresh `WEB_REMIX` PO token
+    /// through the configured layered provider pipeline, returning updated redacted diagnostics.
+    ///
+    /// Never attaches cookies or PO tokens to `ANDROID_VR` or `IOS`.
+    pub async fn refresh_po_token(&self) -> CoreResult<PoTokenDiagnostics> {
+        let provider = self
+            .po_token_provider
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let Some(provider) = provider else {
+            return Err(CoreError::PoToken(PoTokenError::Unavailable(
+                "no po token provider configured".to_owned(),
+            )));
+        };
+
+        provider.invalidate(PoTokenScope::Gvs);
+
+        let session = self.current_session();
+        let session_hash = session.as_ref().map(|sess| {
+            let mut h = Sha256::new();
+            h.update(sess.cookie_header.as_bytes());
+            hex::encode(h.finalize())[..16].to_owned()
+        });
+        let req = PoTokenRequest {
+            client_name: WEB_REMIX.client_name.to_owned(),
+            scope: PoTokenScope::Gvs,
+            video_id: "potoken_health_probe".to_owned(),
+            visitor_data: self.current_visitor_data(),
+            session_hash,
+            signed_in: session.is_some(),
+        };
+
+        match provider.mint_token(&req).await {
+            Ok(_) => Ok(provider.diagnostics()),
+            Err(err) => Err(CoreError::PoToken(err)),
+        }
+    }
+
     /// Evicts cached `StreamInfo` for `video_id` and invalidates the cached GVS PO token so
     /// a subsequent `resolve_stream` after HTTP 403 always fetches a fresh signed URL.
     pub fn invalidate_stream_cache(&self, video_id: &str) {
@@ -239,11 +278,19 @@ impl InnerTubeClient {
     }
 
     pub(crate) fn sign_out_if_epoch(&self, expected_epoch: u64) -> CoreResult<()> {
-        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
-        if self.session_epoch.load(Ordering::SeqCst) == expected_epoch {
-            self.session_epoch.fetch_add(1, Ordering::SeqCst);
-            self.auth_store.clear_session()?;
-            *guard = None;
+        let invalidated = {
+            let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
+            if self.session_epoch.load(Ordering::SeqCst) == expected_epoch {
+                self.session_epoch.fetch_add(1, Ordering::SeqCst);
+                self.auth_store.clear_session()?;
+                *guard = None;
+                true
+            } else {
+                false
+            }
+        };
+        if invalidated {
+            self.invalidate_po_token();
         }
         Ok(())
     }
@@ -253,17 +300,23 @@ impl InnerTubeClient {
         if let Some(vd) = &session.visitor_data {
             self.persist_visitor_data(vd);
         }
-        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
-        self.session_epoch.fetch_add(1, Ordering::SeqCst);
-        *guard = Some(session);
+        {
+            let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
+            self.session_epoch.fetch_add(1, Ordering::SeqCst);
+            *guard = Some(session);
+        }
+        self.invalidate_po_token();
         Ok(())
     }
 
     pub fn sign_out(&self) -> CoreResult<()> {
-        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
-        self.session_epoch.fetch_add(1, Ordering::SeqCst);
-        self.auth_store.clear_session()?;
-        *guard = None;
+        {
+            let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
+            self.session_epoch.fetch_add(1, Ordering::SeqCst);
+            self.auth_store.clear_session()?;
+            *guard = None;
+        }
+        self.invalidate_po_token();
         Ok(())
     }
 

@@ -48,11 +48,11 @@ exit = "deny"
 resonance-contract = { path = "crates/contract" }
 resonance-core = { path = "crates/core" }
 
-# NSH Pure Rust UI framework — strictly pinned to =0.8.1 (rapid upstream churn protection)
-nsh-core = "=0.8.1"
-nsh-base = { version = "=0.8.1", default-features = false }
-nsh-engine = { version = "=0.8.1", default-features = false }
-nsh-testing = { version = "=0.8.1", default-features = false }
+# NSH Pure Rust UI framework — strictly pinned to =0.9.0 (rapid upstream churn protection)
+nsh-core = "=0.9.0"
+nsh-base = { version = "=0.9.0", default-features = false }
+nsh-engine = { version = "=0.9.0", default-features = false }
+nsh-testing = { version = "=0.9.0", default-features = false }
 
 # Core runtime, networking (rustls), serialization, database, crypto, QuickJS-NG
 tokio = { version = "1.44", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "signal", "process"] }
@@ -106,7 +106,7 @@ name = "resonance"
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = ["provider-ytmapi", "provider-rustypipe", "lan-casting"]
+default = ["provider-ytmapi", "provider-rustypipe", "lan-casting", "desktop-native"]
 desktop-keyring = ["dep:keyring"]
 desktop-mpris = ["dep:souvlaki"]
 desktop-native = ["desktop-mpris", "desktop-keyring"]
@@ -138,9 +138,11 @@ jni.workspace = true
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 rquickjs-sys = { version = "=0.9.0", features = ["bindgen"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 keyring = { version = "4.2", optional = true, features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
 souvlaki = { version = "0.9", optional = true }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
 nsh-engine.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true

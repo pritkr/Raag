@@ -40,7 +40,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use super::EngineCommand;
 use super::handlers;
 use super::{AppEngine, LiveUpdate};
-use crate::platform::{create_platform_auth_store, platform_auth_status};
+use crate::platform::{
+    create_platform_auth_store, create_platform_po_token_provider,
+    create_platform_webview_botguard_runner, platform_auth_status,
+};
 
 pub(super) const TV_OAUTH_TOKEN_FILE: &str = "tv_oauth_tokens.enc";
 pub(super) const TV_OAUTH_KEY_FILE: &str = ".tv_oauth_vault.key";
@@ -138,6 +141,9 @@ impl AppEngine {
         // Single consolidated PO-Token acquisition pipeline.
         let po_pipeline = build_po_token_pipeline(PoTokenPipelineConfig {
             bgutil_url: env_trimmed("RESONANCE_POTOKEN_URL"),
+            webview_runner: create_platform_webview_botguard_runner(),
+            cache: Some(cache.clone()),
+            custom_provider: create_platform_po_token_provider(),
             quickjs_script: env_trimmed("RESONANCE_POTOKEN_VM_SCRIPT")
                 .and_then(|path| std::fs::read_to_string(path).ok()),
             probe_rustypipe_botguard: true,

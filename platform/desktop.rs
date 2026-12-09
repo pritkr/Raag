@@ -521,16 +521,15 @@ impl SystemMediaControlsBridge {
         });
         if let Ok(mut guard) = self.controls.lock()
             && let Some(controls) = guard.as_mut()
-        {
-            if let Err(err) = controls.set_metadata(MediaMetadata {
+            && let Err(err) = controls.set_metadata(MediaMetadata {
                 title: Some(&meta.title),
                 artist: Some(&meta.artist),
                 album: meta.album.as_deref(),
                 cover_url: resolved_cover.as_deref(),
                 duration,
-            }) {
-                log::debug!("non-fatal error: {err}");
-            }
+            })
+        {
+            log::debug!("non-fatal error: {err}");
         }
     }
 
@@ -565,10 +564,9 @@ impl SystemMediaControlsBridge {
         };
         if let Ok(mut guard) = self.controls.lock()
             && let Some(controls) = guard.as_mut()
+            && let Err(err) = controls.set_playback(playback)
         {
-            if let Err(err) = controls.set_playback(playback) {
-                log::debug!("non-fatal error: {err}");
-            }
+            log::debug!("non-fatal error: {err}");
         }
     }
 

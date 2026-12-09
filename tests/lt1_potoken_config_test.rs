@@ -19,7 +19,9 @@ use resonance_contract::{
 };
 use resonance_core::cache::SqliteCacheStore;
 use resonance_core::innertube::matrix::ClientMatrix;
-use resonance_core::innertube::remote_config::RemoteConfigSyncService;
+use resonance_core::innertube::remote_config::{
+    DEFAULT_REMOTE_CONFIG_BASE_URL, RemoteConfigSyncService,
+};
 use resonance_core::potoken::{
     AttestationOrchestrator, BotguardChallenge, BotguardExecutionOutput, CachingPoTokenProvider,
     ChainedPoTokenProvider, EmbeddedWebViewAttestationProvider, WebViewBotguardRunner,
@@ -363,4 +365,28 @@ async fn sign_config_and_probe_canary_enforce_ed25519_and_anonymous_isolation() 
 
     let matrix = svc.sync_client_matrix(true).await.unwrap();
     assert!(matrix.is_some());
+
+    // Canonical default remote config endpoint matches probe.yml's gh-pages /config/v1 publish path.
+    assert!(DEFAULT_REMOTE_CONFIG_BASE_URL.starts_with("https://"));
+    assert!(DEFAULT_REMOTE_CONFIG_BASE_URL.ends_with("/config/v1"));
+
+    // Embedded matrix probe videos must be valid 11-char YouTube IDs (no placeholders).
+    let embedded = ClientMatrix::embedded_default().unwrap();
+    assert!(!embedded.probe_videos.is_empty());
+    for probe in &embedded.probe_videos {
+        assert_eq!(
+            probe.id.len(),
+            11,
+            "probe video '{}' must be an 11-char YouTube ID",
+            probe.id
+        );
+        assert!(
+            probe
+                .id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'),
+            "probe video '{}' contains invalid characters",
+            probe.id
+        );
+    }
 }

@@ -211,6 +211,11 @@ fn updater_channel_switch_and_nsh_json_config_validation() {
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
+        "pritkr.github.io",
+        "jnn-pa.googleapis.com",
+        "oauth2.googleapis.com",
+        "api.listenbrainz.org",
+        "ws.audioscrobbler.com",
     ] {
         assert!(
             hosts.iter().any(|h| h.as_str() == Some(required)),

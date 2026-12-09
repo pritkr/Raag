@@ -1670,7 +1670,7 @@ fn desktop_side_panel() -> impl IntoElement {
                             store::set_autoplay_radio,
                         ))
                         .child(
-                            virtual_list(store::queue_len, move |at| {
+                            list(store::queue_len, move |at| {
                                 let track = computed(move || store::queue_track_at(at.index()));
                                 let active = move || {
                                     store::player_snapshot().queue.current_index == Some(at.index())
@@ -1765,7 +1765,7 @@ fn desktop_side_panel() -> impl IntoElement {
                 })
                 .otherwise(move || {
                     when(is_lyrics, || {
-                        virtual_list(
+                        list(
                             || store::current_lyrics().map(|d| d.lines.len()).unwrap_or(0),
                             move |at| {
                                 let line = computed(move || {
@@ -2493,4 +2493,5 @@ pub fn app_shell() -> impl IntoElement {
                 })),
             )
         }))
+        .child(crate::platform::desktop_potoken::desktop_potoken_webview_host())
 }

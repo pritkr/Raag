@@ -84,24 +84,24 @@ object BotGuardAttestationBridge {
                 userAgentString = userAgentString.replace("; wv", "")
             }
 
-            webView.addJavascriptInterface(
-                object {
-                    @JavascriptInterface
-                    fun onToken(token: String?) {
-                        val trimmed = token?.trim()
-                        if (!trimmed.isNullOrEmpty() && trimmed.length in 16..1024) {
-                            resultRef.compareAndSet(null, trimmed)
-                        }
-                        mainHandler.post { cleanup() }
+            @Keep
+            class AttestJsBridge {
+                @JavascriptInterface
+                fun onToken(token: String?) {
+                    val trimmed = token?.trim()
+                    if (!trimmed.isNullOrEmpty() && trimmed.length in 16..1024) {
+                        resultRef.compareAndSet(null, trimmed)
                     }
+                    mainHandler.post { cleanup() }
+                }
 
-                    @JavascriptInterface
-                    fun onError() {
-                        mainHandler.post { cleanup() }
-                    }
-                },
-                "ResonanceAttest",
-            )
+                @JavascriptInterface
+                fun onError() {
+                    mainHandler.post { cleanup() }
+                }
+            }
+
+            webView.addJavascriptInterface(AttestJsBridge(), "ResonanceAttest")
 
             webView.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -122,19 +122,33 @@ object BotGuardAttestationBridge {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     val js = """
                         (function() {
-                          try {
-                            var cfg = window.ytcfg && window.ytcfg.data_ ? window.ytcfg.data_ : {};
-                            var tok = (typeof cfg.PO_TOKEN === "string" && cfg.PO_TOKEN.length >= 16)
-                              ? cfg.PO_TOKEN
-                              : "";
-                            if (tok) {
-                              window.ResonanceAttest.onToken(tok);
-                            } else {
+                          var attempts = 0;
+                          function readToken() {
+                            try {
+                              var tok = "";
+                              if (window.ytcfg && typeof window.ytcfg.get === "function") {
+                                var fromGet = window.ytcfg.get("PO_TOKEN");
+                                if (typeof fromGet === "string" && fromGet.length >= 16) tok = fromGet;
+                              }
+                              if (!tok && window.ytcfg && window.ytcfg.data_) {
+                                var fromData = window.ytcfg.data_.PO_TOKEN;
+                                if (typeof fromData === "string" && fromData.length >= 16) tok = fromData;
+                              }
+                              if (tok) {
+                                window.ResonanceAttest.onToken(tok);
+                                return;
+                              }
+                              attempts += 1;
+                              if (attempts < 10) {
+                                setTimeout(readToken, 250);
+                              } else {
+                                window.ResonanceAttest.onError();
+                              }
+                            } catch (e) {
                               window.ResonanceAttest.onError();
                             }
-                          } catch (e) {
-                            window.ResonanceAttest.onError();
                           }
+                          readToken();
                         })();
                     """.trimIndent()
                     view?.evaluateJavascript(js, null)

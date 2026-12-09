@@ -32,7 +32,7 @@ import {
 function makeTree(version: number): NshTreeResponse {
   return {
     version,
-    engine: 'nsh-0.8.1',
+    engine: 'nsh-0.9.0',
     device: 'android',
     scheme: 'dark',
     width: 390,

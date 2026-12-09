@@ -337,12 +337,12 @@ async fn library_snapshot_hydrates_offline_and_clears_on_sign_out() {
 fn nsh_version_and_no_openssl_android_gate() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let cargo_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
-    assert!(cargo_toml.contains("nsh-core = \"=0.8.1\""));
-    assert!(cargo_toml.contains("nsh-base = { version = \"=0.8.1\""));
-    assert!(cargo_toml.contains("nsh-engine = { version = \"=0.8.1\""));
-    assert!(cargo_toml.contains("nsh-testing = { version = \"=0.8.1\""));
+    assert!(cargo_toml.contains("nsh-core = \"=0.9.0\""));
+    assert!(cargo_toml.contains("nsh-base = { version = \"=0.9.0\""));
+    assert!(cargo_toml.contains("nsh-engine = { version = \"=0.9.0\""));
+    assert!(cargo_toml.contains("nsh-testing = { version = \"=0.9.0\""));
     assert!(!cargo_toml.contains("openssl"));
 
     let arch_md = fs::read_to_string(root.join("ARCHITECTURE.md")).unwrap();
-    assert!(arch_md.contains("=0.8.1"));
+    assert!(arch_md.contains("=0.9.0"));
 }

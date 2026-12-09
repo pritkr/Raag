@@ -18,8 +18,8 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use resonance_contract::{
-    CoreError, CoreResult, PoToken, PoTokenDiagnostics, PoTokenError, PoTokenHealthStatus,
-    PoTokenProvider, PoTokenRequest, PoTokenScope,
+    CacheStore, CoreError, CoreResult, PoToken, PoTokenDiagnostics, PoTokenError,
+    PoTokenHealthStatus, PoTokenProvider, PoTokenRequest, PoTokenScope,
 };
 
 use crate::unix_secs;
@@ -31,16 +31,20 @@ pub use chain::ChainedPoTokenProvider;
 pub use rustypipe_bg::{RustyPipeBotguardProvider, validate_botguard_binding};
 pub use webview_attestation::{
     AttestationOrchestrator, BotguardChallenge, BotguardExecutionOutput, CachedIntegrityToken,
-    EmbeddedWebViewAttestationProvider, WebViewBotguardRunner, validate_interpreter_url,
+    DEFAULT_WEBVIEW_TIMEOUT, EmbeddedWebViewAttestationProvider, WebViewBotguardRunner,
+    WebViewMessageDecision, build_botguard_harness_html, is_valid_js_identifier,
+    parse_botguard_webview_message, validate_interpreter_url,
 };
 
 /// Declarative configuration for assembling Resonance's layered PO-Token acquisition pipeline.
 #[derive(Default)]
 pub struct PoTokenPipelineConfig {
-    /// Optional explicit `bgutil-ytdlp-pot-provider` HTTP URL (defaults to `RESONANCE_BGUTIL_URL` env or `127.0.0.1:4416`).
+    /// Optional explicit `bgutil-ytdlp-pot-provider` HTTP URL (defaults to `RESONANCE_POTOKEN_URL` / `RESONANCE_BGUTIL_URL` env or `127.0.0.1:4416`).
     pub bgutil_url: Option<String>,
     /// Optional platform hidden WebView runner for zero-setup BotGuard attestation.
     pub webview_runner: Option<Arc<dyn WebViewBotguardRunner>>,
+    /// Optional SQLite `CacheStore` for persisting `CachedIntegrityToken` across cold restarts.
+    pub cache: Option<Arc<dyn CacheStore>>,
     /// Optional custom platform [`PoTokenProvider`] (e.g. Android Play Integrity).
     pub custom_provider: Option<Arc<dyn PoTokenProvider>>,
     /// Optional operator-supplied QuickJS-NG attestation script fallback.
@@ -55,20 +59,34 @@ pub struct PoTokenPipelineConfig {
 pub fn build_po_token_pipeline(config: PoTokenPipelineConfig) -> Arc<dyn PoTokenProvider> {
     let mut tiers: Vec<Arc<dyn PoTokenProvider>> = Vec::new();
 
-    let bgutil_url = config
+    let explicit_bgutil = config
         .bgutil_url
+        .or_else(|| std::env::var("RESONANCE_POTOKEN_URL").ok())
         .or_else(|| std::env::var("RESONANCE_BGUTIL_URL").ok())
-        .unwrap_or_else(|| "http://127.0.0.1:4416".to_owned());
-    if let Ok(sidecar) = SidecarPoTokenProvider::new(bgutil_url) {
+        .filter(|s| !s.trim().is_empty());
+
+    if let Some(bgutil_url) = explicit_bgutil.as_deref()
+        && let Ok(sidecar) = SidecarPoTokenProvider::new(bgutil_url.to_owned())
+    {
         tiers.push(Arc::new(sidecar));
     }
 
     if let Some(runner) = config.webview_runner {
-        tiers.push(Arc::new(EmbeddedWebViewAttestationProvider::new(runner)));
+        let provider = match config.cache {
+            Some(cache) => EmbeddedWebViewAttestationProvider::with_cache(runner, cache),
+            None => EmbeddedWebViewAttestationProvider::new(runner),
+        };
+        tiers.push(Arc::new(provider));
     }
 
     if let Some(provider) = config.custom_provider {
         tiers.push(provider);
+    }
+
+    if explicit_bgutil.is_none()
+        && let Ok(sidecar) = SidecarPoTokenProvider::new("http://127.0.0.1:4416".to_owned())
+    {
+        tiers.push(Arc::new(sidecar));
     }
 
     if let Some(bin_path) = config.rustypipe_botguard_bin {

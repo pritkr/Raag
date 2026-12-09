@@ -1,6 +1,6 @@
 # AGENTS.md — `src/` (Pure Rust NSH UI, Runtime Bridge & Binaries)
 
-Load `.agents/skills/nsh` and `.agents/skills/nsh-design-guides` when designing or editing UI/reactivity. Pin stays `=0.8.1` (check local Cargo crate sources if upstream docs differ).
+Load `.agents/skills/nsh` and `.agents/skills/nsh-design-guides` when designing or editing UI/reactivity. Pin stays `=0.9.0` (check local Cargo crate sources if upstream docs differ).
 
 - **Entry & Capabilities:** `nsh.json` (`"rust": "."`, `"root": "App"`, `"theme": "theme.json"`). Add any new external domain to `nsh.json` `capabilities.network.hosts`. `src/lib.rs` exports `#[native_module("resonance/native")]` and `#[component] pub fn App()` (mounts `nsh_audio` driver, live engine bridge, desktop `app_window()`, and global shortcuts).
 - **Binaries:**
