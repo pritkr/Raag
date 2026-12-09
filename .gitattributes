@@ -1,0 +1,4 @@
+# Every text file is checked out with LF on every platform. The test suite
+# reads source and config files and matches multi-line fragments, so a CRLF
+# checkout (Git for Windows' default `core.autocrlf=true`) would break it.
+* text=auto eol=lf

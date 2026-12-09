@@ -85,8 +85,10 @@ jobs:
 
       # nextest runs the 48 test binaries in parallel instead of one at a
       # time; the suite is ~4x faster locally and still runs every test.
+      # `--no-fail-fast` reports every failure in one run instead of
+      # cancelling the rest, which matters on a per-OS test matrix.
       - name: Cargo test workspace
-        run: cargo nextest run --workspace
+        run: cargo nextest run --workspace --no-fail-fast
 
       # nextest builds the `test` profile; using the same profile here reuses
       # those rlibs instead of recompiling the whole graph in `dev`.
