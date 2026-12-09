@@ -18,3 +18,5 @@ platform/android/.gradle/
 platform/android/build/
 platform/android/.kotlin/
 
+# rustypipe runtime cache
+rustypipe_cache.json
