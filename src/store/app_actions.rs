@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use resonance_contract::{
     AccountProfile, AuthBackendStatus, AuthoritativePlaybackState, CastDevice, CastSessionState,
     LocalFolderRoot, LocalScanProgress, LocalTrackRecord, PlaybackSpeedConfig, PoTokenDiagnostics,
-    RemoteConfigStatus, RoomParticipant, RoomRole, RoomTrackRef, SleepTimerState, Track,
-    UpdateChannel, UpdateInfo, UpdatePhase,
+    QueuePermission, RemoteConfigStatus, RoomParticipant, RoomRole, RoomTrackRef, SleepTimerState,
+    Track, UpdateChannel, UpdateInfo, UpdatePhase,
 };
 use resonance_core::audio_dsp::DspConfig;
 use resonance_core::rooms::{RoomStateSnapshot, RoomTransportKind, generate_room_code};
@@ -20,9 +20,10 @@ use super::ui_slice::{AppTab, DesktopSidePanel, NowPlayingTab};
 use super::updater_slice::UpdaterSlice;
 use super::{
     all_library_songs, apply_nsh_appearance, cast_signal, catalog_signal, is_fixture_mode,
-    local_media_signal, persist_settings_now, play_all_shuffled, play_queue, play_track,
-    playback_signal, player_snapshot, rooms_signal, set_autoplay_radio, settings_signal,
-    sync_android_back_state, toggle_play_pause, ui_signal, updater_signal,
+    local_media_signal, persist_settings_now, pin_collection, pinned_collections,
+    play_all_shuffled, play_queue, play_track, playback_signal, player_snapshot, rooms_signal,
+    set_autoplay_radio, settings_signal, sync_android_back_state, toggle_play_pause, ui_signal,
+    updater_signal,
 };
 
 // ── UI & Navigation ──────────────────────────────────────────────────────────
@@ -182,6 +183,22 @@ pub fn toggle_volume_popover() {
 
 pub fn set_volume_popover_open(open: bool) {
     ui_signal().update(|u| u.volume_popover_open = open);
+}
+
+pub fn command_palette_open() -> bool {
+    ui_signal().with(|u| u.command_palette_open)
+}
+
+pub fn open_command_palette() {
+    ui_signal().update(|u| u.command_palette_open = true);
+}
+
+pub fn close_command_palette() {
+    ui_signal().update(|u| u.command_palette_open = false);
+}
+
+pub fn toggle_command_palette() {
+    ui_signal().update(|u| u.command_palette_open = !u.command_palette_open);
 }
 
 pub fn status_banner() -> Option<String> {
@@ -578,6 +595,44 @@ pub fn lyrics_blur_inactive() -> bool {
     settings_signal().with(|s| s.lyrics_blur_inactive)
 }
 
+pub fn lyrics_offset_ms() -> i32 {
+    settings_signal().with(|s| s.lyrics_offset_ms)
+}
+
+pub fn adjust_lyrics_offset_ms(delta_ms: i32) {
+    let mut next = 0i32;
+    settings_signal().update(|s| {
+        s.lyrics_offset_ms = s
+            .lyrics_offset_ms
+            .saturating_add(delta_ms)
+            .clamp(-5_000, 5_000);
+        next = s.lyrics_offset_ms;
+    });
+    persist_settings_now(false);
+    let sign = if next >= 0 { "+" } else { "" };
+    set_status_banner(format!("Lyrics sync offset: {sign}{next}ms"));
+}
+
+pub fn reset_lyrics_offset_ms() {
+    settings_signal().update(|s| s.lyrics_offset_ms = 0);
+    persist_settings_now(true);
+    set_status_banner("Lyrics sync offset reset to 0ms");
+}
+
+pub fn toggle_lyrics_translation() {
+    let mut enabled = false;
+    settings_signal().update(|s| {
+        s.lyrics_translation = !s.lyrics_translation;
+        enabled = s.lyrics_translation;
+    });
+    persist_settings_now(true);
+    set_status_banner(if enabled {
+        "Lyrics translation enabled"
+    } else {
+        "Lyrics translation hidden"
+    });
+}
+
 fn dispatch_current_integrations() {
     if !is_fixture_mode() {
         let cfg = settings_signal().with(|s| resonance_core::integrations::IntegrationsConfig {
@@ -594,6 +649,7 @@ fn dispatch_current_integrations() {
 pub fn set_stream_deck_enabled(enabled: bool) {
     settings_signal().update(|s| s.stream_deck_enabled = enabled);
     dispatch_current_integrations();
+    persist_settings_now(true);
     set_status_banner(if enabled {
         "Stream Deck local bridge listening on http://127.0.0.1:28491"
     } else {
@@ -629,6 +685,7 @@ pub fn set_listenbrainz_connected(connected: bool) {
 pub fn set_discord_rpc_enabled(enabled: bool) {
     settings_signal().update(|s| s.discord_rpc_enabled = enabled);
     dispatch_current_integrations();
+    persist_settings_now(true);
     set_status_banner(if enabled {
         "Discord Rich Presence enabled"
     } else {
@@ -1012,6 +1069,154 @@ pub fn transfer_room_host(peer_id: String) {
         live_engine::dispatch(EngineCommand::TransferRoomHost(peer_id));
     }
     set_status_banner("Transferred room host role");
+}
+
+pub fn suggest_current_track_to_room() {
+    let Some(cur) = player_snapshot().current_track else {
+        set_status_banner("Play a track first to add it to the jam queue");
+        return;
+    };
+    if resonance_core::rooms::is_local_track(&cur.id) {
+        set_status_banner("Local tracks cannot be synced to remote peers");
+        return;
+    }
+    let artist = cur.artist_display();
+    let track_ref = RoomTrackRef {
+        video_id: cur.id,
+        title: cur.title.clone(),
+        artist,
+        duration_ms: cur.duration_ms,
+        artwork_url: cur.artwork_url,
+    };
+    rooms_signal().update(|r| {
+        if let Some(room) = r.active_room.as_mut() {
+            room.playback.queue.push(track_ref.clone());
+        }
+    });
+    if !is_fixture_mode() {
+        live_engine::dispatch(EngineCommand::SuggestRoomTrack(track_ref));
+    }
+    set_status_banner(format!("Added \"{}\" to jam queue", cur.title));
+}
+
+pub fn remove_room_queue_track(index: usize) {
+    rooms_signal().update(|r| {
+        if let Some(room) = r.active_room.as_mut()
+            && index < room.playback.queue.len()
+        {
+            room.playback.queue.remove(index);
+        }
+    });
+    if !is_fixture_mode() {
+        live_engine::dispatch(EngineCommand::RemoveRoomTrack(index));
+    }
+    set_status_banner("Removed track from jam queue");
+}
+
+pub fn move_room_queue_track(from_index: usize, to_index: usize) {
+    rooms_signal().update(|r| {
+        if let Some(room) = r.active_room.as_mut()
+            && from_index < room.playback.queue.len()
+            && to_index < room.playback.queue.len()
+            && from_index != to_index
+        {
+            let item = room.playback.queue.remove(from_index);
+            room.playback.queue.insert(to_index, item);
+        }
+    });
+    if !is_fixture_mode() {
+        live_engine::dispatch(EngineCommand::MoveRoomTrack {
+            from_index,
+            to_index,
+        });
+    }
+}
+
+pub fn set_room_queue_permission(perm: QueuePermission) {
+    rooms_signal().update(|r| {
+        r.queue_permission = perm;
+        if let Some(room) = r.active_room.as_mut() {
+            room.queue_permission = perm;
+        }
+    });
+    if !is_fixture_mode() {
+        live_engine::dispatch(EngineCommand::SetRoomQueuePermission(perm));
+    }
+    set_status_banner(match perm {
+        QueuePermission::GuestsCanAdd => "Guests can now edit the jam queue",
+        QueuePermission::HostOnly => "Jam queue restricted to host only",
+    });
+}
+
+// ── Playlist Export / Import & Cross-Device Local Backup ─────────────────────
+
+pub fn export_queue_m3u() {
+    let tracks = player_snapshot().queue.items;
+    if tracks.is_empty() {
+        set_status_banner("Queue is empty — nothing to export");
+        return;
+    }
+    let m3u = resonance_core::playlist_io::export_m3u("Raag Queue", &tracks);
+    copy_text_to_clipboard("M3U playlist", &m3u);
+}
+
+pub fn export_queue_json() {
+    let tracks = player_snapshot().queue.items;
+    if tracks.is_empty() {
+        set_status_banner("Queue is empty — nothing to export");
+        return;
+    }
+    match resonance_core::playlist_io::export_json("Raag Queue", &tracks) {
+        Ok(json) => copy_text_to_clipboard("JSON playlist", &json),
+        Err(e) => set_status_banner(format!("Export failed: {e}")),
+    }
+}
+
+pub fn import_playlist_text(raw: &str) -> Result<usize, String> {
+    let (title, tracks) = resonance_core::playlist_io::import_auto(raw)?;
+    let count = tracks.len();
+    play_queue(tracks, 0);
+    set_status_banner(format!("Imported {count} tracks from \"{title}\""));
+    Ok(count)
+}
+
+pub fn export_local_backup_to_clipboard() {
+    let playback_snap = playback_signal().with(|p| p.clone());
+    let persisted = settings_signal().with(|s| s.to_persisted_settings(&playback_snap));
+    let pinned = pinned_collections();
+    match resonance_core::backup::export_backup_json(env!("CARGO_PKG_VERSION"), &persisted, &pinned)
+    {
+        Ok(json) => copy_text_to_clipboard("settings & pinned backup JSON", &json),
+        Err(e) => set_status_banner(format!("Backup export failed: {e}")),
+    }
+}
+
+pub fn import_local_backup_json(raw: &str) -> Result<usize, String> {
+    let backup = resonance_core::backup::import_backup_json(raw)?;
+    let mut loaded_theme = ThemeChoice::System;
+    let mut p = playback_signal().get_untracked();
+    settings_signal().update(|s| {
+        s.apply_persisted_settings(&backup.settings, &mut p);
+        loaded_theme = s.theme_choice;
+    });
+    playback_signal().set(p);
+    apply_nsh_appearance(loaded_theme);
+    persist_settings_now(true);
+    let pinned_count = backup.pinned_collections.len();
+    for col in backup.pinned_collections {
+        pin_collection(
+            col.id,
+            col.kind,
+            col.title,
+            col.subtitle,
+            col.artwork_url,
+            col.tracks,
+        );
+    }
+    set_status_banner(format!(
+        "Restored settings and {pinned_count} pinned collection(s)"
+    ));
+    Ok(pinned_count)
 }
 
 pub fn local_media_roots() -> Vec<LocalFolderRoot> {

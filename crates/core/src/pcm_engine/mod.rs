@@ -9,7 +9,9 @@ pub mod mixer;
 pub mod resampler;
 pub mod source;
 
-pub use decoder::{DecodedPcmTrack, PcmDecoder, WavDecoder};
+#[cfg(feature = "pcm-symphonia")]
+pub use decoder::SymphoniaDecoder;
+pub use decoder::{DecodedPcmTrack, PcmDecoder, UniversalPcmDecoder, WavDecoder};
 pub use engine::{PcmEngine, PcmEngineCommand, PcmEngineConfig};
 pub use mixer::{DualSlotMixer, MixerTransition};
 pub use resampler::{MAX_SLEW_RATIO, MIN_SLEW_RATIO, SlewResampler};

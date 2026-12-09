@@ -65,6 +65,20 @@ fn now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn effective_lyrics_pos_ms(pos_ms: u64, offset_ms: i32) -> u64 {
+    pos_ms.saturating_add_signed(i64::from(offset_ms))
+}
+
+fn format_offset_label(offset_ms: i32) -> String {
+    if offset_ms == 0 {
+        "0ms".to_owned()
+    } else if offset_ms > 0 {
+        format!("+{offset_ms}ms")
+    } else {
+        format!("\u{2212}{}ms", offset_ms.unsigned_abs())
+    }
+}
+
 pub fn lyrics_screen() -> impl IntoElement {
     let has_lyrics = move || store::current_lyrics().is_some_and(|doc| !doc.lines.is_empty());
     let list_ref = element_ref();
@@ -76,7 +90,10 @@ pub fn lyrics_screen() -> impl IntoElement {
     let last_line_eff = last_scrolled_line.clone();
     let last_prog_eff = last_prog_scroll_ms.clone();
     effect(move || {
-        let pos = store::player_snapshot().position_ms;
+        let pos = effective_lyrics_pos_ms(
+            store::player_snapshot().position_ms,
+            store::lyrics_offset_ms(),
+        );
         let active_idx = store::current_lyrics().and_then(|d| d.active_line_index(pos));
         let now = now_unix_ms();
         let mode =
@@ -127,7 +144,10 @@ pub fn lyrics_screen() -> impl IntoElement {
                                             .and_then(|d| d.lines.get(at.index()).cloned())
                                     });
                                     let is_active = move || {
-                                        let pos = store::player_snapshot().position_ms;
+                                        let pos = effective_lyrics_pos_ms(
+                                            store::player_snapshot().position_ms,
+                                            store::lyrics_offset_ms(),
+                                        );
                                         store::current_lyrics()
                                             .and_then(|d| d.active_line_index(pos))
                                             == Some(at.index())
@@ -150,7 +170,10 @@ pub fn lyrics_screen() -> impl IntoElement {
                                                 && l.end_ms > 0
                                             {
                                                 scroll_mode.set(LyricsScrollMode::AutoFollow);
-                                                store::seek_ms(l.start_ms);
+                                                let seek_target = l.start_ms.saturating_add_signed(
+                                                    -i64::from(store::lyrics_offset_ms()),
+                                                );
+                                                store::seek_ms(seek_target);
                                             }
                                         })
                                         .child(dynamic(move || {
@@ -171,7 +194,10 @@ pub fn lyrics_screen() -> impl IntoElement {
                                                 || settings
                                                     .lyrics_style
                                                     .eq_ignore_ascii_case("Center");
-                                            let pos = store::player_snapshot().position_ms;
+                                            let pos = effective_lyrics_pos_ms(
+                                                store::player_snapshot().position_ms,
+                                                settings.lyrics_offset_ms,
+                                            );
                                             let active_idx = store::current_lyrics()
                                                 .and_then(|d| d.active_line_index(pos));
                                             let active_now = active_idx == Some(at.index());
@@ -380,7 +406,10 @@ pub fn lyrics_screen() -> impl IntoElement {
                                 .test_id("lyrics-sync-pill")
                                 .on_press(move || {
                                     scroll_mode.set(LyricsScrollMode::AutoFollow);
-                                    let pos = store::player_snapshot().position_ms;
+                                    let pos = effective_lyrics_pos_ms(
+                                        store::player_snapshot().position_ms,
+                                        store::lyrics_offset_ms(),
+                                    );
                                     if let Some(idx) = store::current_lyrics()
                                         .and_then(|d| d.active_line_index(pos))
                                     {
@@ -507,14 +536,19 @@ fn lyrics_header(has_lyrics: impl Fn() -> bool + Copy + 'static) -> impl IntoEle
                 ),
         )
         .child(when(has_lyrics, || {
+            let translation_on = || store::settings_snapshot().lyrics_translation;
             view()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
                 .justify_between()
                 .gap_2()
                 .child(
                     text(move || {
-                        let pos = store::player_snapshot().position_ms;
+                        let pos = effective_lyrics_pos_ms(
+                            store::player_snapshot().position_ms,
+                            store::lyrics_offset_ms(),
+                        );
                         let line_info = store::current_lyrics()
                             .map(|d| {
                                 let total = d.lines.len();
@@ -537,9 +571,99 @@ fn lyrics_header(has_lyrics: impl Fn() -> bool + Copy + 'static) -> impl IntoEle
                 )
                 .child(
                     view()
+                        .flex_1()
+                        .min_w(px(0.0))
                         .flex_row()
+                        .flex_wrap()
                         .items_center()
+                        .justify_end()
                         .gap_2()
+                        .child(
+                            button()
+                                .test_id("lyrics-translation-toggle")
+                                .accessibility_label("Toggle lyrics translation")
+                                .selected(translation_on)
+                                .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                .px_3()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius_pill)
+                                .bg(move || {
+                                    if translation_on() {
+                                        theme().primary
+                                    } else {
+                                        pill_glass_surface()
+                                    }
+                                })
+                                .border_1()
+                                .border_color(glass_hairline)
+                                .hover(|s| s.opacity(0.9))
+                                .active(|s| s.opacity(0.8))
+                                .focus_visible(|s| {
+                                    s.outline(px(2.0)).outline_color(move || theme().ring)
+                                })
+                                .on_press(store::toggle_lyrics_translation)
+                                .child(
+                                    text(move || {
+                                        if translation_on() {
+                                            SharedString::from("Translate: On")
+                                        } else {
+                                            SharedString::from("Translate")
+                                        }
+                                    })
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || {
+                                        if translation_on() {
+                                            theme().primary_foreground
+                                        } else {
+                                            theme().foreground
+                                        }
+                                    }),
+                                ),
+                        )
+                        .child(
+                            text("Timing")
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().muted_foreground),
+                        )
+                        .child(secondary_button("\u{2212}100ms", || {
+                            store::adjust_lyrics_offset_ms(-100);
+                        }))
+                        .child(
+                            button()
+                                .test_id("lyrics-offset-reset")
+                                .accessibility_label("Reset lyrics timing offset")
+                                .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                                .px_3()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius_pill)
+                                .bg(pill_glass_surface)
+                                .border_1()
+                                .border_color(glass_hairline)
+                                .hover(|s| s.bg(pill_glass_hover))
+                                .active(|s| s.opacity(0.8))
+                                .focus_visible(|s| {
+                                    s.outline(px(2.0)).outline_color(move || theme().ring)
+                                })
+                                .on_press(store::reset_lyrics_offset_ms)
+                                .child(
+                                    text(move || {
+                                        SharedString::from(format_offset_label(
+                                            store::lyrics_offset_ms(),
+                                        ))
+                                    })
+                                    .text_xs()
+                                    .tabular_nums()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(move || theme().foreground),
+                                ),
+                        )
+                        .child(secondary_button("+100ms", || {
+                            store::adjust_lyrics_offset_ms(100);
+                        }))
                         .child(
                             text("Seek")
                                 .text_xs()

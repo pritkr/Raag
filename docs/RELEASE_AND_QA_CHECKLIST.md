@@ -6,9 +6,13 @@ Use this playbook to provision CI signing secrets, validate real YouTube Music t
 
 ## 1. GitHub Actions Secrets Provisioning
 
-Generate Ed25519 keys with the workspace tool (never commit private keys):
+Generate **two independent** Ed25519 keypairs with the workspace tool (never commit private keys and never reuse the remote-config key for binary release signing):
 
 ```sh
+# Keypair 1: Remote client_matrix.json + solver_manifest.json (probe.yml)
+cargo run --bin sign_config -- --keygen
+
+# Keypair 2: Release updater latest.json (release.yml)
 cargo run --bin sign_config -- --keygen
 ```
 
@@ -16,14 +20,19 @@ Configure the following repository secrets in **GitHub -> Settings -> Secrets an
 
 | Secret | Used By | Purpose |
 | :--- | :--- | :--- |
-| `RESONANCE_CONFIG_ED25519_PRIVKEY_HEX` | `probe.yml` | Signs `client_matrix.json` & `solver_manifest.json` published to `gh-pages` (`/config/v1/`). Pin the matching `PUBKEY_HEX` in `DEFAULT_CONFIG_ED25519_PUBKEY_HEX` (`crates/core/src/innertube/remote_config.rs`). |
-| `RESONANCE_UPDATER_ED25519_PRIVKEY_HEX` | `release.yml` | Signs `latest.json` -> `latest.json.sig` when `nsh update-manifest` key isn't used. |
+| `RESONANCE_CONFIG_ED25519_PRIVKEY_HEX` | `probe.yml` | Signs `client_matrix.json` & `solver_manifest.json` published to `gh-pages` (`/config/v1/`). Pin the matching `PUBKEY_HEX` via `RAAG_CONFIG_ED25519_PUBKEY_HEX` or `DEFAULT_CONFIG_ED25519_PUBKEY_HEX` (`crates/core/src/innertube/remote_config.rs`). |
+| `RESONANCE_UPDATER_ED25519_PRIVKEY_HEX` | `release.yml` | Signs `latest.json` -> `latest.json.sig` (independent from config key). Pin the matching `PUBKEY_HEX` via `RAAG_UPDATER_ED25519_PUBKEY_HEX` / `EMBEDDED_UPDATER_PUBKEY_HEX` (`crates/core/src/updater/manifest.rs`) and `nsh.json` `updater.publicKey`. |
 | `NSH_UPDATER_PRIVATE_KEY` | `release.yml` | Optional native `nsh update-manifest` signing key matching `nsh.json` `updater.publicKey`. |
 | `ANDROID_KEYSTORE_BASE64` | `release.yml` | Base64-encoded release `.jks`/`.keystore` (`base64 -w 0 release.keystore`). |
 | `ANDROID_KEY_ALIAS` | `release.yml` | Key alias inside the Android release keystore. |
 | `NSH_KEYSTORE_PASSWORD` | `release.yml` | Keystore password used by `nsh package` / `apksigner`. |
+| `APPLE_CERTIFICATE_BASE64` / `APPLE_CERTIFICATE_PASSWORD` / `APPLE_SIGNING_IDENTITY` | `release.yml` | Optional Developer ID Application `.p12` certificate for macOS universal signing (Gatekeeper). |
+| `APPLE_NOTARY_KEY_ID` / `APPLE_NOTARY_ISSUER_ID` / `APPLE_NOTARY_KEY_BASE64` | `release.yml` | Optional App Store Connect API `.p8` key for `xcrun notarytool` + `stapler`. |
+| `WINDOWS_CERT_BASE64` / `WINDOWS_CERT_PASSWORD` / `WINDOWS_TIMESTAMP_URL` | `release.yml` | Optional Authenticode `.pfx` certificate for `signtool` (SmartScreen). |
 
-Also enable **GitHub Pages** serving from the `gh-pages` branch so `https://pritkr.github.io/Raag/config/v1/client_matrix.json` and `.sig` are publicly reachable over HTTPS.
+Also:
+- Enable **GitHub Pages** serving from the `gh-pages` branch so `https://pritkr.github.io/Raag/config/v1/client_matrix.json` and `.sig` are publicly reachable over HTTPS.
+- Deploy the default public **Listen Together** relay from `deploy/room-relay/` (`fly launch --config deploy/room-relay/fly.toml --dockerfile deploy/room-relay/Dockerfile --copy-config`) and verify `GET /health` returns `200 OK`.
 
 ---
 

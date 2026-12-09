@@ -669,20 +669,21 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
             let res = env
                 .call_static_method(
                     cls,
-                    "mintBotGuardPoToken",
-                    "(Ljava/lang/String;)Ljava/lang/String;",
-                    &[jni::objects::JValue::Object(&j_ident)],
+                    jni::jni_str!("mintBotGuardPoToken"),
+                    jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+                    &[jni::JValue::Object(&j_ident)],
                 )
                 .map_err(|e| redact_secrets(&e.to_string()))?;
             let obj = res.l().map_err(|e| redact_secrets(&e.to_string()))?;
             if obj.is_null() {
                 return Ok(None);
             }
-            let jstr = jni::objects::JString::from(obj);
-            let rust_str: String = env
-                .get_string(&jstr)
-                .map_err(|e| redact_secrets(&e.to_string()))?
-                .into();
+            let jstr = env
+                .cast_local::<jni::objects::JString>(obj)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let rust_str = jstr
+                .try_to_string(env)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
             Ok(Some(rust_str))
         })
     }

@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to **Raag (Resonance)** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- **Desktop Native PCM + DSP Engine (`desktop-pcm`)**: Pure-Rust multi-codec decoding (`symphonia`: AAC/M4A, FLAC, MP3, Vorbis/OGG, WAV, MKV) wired to live OS audio output via `cpal` (CoreAudio, WASAPI, PipeWire/ALSA) with lock-free SPSC ring buffer rendering, sample-accurate gapless transitions, equal-power crossfade, 10-band parametric EQ, ReplayGain, loudness normalization, and silence skipping.
+- **Native iOS Host & FFI Bridge (`platform/ios/`)**: Swift/Obj-C host integrating `AVAudioSession` background audio, `MPRemoteCommandCenter` / `MPNowPlayingInfoCenter`, Keychain Services persistence, `DCAppAttestService` attestation hook, and optional CarPlay browsing.
+- **Native macOS AirPlay 2 Routing**: Objective-C / `AVRoutePickerView` bridge wired into `AirPlayTransport` on macOS.
+- **Desktop Command Palette (`Ctrl/Cmd+P` / `Ctrl/Cmd+Shift+P`)**: Keyboard-first searchable overlay for playback, navigation, queue, DSP, backup, and theme actions.
+- **Playlist Export & Import (M3U / JSON)**: Export active queues as `#EXTM3U` or Raag JSON v1 and import playlists directly into the queue.
+- **Lyrics Timing Offset & Quick Translation Toggle**: Live `−100 ms` / `+100 ms` / `Reset` timing sync adjustment and one-tap translation toggle directly on the Lyrics screen.
+- **Listen Together Collaborative Queue Editing**: Host toggle for guest queue editing plus synchronized add, reorder, and remove operations across the room relay.
+- **Cross-Device Local Backup & Restore**: Versioned JSON backup and restore of settings and pinned collections (excluding authentication secrets).
+- **Distribution & Code Signing**: Universal macOS (`arm64` + `x86_64`) builds, optional Apple Developer signing/notarization and Windows Authenticode signing in CI, plus package manifests under `packaging/` (F-Droid, Obtainium, Flatpak, AppImage, AUR, Homebrew Cask, Winget, Scoop).
+
+### Changed
+- **Native Shell 0.9.0**: Upgraded `nsh-core`, `nsh-base`, `nsh-engine`, and `nsh-testing` to the `=0.9.0` pin, migrated virtualized lists to the 0.9 `list()` API, adapted the PO-token provider signals/timeout variants, and refreshed release installers for the 0.9 CLI (`NSH_VERSION=v0.9.0`, `~/.nsh/bin`).
+
+### Fixed
+- Aligned Android auto-updater target slug (`android-arm64`) between `.github/workflows/release.yml` and `crates/core/src/updater/manifest.rs` (with backwards-compatible `android-arm64-v8a` alias matching).
+- Derived package versions dynamically from release tags / `Cargo.toml` across macOS `Info.plist`, iOS `Info.plist`, Windows Inno Setup, and Linux `DEBIAN/control`.
+- Fixed Linux `.deb` ALSA dependency (`libasound2t64 | libasound2`) for Debian 12 / Ubuntu 22.04 compatibility.
+- Separated the default remote-config Ed25519 verifying key from the release-updater Ed25519 verifying key.
+- Hardened `.github/workflows/probe.yml` to verify fetched `yt-dlp-ejs` bundles inside `rquickjs` before publishing and attach player-JS / client failure diagnostics to protocol-drift issues.
+
+## [0.1.0-beta.1] - 2026-12-09
+
+### Added
+- Pure Rust YouTube Music client (`dev.resonance.ytmusic`) built on Native Shell (`NSH 0.7.0`) for Desktop and Android API 26+.
+- Centralized InnerTube client matrix (`WEB_REMIX`, `VISIONOS`, `ANDROID_VR`, `TV_SAMSUNG`) with QuickJS-NG (`rquickjs`) EJS `n`-param / signature solver and zero-setup BotGuard PO-token minting.
+- In-process loopback HTTP streaming proxy (`127.0.0.1`), 3-tier atomic cache (chunk cache, SQLite WAL metadata SWR, artwork LRU), and durable Offline Vault with `lofty` metadata/lyrics tagging.
+- Local Media Library scanner with Android SAF support, synced karaoke lyrics cascade (YTM -> LRCLIB -> Better Lyrics), SponsorBlock `music_offtopic` auto-skip, Listen Together rooms, LAN Casting (Chromecast / DLNA), and signed Ed25519 auto-updater.
+- Android Media3 background service, Android Auto browsing, AndroidKeyStore credential storage, WebView sign-in, and `ResonanceDspAudioProcessor`.

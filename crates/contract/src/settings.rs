@@ -109,6 +109,9 @@ pub struct SettingsV1 {
     pub lyrics_text_size_pct: u16,
     pub lyrics_line_weight: String,
     pub lyrics_blur_inactive: bool,
+    pub lyrics_offset_ms: i32,
+    pub stream_deck_enabled: bool,
+    pub discord_rpc_enabled: bool,
 }
 
 impl Default for SettingsV1 {
@@ -146,6 +149,9 @@ impl Default for SettingsV1 {
             lyrics_text_size_pct: 100,
             lyrics_line_weight: "Semibold".into(),
             lyrics_blur_inactive: true,
+            lyrics_offset_ms: 0,
+            stream_deck_enabled: false,
+            discord_rpc_enabled: false,
         }
     }
 }

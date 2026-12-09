@@ -5,7 +5,7 @@ Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resona
 ## Workspace & Nested Docs
 - `crates/` ([crates/AGENTS.md](crates/AGENTS.md)) — Workspace crates: `contract` (frozen traits/domain/state), `core` (InnerTube/hybrid providers, EJS solver, PO-token chain, 3-tier cache, Proxy v2, PCM/DSP engine, offline vault, local media, Listen Together rooms, LAN casting, updater, integrations), and `room-relay` (zero-DB Listen Together relay binary).
 - `src/` ([src/AGENTS.md](src/AGENTS.md)) — Pure Rust NSH UI (`lib.rs`, `store/`, `live_engine/`, `ui/`, `screens/`, `updater/`), Rust binaries (`main.rs`, `bin/client_probe.rs`, `bin/nsh_preview.rs`, `bin/sign_config.rs`), and thin web preview bridge (`src/App.tsx`, `src/previewState.ts`, `server.ts`).
-- `platform/` ([platform/android/AGENTS.md](platform/android/AGENTS.md)) — `mod.rs` (platform factories/clipboard), `nsh_audio.rs` (`nsh/audio` driver), `pcm_backend.rs` (lock-free RT PCM callback), `desktop.rs` (OS keyring + `souvlaki` MPRIS/SMTC), `android.rs` (JNI bridge), and `platform/android/` (Media3/Android Auto/Keystore/WebView/BotGuard/DSP/SAF Kotlin host).
+- `platform/` ([platform/android/AGENTS.md](platform/android/AGENTS.md)) — `mod.rs` (platform factories/clipboard), `nsh_audio.rs` (`nsh/audio` driver), `pcm_backend.rs` (lock-free RT PCM + `cpal` output), `desktop.rs` (OS keyring + `souvlaki` MPRIS/SMTC), `desktop_potoken.rs` (desktop WebView BotGuard), `android.rs` (JNI bridge), `ios.rs` + `platform/ios/` (Swift/Obj-C host: AVAudioSession, Now Playing, Keychain, App Attest, CarPlay), and `platform/android/` (Media3/Android Auto/Keystore/WebView/BotGuard/DSP/SAF Kotlin host).
 - `tests/` ([tests/AGENTS.md](tests/AGENTS.md)) — Offline integration, headless NSH UI, audio/DSP, proxy fault, JNI contract, remediation, and architecture gate suites (plus `src/previewState.test.ts`).
 - Config & CI: `config/client_matrix.json`, `assets/ejs/solver_manifest.json`, `scripts/shrink-android-apk.py`, `.github/workflows/{ci,probe,release}.yml`.
 - `.nsh/`, `target/`, `_refs/` — Generated/ignored. **Never** edit `.nsh/rust/`. `_refs/` is study-only.
@@ -22,5 +22,5 @@ Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resona
 - Test: `cargo test --workspace` | `nsh test` | `bun run lint` | `bun test src/previewState.test.ts`
 - Smoke / Tools: `cargo run --bin resonance -- --self-check` | `--fixture` | `cargo run --bin client_probe` | `cargo run --bin sign_config -- --help` | `cargo run -p resonance-room-relay`
 - Build / Preview: `nsh build` | `nsh run` | `cargo build --bin nsh_preview && bun run dev`
-- Cargo features: default `provider-ytmapi`, `provider-rustypipe`, `lan-casting`; optional `desktop-native` (`desktop-keyring` + `desktop-mpris`).
+- Cargo features: default `provider-ytmapi`, `provider-rustypipe`, `lan-casting`, `desktop-native` (`desktop-keyring` + `desktop-mpris` + `desktop-pcm` for native `cpal`/`symphonia` playback).
 - Official NSH skills (`.agents/skills/`): `nsh`, `nsh-design-guides`.

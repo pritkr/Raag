@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.resonance.ytmusic</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Raag</name>
+  <summary>Pure-Rust YouTube Music client with offline downloads and DSP</summary>
+  <description>
+    <p>
+      Raag (Resonance) is a native, pure-Rust YouTube Music client featuring a lock-free
+      PCM/DSP audio pipeline (gapless playback, crossfade, ReplayGain, silence skip, 10-band EQ),
+      synced lyrics, offline vault downloads, local media folders, LAN casting, and Listen Together rooms.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.resonance.ytmusic.desktop</launchable>
+  <url type="homepage">https://github.com/resonance-ytmusic/resonance</url>
+  <url type="bugtracker">https://github.com/resonance-ytmusic/resonance/issues</url>
+  <developer id="dev.resonance">
+    <name>Resonance Contributors</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0~beta.1" date="2026-12-09">
+      <description>
+        <p>Initial public beta release across Desktop, Android, and iOS.</p>
+      </description>
+    </release>
+  </releases>
+</component>

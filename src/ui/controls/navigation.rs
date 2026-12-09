@@ -232,6 +232,13 @@ const SEARCH_SHORTCUT_LEGEND: &str = if cfg!(target_os = "macos") {
     "Ctrl+K / /"
 };
 
+/// Platform-appropriate command palette shortcut legend (`⌘P` on macOS, `Ctrl+P` on Linux/other desktops).
+const COMMAND_PALETTE_SHORTCUT_LEGEND: &str = if cfg!(target_os = "macos") {
+    "⌘P / ⇧⌘P"
+} else {
+    "Ctrl+P / Ctrl+Shift+P"
+};
+
 /// Single source of truth for in-app keyboard shortcut documentation (Popover & Settings),
 /// matching every binding handled by [`dispatch_global_shortcut`].
 pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
@@ -256,6 +263,7 @@ pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: "Navigation",
         items: &[
+            (COMMAND_PALETTE_SHORTCUT_LEGEND, "Command palette"),
             (SEARCH_SHORTCUT_LEGEND, "Focus search"),
             ("Esc", "Close active overlay"),
         ],
@@ -264,12 +272,14 @@ pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
 
 /// Returns `true` if `key` is a recognized global shortcut and is allowed under `input_focused`.
 pub fn is_shortcut_allowed(key: &str, input_focused: bool) -> bool {
-    if input_focused && !matches!(key, "mod+k" | "escape") {
+    if input_focused && !matches!(key, "mod+k" | "mod+p" | "mod+shift+p" | "escape") {
         return false;
     }
     matches!(
         key,
         "mod+k"
+            | "mod+p"
+            | "mod+shift+p"
             | "escape"
             | "space"
             | "left"
@@ -290,14 +300,23 @@ pub fn is_shortcut_allowed(key: &str, input_focused: bool) -> bool {
 
 /// Pure, testable global keyboard shortcut dispatcher.
 /// Single-letter and arrow shortcuts are suppressed when `input_focused == true`;
-/// modifier shortcuts (`mod+k`, `escape`) always execute.
+/// modifier shortcuts (`mod+k`, `mod+p`, `mod+shift+p`, `escape`) always execute.
 pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
     match key {
         "mod+k" => {
             store::set_tab(AppTab::Search);
             true
         }
+        "mod+p" | "mod+shift+p" => {
+            store::toggle_command_palette();
+            true
+        }
         "escape" => {
+            if store::command_palette_open() {
+                set_text_input_focused(false);
+                store::close_command_palette();
+                return true;
+            }
             if store::add_to_playlist_track().is_some() {
                 store::close_add_to_playlist_sheet();
                 return true;
@@ -434,6 +453,14 @@ pub fn register_global_shortcuts() {
     on_key("mod+k", |_| {
         mark_keyboard_interaction();
         dispatch_global_shortcut("mod+k", is_text_input_focused());
+    });
+    on_key("mod+p", |_| {
+        mark_keyboard_interaction();
+        dispatch_global_shortcut("mod+p", is_text_input_focused());
+    });
+    on_key("mod+shift+p", |_| {
+        mark_keyboard_interaction();
+        dispatch_global_shortcut("mod+shift+p", is_text_input_focused());
     });
     on_key("escape", |_| {
         mark_keyboard_interaction();

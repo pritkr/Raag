@@ -25,11 +25,11 @@ use crate::screens::{
 use crate::store::{self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist};
 use crate::ui::controls::{
     GLOBAL_SHORTCUT_GROUPS, active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop,
-    artwork_box, back_button, cast_picker_sheet, confirm_destructive, desktop_player_bar,
-    last_interaction_was_keyboard, live_equalizer_indicator, mark_pointer_interaction,
-    mini_player_bar, modal_sheet_backdrop, search_shortcut_badge, setting_switch,
-    sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet, ui_palette_fade_ms,
-    ui_press_ms, ui_press_scale, volume_slider,
+    artwork_box, back_button, cast_picker_sheet, command_palette_sheet, confirm_destructive,
+    desktop_player_bar, last_interaction_was_keyboard, live_equalizer_indicator,
+    mark_pointer_interaction, mini_player_bar, modal_sheet_backdrop, search_shortcut_badge,
+    setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet,
+    ui_palette_fade_ms, ui_press_ms, ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
 use crate::ui::tokens::{
@@ -426,6 +426,10 @@ fn wired_listen_together_screen() -> impl IntoElement {
             on_copy_invite: Arc::new(|code| {
                 store::copy_text_to_clipboard("room code", &code);
             }),
+            on_suggest_current_track: Arc::new(store::suggest_current_track_to_room),
+            on_remove_queue_track: Arc::new(store::remove_room_queue_track),
+            on_move_queue_track: Arc::new(store::move_room_queue_track),
+            on_set_queue_permission: Arc::new(store::set_room_queue_permission),
         },
     )
 }
@@ -2383,7 +2387,8 @@ fn desktop_volume_popover() -> impl IntoElement {
 }
 
 fn any_modal_open() -> bool {
-    store::active_track_sheet().is_some()
+    store::command_palette_open()
+        || store::active_track_sheet().is_some()
         || store::add_to_playlist_track().is_some()
         || store::is_sleep_timer_sheet_open()
         || store::is_speed_sheet_open()
@@ -2461,6 +2466,7 @@ pub fn app_shell() -> impl IntoElement {
         .child(add_to_playlist_sheet())
         .child(sleep_timer_sheet())
         .child(speed_sheet())
+        .child(command_palette_sheet())
         .child(auth_sign_in_sheet(
             store::synced_signal(store::auth_sheet_open),
             store::synced_signal(|| store::settings_snapshot().tv_oauth_user_code),

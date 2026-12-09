@@ -39,6 +39,8 @@ pub enum PcmEngineCommand {
 }
 
 pub struct PcmEngine {
+    device_sample_rate: u32,
+    channels: usize,
     mixer: DualSlotMixer,
     stretcher: WsolaTimeStretcher,
     dsp: DspPipeline,
@@ -50,18 +52,34 @@ impl PcmEngine {
     pub fn new(config: PcmEngineConfig, dsp_config: &DspConfig) -> (Self, SpscConsumer<f32>) {
         let (producer, consumer) =
             SpscRingBuffer::with_capacity::<f32>(config.ring_capacity_samples);
+        let device_sample_rate = config.device_sample_rate.max(8_000);
+        let channels = config.channels.max(1);
         let engine = Self {
-            mixer: DualSlotMixer::new(config.sample_rate, config.channels, dsp_config.crossfade_ms),
-            stretcher: WsolaTimeStretcher::new(config.sample_rate, config.channels),
-            dsp: DspPipeline::new(config.sample_rate, config.channels, dsp_config),
-            resampler: SlewResampler::new(
-                config.sample_rate,
-                config.device_sample_rate,
-                config.channels,
-            ),
+            device_sample_rate,
+            channels,
+            mixer: DualSlotMixer::new(config.sample_rate, channels, dsp_config.crossfade_ms),
+            stretcher: WsolaTimeStretcher::new(config.sample_rate, channels),
+            dsp: DspPipeline::new(config.sample_rate, channels, dsp_config),
+            resampler: SlewResampler::new(config.sample_rate, device_sample_rate, channels),
             producer,
         };
         (engine, consumer)
+    }
+
+    pub fn device_sample_rate(&self) -> u32 {
+        self.device_sample_rate
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    pub fn free_slots(&self) -> usize {
+        self.producer.free_slots()
+    }
+
+    pub fn set_source_sample_rate(&mut self, in_rate: u32) {
+        self.resampler.set_rates(in_rate, self.device_sample_rate);
     }
 
     pub fn apply_command(&mut self, cmd: PcmEngineCommand) {

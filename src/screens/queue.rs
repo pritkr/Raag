@@ -4,22 +4,22 @@
 //! Move Up / Move Down / Remove actions using crisp SVG icons (zero backdrop blur in rows).
 //! Uses semantic design tokens from `theme.json` and `crate::ui::tokens`.
 
-use nsh_base::{button, theme};
+use nsh_base::{button, input, theme};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use resonance_contract::{RepeatMode, format_duration_ms};
 
 use crate::store::{self, AppTab};
 use crate::ui::controls::{
-    artwork_box, confirm_destructive, live_equalizer_indicator, secondary_button, setting_switch,
-    status_card,
+    artwork_box, confirm_destructive, live_equalizer_indicator, secondary_button,
+    set_text_input_focused, setting_switch, status_card,
 };
 use crate::ui::icons::{IconKind, icon, reactive_icon};
 use crate::ui::text_format::pluralize;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, color_on_cover, color_player_accent, cover_gradient_pair,
-    eyebrow_label, frosted_bar_surface, frosted_card_surface, glass_hairline, is_narrow_viewport,
-    pill_glass_hover, pill_glass_surface, radius_card,
+    eyebrow_label, frosted_bar_surface, frosted_card_surface, glass_hairline, is_desktop_layout,
+    is_narrow_viewport, pill_glass_hover, pill_glass_surface, radius_card,
 };
 
 pub fn queue_screen() -> impl IntoElement {
@@ -221,6 +221,8 @@ pub fn queue_screen() -> impl IntoElement {
 
 fn queue_header() -> impl IntoElement {
     let is_shuffle = move || store::player_snapshot().queue.shuffle;
+    let import_open = signal(false);
+    let import_draft = signal(String::new());
 
     view()
         .p_3p5()
@@ -236,9 +238,10 @@ fn queue_header() -> impl IntoElement {
         .border_color(glass_hairline)
         .child(
             view()
-                .flex_row()
-                .items_center()
-                .justify_between()
+                .style_when(is_desktop_layout, |s| {
+                    s.flex_row().items_center().justify_between()
+                })
+                .style_when(|| !is_desktop_layout(), |s| s.flex_col().items_stretch())
                 .gap_2()
                 .child(
                     view()
@@ -272,10 +275,16 @@ fn queue_header() -> impl IntoElement {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
+                        .style_when(|| !is_desktop_layout(), |s| s.w_full())
                         .child(secondary_button(
                             "Save Queue",
                             store::save_queue_as_playlist,
                         ))
+                        .child(secondary_button("Export M3U", store::export_queue_m3u))
+                        .child(secondary_button("Export JSON", store::export_queue_json))
+                        .child(secondary_button("Import", move || {
+                            import_open.set(!import_open.get_untracked());
+                        }))
                         .child(secondary_button("Clear Up Next", || {
                             confirm_destructive(
                                 "Clear upcoming tracks?",
@@ -286,6 +295,67 @@ fn queue_header() -> impl IntoElement {
                         })),
                 ),
         )
+        .child(when(
+            move || import_open.get(),
+            move || {
+                view()
+                    .p_3()
+                    .gap_2()
+                    .rounded(radius_card)
+                    .bg(pill_glass_surface)
+                    .border_1()
+                    .border_color(glass_hairline)
+                    .child(
+                        text("Paste M3U playlist or Raag JSON below to load tracks into your queue.")
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(
+                        input()
+                            .test_id("queue-playlist-import-input")
+                            .value(move || import_draft.get())
+                            .on_change(move |v: &str| import_draft.set(v.to_owned()))
+                            .on_focus(|| set_text_input_focused(true))
+                            .on_blur(|| set_text_input_focused(false))
+                            .placeholder("#EXTM3U or PlaylistExportV1 JSON...")
+                            .placeholder_color(|| color(theme().muted_foreground))
+                            .caret_color(|| color(theme().primary))
+                            .w_full()
+                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                            .px_3()
+                            .text_xs()
+                            .text_color(move || theme().foreground)
+                            .bg(move || theme().card)
+                            .rounded(move || theme().radius)
+                            .border_1()
+                            .border_color(move || theme().input)
+                            .focus(|s| s.border_color(move || theme().ring)),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(secondary_button("Load into Queue", move || {
+                                let raw = import_draft.get_untracked();
+                                match store::import_playlist_text(&raw) {
+                                    Ok(_) => {
+                                        import_draft.set(String::new());
+                                        import_open.set(false);
+                                    }
+                                    Err(msg) => {
+                                        store::set_status_banner(format!("Import failed: {msg}"));
+                                    }
+                                }
+                            }))
+                            .child(secondary_button("Cancel", move || {
+                                import_draft.set(String::new());
+                                import_open.set(false);
+                            })),
+                    )
+            },
+        ))
         .child(
             view()
                 .flex_row()

@@ -10,7 +10,9 @@
 pub mod android;
 pub mod desktop;
 pub mod desktop_potoken;
+pub mod ios;
 pub mod nsh_audio;
+pub mod pcm_backend;
 
 use resonance_contract::{
     AudioBackend, AuthBackendStatus, AuthSession, AuthStore, PoTokenProvider,
@@ -26,7 +28,11 @@ pub fn create_platform_audio_backend() -> Arc<dyn AudioBackend> {
     {
         Arc::new(android::AndroidMediaBridge::new())
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        Arc::new(ios::IosMediaBridge::new())
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         Arc::new(nsh_audio::NshAudioBackend::new())
     }
@@ -34,13 +40,18 @@ pub fn create_platform_audio_backend() -> Arc<dyn AudioBackend> {
 
 /// Creates the zero-setup platform `PoTokenProvider` when available on the target OS:
 /// - Android: `AndroidBotGuardPoTokenProvider` (ephemeral WebView via `ResonanceNativeBridge`)
+/// - iOS: `IosAppAttestPoTokenProvider` (`DCAppAttestService` / iOSGuard)
 /// - Desktop: `None` (uses `create_platform_webview_botguard_runner` inside `EmbeddedWebViewAttestationProvider`)
 pub fn create_platform_po_token_provider() -> Option<Arc<dyn PoTokenProvider>> {
     #[cfg(target_os = "android")]
     {
         Some(Arc::new(android::AndroidBotGuardPoTokenProvider::new()))
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
+    {
+        Some(Arc::new(ios::IosAppAttestPoTokenProvider::new()))
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         None
     }
@@ -49,15 +60,15 @@ pub fn create_platform_po_token_provider() -> Option<Arc<dyn PoTokenProvider>> {
 /// Creates the zero-setup ephemeral hidden WebView BotGuard runner for Desktop platforms
 /// (`WKWebView` / `WebView2` / `WebKitGTK` via NSH `web_view_html`).
 ///
-/// Returns `None` on Android where `AndroidBotGuardPoTokenProvider` handles WebView attestation via JNI.
+/// Returns `None` on Android/iOS where native attestation bridges handle PO-token minting.
 pub fn create_platform_webview_botguard_runner() -> Option<Arc<dyn WebViewBotguardRunner>> {
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         Some(Arc::new(
             desktop_potoken::DesktopWebViewBotguardRunner::new(),
         ))
     }
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         None
     }
@@ -66,6 +77,7 @@ pub fn create_platform_webview_botguard_runner() -> Option<Arc<dyn WebViewBotgua
 /// Creates the appropriate platform `AuthStore` for the compiled target:
 /// - Desktop with `desktop-keyring`: `DesktopAuthStore` (OS Keychain / SecretService + `0o600` fallback)
 /// - Android: `AndroidKeystoreAuthStore` (`AndroidKeyStore` AES-256-GCM + `0o600` fallback)
+/// - iOS: `IosKeychainAuthStore` (iOS Keychain Services + `0o600` fallback)
 /// - Headless fallback: `FileAuthStore` (`0o600` atomic file store)
 pub fn create_platform_auth_store(data_dir: &Path) -> Arc<dyn AuthStore> {
     #[cfg(target_os = "android")]
@@ -74,8 +86,13 @@ pub fn create_platform_auth_store(data_dir: &Path) -> Arc<dyn AuthStore> {
             data_dir,
         ))
     }
+    #[cfg(target_os = "ios")]
+    {
+        Arc::new(ios::IosKeychainAuthStore::new(data_dir))
+    }
     #[cfg(all(
         not(target_os = "android"),
+        not(target_os = "ios"),
         feature = "desktop-keyring",
         any(target_os = "linux", target_os = "macos", target_os = "windows")
     ))]
@@ -84,8 +101,10 @@ pub fn create_platform_auth_store(data_dir: &Path) -> Arc<dyn AuthStore> {
     }
     #[cfg(not(any(
         target_os = "android",
+        target_os = "ios",
         all(
             not(target_os = "android"),
+            not(target_os = "ios"),
             feature = "desktop-keyring",
             any(target_os = "linux", target_os = "macos", target_os = "windows")
         )
@@ -102,8 +121,13 @@ pub fn platform_auth_status(session: Option<&AuthSession>) -> AuthBackendStatus 
         {
             android::active_android_backend_kind()
         }
+        #[cfg(target_os = "ios")]
+        {
+            ios::IosKeychainAuthStore::active_backend_kind()
+        }
         #[cfg(all(
             not(target_os = "android"),
+            not(target_os = "ios"),
             feature = "desktop-keyring",
             any(target_os = "linux", target_os = "macos", target_os = "windows")
         ))]
@@ -112,8 +136,10 @@ pub fn platform_auth_status(session: Option<&AuthSession>) -> AuthBackendStatus 
         }
         #[cfg(not(any(
             target_os = "android",
+            target_os = "ios",
             all(
                 not(target_os = "android"),
+                not(target_os = "ios"),
                 feature = "desktop-keyring",
                 any(target_os = "linux", target_os = "macos", target_os = "windows")
             )
@@ -144,6 +170,10 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     {
         return android::copy_to_android_clipboard(text);
     }
+    #[cfg(target_os = "ios")]
+    {
+        return ios::copy_to_ios_pasteboard(text);
+    }
     #[cfg(target_os = "macos")]
     {
         pipe_to_clipboard_cmd("pbcopy", &[], text)
@@ -154,6 +184,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     }
     #[cfg(all(
         not(target_os = "android"),
+        not(target_os = "ios"),
         not(target_os = "macos"),
         not(target_os = "windows")
     ))]
@@ -171,7 +202,7 @@ pub fn copy_to_clipboard(text: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn pipe_to_clipboard_cmd(bin: &str, args: &[&str], text: &str) -> Result<(), String> {
     use std::io::Write;
     use std::process::{Command, Stdio};

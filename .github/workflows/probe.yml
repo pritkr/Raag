@@ -28,6 +28,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Fetch previous published client_matrix.json for drift diff
+        run: |
+          mkdir -p target/dist
+          git fetch origin gh-pages || true
+          if git show origin/gh-pages:config/v1/client_matrix.json > target/dist/prev_client_matrix.json 2>/dev/null; then
+            echo "Loaded previous published client_matrix.json"
+          else
+            cp config/client_matrix.json target/dist/prev_client_matrix.json
+          fi
+
       - name: Run client_probe with safety canary gate
         id: live_probe
         continue-on-error: true
@@ -35,6 +45,7 @@ jobs:
           mkdir -p target/dist
           cargo run --release --bin client_probe -- \
             --verify-canary \
+            --report-md target/dist/probe_report.md \
             --output target/dist/client_matrix.json
           cp assets/ejs/solver_manifest.json target/dist/solver_manifest.json
 
@@ -60,28 +71,48 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Populate real SHA-256 for upstream EJS solver bundle
+      - name: Fetch & validate real upstream yt-dlp-ejs bundle in QuickJS-NG
+        id: ejs_bundle
         if: steps.live_probe.outcome == 'success'
+        continue-on-error: true
         run: |
           python3 - <<'PY'
-          import hashlib, json, urllib.request
+          import json, urllib.request
           manifest_path = "target/dist/solver_manifest.json"
           with open(manifest_path, "r", encoding="utf-8") as f:
               manifest = json.load(f)
           url = manifest.get("updatable_remote_url", "")
-          if url.startswith("https://"):
-              req = urllib.request.Request(url, headers={"User-Agent": "Raag-Probe/1.0"})
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  data = resp.read(4 * 1024 * 1024 + 1)
-              if 0 < len(data) <= 4 * 1024 * 1024:
-                  manifest["sha256_hex"] = hashlib.sha256(data).hexdigest()
-                  with open(manifest_path, "w", encoding="utf-8") as f:
-                      json.dump(manifest, f, indent=2)
-                      f.write("\n")
-                  print(f"Pinned EJS bundle sha256_hex={manifest['sha256_hex']} ({len(data)} bytes)")
-              else:
-                  raise SystemExit(f"Unexpected EJS bundle size: {len(data)} bytes")
+          if not url.startswith("https://"):
+              raise SystemExit("solver_manifest.json missing https updatable_remote_url")
+          req = urllib.request.Request(url, headers={"User-Agent": "Raag-Probe/1.0"})
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              data = resp.read(4 * 1024 * 1024 + 1)
+          if not (0 < len(data) <= 4 * 1024 * 1024):
+              raise SystemExit(f"Unexpected EJS bundle size: {len(data)} bytes")
+          with open("target/dist/yt.solver.lib.min.js", "wb") as out:
+              out.write(data)
+          print(f"Downloaded candidate yt-dlp-ejs bundle ({len(data)} bytes)")
           PY
+          cargo run --release --bin client_probe -- \
+            --test-ejs-bundle target/dist/yt.solver.lib.min.js
+          python3 - <<'PY'
+          import hashlib, json
+          manifest_path = "target/dist/solver_manifest.json"
+          with open("target/dist/yt.solver.lib.min.js", "rb") as f:
+              digest = hashlib.sha256(f.read()).hexdigest()
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = json.load(f)
+          manifest["sha256_hex"] = digest
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+          print(f"Verified & pinned EJS bundle sha256_hex={digest}")
+          PY
+
+      - name: Compute matrix drift diff
+        run: |
+          diff -u target/dist/prev_client_matrix.json target/dist/client_matrix.json \
+            > target/dist/matrix.diff || true
 
       - name: Sign config artifacts with Ed25519
         if: steps.signing.outputs.present == 'true'
@@ -103,7 +134,7 @@ jobs:
           retention-days: 14
 
       - name: Publish atomically to gh-pages (/config/v1/)
-        if: steps.live_probe.outcome == 'success' && steps.signing.outputs.present == 'true'
+        if: steps.live_probe.outcome == 'success' && steps.ejs_bundle.outcome == 'success' && steps.signing.outputs.present == 'true'
         run: |
           git config user.name "resonance-probe-bot"
           git config user.email "bot@resonance.invalid"
@@ -126,11 +157,36 @@ jobs:
           git commit -m "chore(config): publish signed matrix $STAMP" || true
           git push origin gh-pages
 
-      - name: Open protocol-drift issue on canary regression
-        if: steps.live_probe.outcome != 'success'
+      - name: Open or update protocol-drift issue on canary or EJS regression
+        if: steps.live_probe.outcome != 'success' || steps.ejs_bundle.outcome != 'success'
         uses: actions/github-script@v7
         with:
           script: |
+            const fs = require('fs');
+            const readClip = (p, max) => {
+              try {
+                const raw = fs.readFileSync(p, 'utf8').trim();
+                return raw.length > max ? raw.slice(0, max) + '\n... (truncated)' : raw;
+              } catch (_) {
+                return '';
+              }
+            };
+            const report = readClip('target/dist/probe_report.md', 6000) || '_No Markdown report generated._';
+            const diff = readClip('target/dist/matrix.diff', 3000);
+            const liveOutcome = '${{ steps.live_probe.outcome }}';
+            const ejsOutcome = '${{ steps.ejs_bundle.outcome }}';
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = [
+              `Scheduled protocol probe detected a regression ([workflow run ${context.runId}](${runUrl})).`,
+              `Previous \`last_known_good.json\` remains active on \`gh-pages\`.`,
+              '',
+              `- **Live Client Probe:** \`${liveOutcome}\``,
+              `- **Upstream EJS Bundle Test (rquickjs):** \`${ejsOutcome}\``,
+              '',
+              report,
+              diff ? `\n<details><summary>Client Matrix Diff</summary>\n\n\`\`\`diff\n${diff}\n\`\`\`\n</details>` : '',
+            ].join('\n');
+
             const title = 'Protocol drift detected by scheduled client_probe';
             const { data: issues } = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
@@ -144,6 +200,13 @@ jobs:
                 repo: context.repo.repo,
                 title,
                 labels: ['protocol-drift'],
-                body: `Scheduled \`client_probe --verify-canary\` failed on run ${context.runId}. Previous \`last_known_good.json\` remains active.`,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issues[0].number,
+                body,
               });
             }

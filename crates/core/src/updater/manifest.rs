@@ -157,6 +157,10 @@ pub fn current_platform_target() -> &'static str {
     {
         "android-arm64"
     }
+    #[cfg(all(target_os = "ios", target_arch = "aarch64"))]
+    {
+        "ios-arm64"
+    }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "linux", target_arch = "aarch64"),
@@ -164,6 +168,7 @@ pub fn current_platform_target() -> &'static str {
         all(target_os = "macos", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "x86_64"),
         all(target_os = "android", target_arch = "aarch64"),
+        all(target_os = "ios", target_arch = "aarch64"),
     )))]
     {
         "unknown"
@@ -261,7 +266,17 @@ pub fn select_update_for_target(
     if !is_newer_version(current_version, &manifest.version) {
         return None;
     }
-    let artifact = manifest.artifacts.iter().find(|a| a.target == target)?;
+    let artifact = manifest
+        .artifacts
+        .iter()
+        .find(|a| a.target == target)
+        .or_else(|| {
+            manifest.artifacts.iter().find(|a| match target {
+                "android-arm64" => a.target == "android-arm64-v8a",
+                "macos-aarch64" | "macos-x86_64" => a.target == "macos-universal",
+                _ => false,
+            })
+        })?;
     Some(UpdateInfo {
         version: manifest.version.clone(),
         release_notes: manifest.notes_markdown.clone(),

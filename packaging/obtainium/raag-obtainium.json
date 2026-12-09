@@ -1,0 +1,8 @@
+{
+  "id": "dev.resonance.ytmusic",
+  "url": "https://github.com/resonance-ytmusic/resonance",
+  "author": "resonance-ytmusic",
+  "name": "Raag",
+  "preferredApkIndex": 0,
+  "additionalSettings": "{\"includePrereleases\":true,\"apkFilterRegEx\":\"Raag-.*-android-arm64-v8a\\\\.apk$\",\"versionExtractionRegEx\":\"^v(.+)$\",\"matchGroupToUse\":\"1\",\"refreshBeforeDownload\":true}"
+}

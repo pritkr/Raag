@@ -1373,7 +1373,104 @@ fn general_section() -> impl IntoElement {
                         ),
                 ),
         )
+        .child(backup_restore_card())
         .child(cache_card())
+}
+
+fn backup_restore_card() -> impl IntoElement {
+    let restore_open = signal(false);
+    let restore_draft = signal(String::new());
+
+    glass_card()
+        .child(
+            text("Local Backup & Restore")
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || theme().foreground),
+        )
+        .child(
+            text("Export settings and pinned collections as SHA-256 verified JSON to move across devices. Account cookies and auth tokens are never included.")
+                .max_w(px(PROSE_MAX_WIDTH))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(secondary_button(
+                    "Export Backup JSON",
+                    store::export_local_backup_to_clipboard,
+                ))
+                .child(secondary_button("Restore Backup", move || {
+                    restore_open.set(!restore_open.get_untracked());
+                })),
+        )
+        .child(when(
+            move || restore_open.get(),
+            move || {
+                view()
+                    .p_3()
+                    .gap_2()
+                    .rounded(radius_card)
+                    .bg(pill_glass_surface)
+                    .border_1()
+                    .border_color(glass_hairline)
+                    .child(
+                        text("Paste a Raag LocalBackupV1 JSON bundle to verify its SHA-256 digest and restore preferences and pinned collections.")
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+                    .child(
+                        input()
+                            .test_id("settings-backup-restore-input")
+                            .value(move || restore_draft.get())
+                            .on_change(move |v: &str| restore_draft.set(v.to_owned()))
+                            .on_focus(|| set_text_input_focused(true))
+                            .on_blur(|| set_text_input_focused(false))
+                            .placeholder("{\"schema_version\": 1, ...}")
+                            .placeholder_color(|| color(theme().muted_foreground))
+                            .caret_color(|| color(theme().primary))
+                            .w_full()
+                            .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+                            .px_3()
+                            .text_xs()
+                            .text_color(move || theme().foreground)
+                            .bg(move || theme().card)
+                            .rounded(move || theme().radius)
+                            .border_1()
+                            .border_color(move || theme().input)
+                            .focus(|s| s.border_color(move || theme().ring)),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(secondary_button("Apply Backup", move || {
+                                let raw = restore_draft.get_untracked();
+                                match store::import_local_backup_json(&raw) {
+                                    Ok(_) => {
+                                        restore_draft.set(String::new());
+                                        restore_open.set(false);
+                                    }
+                                    Err(msg) => {
+                                        store::set_status_banner(format!(
+                                            "Backup restore failed: {msg}"
+                                        ));
+                                    }
+                                }
+                            }))
+                            .child(secondary_button("Cancel", move || {
+                                restore_draft.set(String::new());
+                                restore_open.set(false);
+                            })),
+                    )
+            },
+        ))
 }
 
 // ── 7. Keyboard Shortcuts Section ───────────────────────────────────────────
@@ -1652,7 +1749,7 @@ fn settings_search_results(query: &str, cookie_draft: Signal<String>) -> AnyElem
         ),
         (
             SettingsSection::Lyrics,
-            "lyrics romanization translation translate karaoke text size weight",
+            "lyrics romanization translation translate karaoke text size weight offset timing sync",
         ),
         (
             SettingsSection::Appearance,
@@ -1664,11 +1761,11 @@ fn settings_search_results(query: &str, cookie_draft: Signal<String>) -> AnyElem
         ),
         (
             SettingsSection::General,
-            "general language country region startup tray cache storage clear",
+            "general language country region startup tray cache storage clear backup restore export import json",
         ),
         (
             SettingsSection::KeyboardShortcuts,
-            "keyboard shortcuts hotkeys media keys mpris space play pause seek",
+            "keyboard shortcuts hotkeys media keys mpris space play pause seek command palette",
         ),
         (
             SettingsSection::About,

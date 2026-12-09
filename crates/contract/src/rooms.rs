@@ -71,6 +71,16 @@ pub enum RoomWireMessage {
     GuestSuggestTrack {
         track: RoomTrackRef,
     },
+    GuestRemoveTrack {
+        index: usize,
+    },
+    GuestMoveTrack {
+        from_index: usize,
+        to_index: usize,
+    },
+    SetQueuePermission {
+        queue_permission: QueuePermission,
+    },
     Leave,
     Error {
         code: String,
