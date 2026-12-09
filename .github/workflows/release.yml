@@ -23,7 +23,7 @@ jobs:
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux build deps
         run: |
@@ -46,7 +46,7 @@ jobs:
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Linux build deps
         run: |
@@ -59,22 +59,26 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6.4.1
+        with:
+          gradle-version: "9.9.3"
 
       - name: Install Android NDK & SDK components
         run: |
           ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n1)
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
-          NDK_TOOLCHAIN="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64"
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.16248370"
+          NDK_TOOLCHAIN="$ANDROID_HOME/ndk/30.0.16248370/toolchains/llvm/prebuilt/linux-x86_64"
           {
             echo "ANDROID_HOME=$ANDROID_HOME"
             echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
-            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358"
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370"
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK_TOOLCHAIN/bin/aarch64-linux-android26-clang"
             echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_AR=$NDK_TOOLCHAIN/bin/llvm-ar"
             echo "CC_aarch64_linux_android=$NDK_TOOLCHAIN/bin/aarch64-linux-android26-clang"
@@ -83,7 +87,7 @@ jobs:
             echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK_TOOLCHAIN/sysroot -target aarch64-linux-android26"
           } >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
 
       - name: Install NSH CLI (0.9.0)
         run: |
@@ -148,7 +152,7 @@ jobs:
             fi
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-apk
           path: dist-android/*.apk
@@ -157,7 +161,7 @@ jobs:
     name: macOS Universal (.dmg + .zip)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -282,7 +286,7 @@ jobs:
           fi
           rm -rf "dist-macos/dmg-staging"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-bundle
           path: |
@@ -295,7 +299,7 @@ jobs:
     env:
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -397,7 +401,7 @@ jobs:
             ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-ios/raag-ios.zip"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ios-bundle
           path: dist-ios/raag-ios.zip
@@ -408,7 +412,7 @@ jobs:
     env:
       RUSTFLAGS: "-C link-arg=/FORCE:MULTIPLE"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -487,7 +491,7 @@ jobs:
             Write-Host "Windows Authenticode certificate not configured; keeping unsigned installer"
           }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           path: dist-windows/*.exe
@@ -498,7 +502,7 @@ jobs:
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install GTK 4.14+, OpenSSL, D-Bus & packaging deps
         run: |
@@ -565,7 +569,7 @@ jobs:
           CONTROL
           dpkg-deb --build "$PKG_ROOT" "dist-linux/${{ env.APP_NAME }}-linux-amd64.deb"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-bundle
           path: |
@@ -581,9 +585,9 @@ jobs:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
       HAS_UPDATER_HEX_KEY: ${{ secrets.RESONANCE_UPDATER_ED25519_PRIVKEY_HEX != '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -708,7 +712,7 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/update.secret"
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.reltag.outputs.tag_name }}
           files: artifacts/**/*
@@ -717,7 +721,7 @@ jobs:
 
       - name: Publish beta-latest channel manifest
         if: steps.reltag.outputs.beta_sync == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: beta-latest
           prerelease: true

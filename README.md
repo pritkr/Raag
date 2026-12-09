@@ -48,7 +48,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and performance budge
 
 - **Rust toolchain** (Edition 2024)
 - **[NSH CLI (`nsh`)](https://nsh.dev/docs/installation.md)** `0.9.0`
-- **Optional (Android):** Android SDK (API 35, `minSdk 26`), NDK 28.2, JDK 17, Gradle
+- **Optional (Android):** Android SDK (`compileSdk 37`, `targetSdk 36`, `minSdk 26`), NDK 30.0, JDK 21, Gradle 9.9.3
 - **Optional (Web preview bridge):** [Bun](https://bun.sh)
 
 ### Desktop Check, Smoke Run & Tests

@@ -597,7 +597,7 @@ fn run_cpal_worker(
         }
     };
 
-    let device_sr = supported.sample_rate().0.max(8_000);
+    let device_sr = supported.sample_rate().max(8_000);
     let device_ch = (supported.channels() as usize).max(1);
     let sample_format = supported.sample_format();
     let stream_cfg = supported.config();
@@ -621,10 +621,10 @@ fn run_cpal_worker(
         frames_played.clone(),
     );
 
-    let err_fn = |_err: cpal::StreamError| {};
+    let err_fn = |_err: cpal::Error| {};
     let stream_res = match sample_format {
         SampleFormat::F32 => device.build_output_stream(
-            &stream_cfg,
+            stream_cfg,
             move |data: &mut [f32], _| {
                 rt_cb.render(data);
             },
@@ -634,7 +634,7 @@ fn run_cpal_worker(
         SampleFormat::I16 => {
             let mut scratch = vec![0.0_f32; 4096 * device_ch];
             device.build_output_stream(
-                &stream_cfg,
+                stream_cfg,
                 move |data: &mut [i16], _| {
                     render_to_i16(&mut rt_cb, &mut scratch, data);
                 },
@@ -645,7 +645,7 @@ fn run_cpal_worker(
         SampleFormat::U16 => {
             let mut scratch = vec![0.0_f32; 4096 * device_ch];
             device.build_output_stream(
-                &stream_cfg,
+                stream_cfg,
                 move |data: &mut [u16], _| {
                     render_to_u16(&mut rt_cb, &mut scratch, data);
                 },

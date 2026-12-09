@@ -17,7 +17,7 @@ Steps to reproduce the behavior (include `--fixture` or live mode if applicable)
 What you expected to happen.
 
 **Environment**
-- OS / Platform: (e.g., macOS 15, Linux GTK, Windows, Android API 35)
+- OS / Platform: (e.g., macOS 15, Linux GTK, Windows, Android API 37)
 - App version / commit:
 - Account mode: (Anonymous / Signed-in)
 

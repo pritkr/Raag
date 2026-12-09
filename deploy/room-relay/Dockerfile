@@ -4,7 +4,7 @@
 # Run:
 #   docker run --rm -p 8787:8787 -e RUST_LOG=info raag-room-relay
 
-FROM rust:1.86-slim-bookworm AS builder
+FROM rust:1.100.1-slim-trixie AS builder
 WORKDIR /src
 
 RUN apt-get update \
@@ -22,7 +22,7 @@ COPY assets assets
 
 RUN cargo build --release --locked -p resonance-room-relay --bin resonance-room-relay
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \

@@ -183,13 +183,13 @@ impl SymphoniaDecoder {
         bytes: Vec<u8>,
         hint_extension: Option<&str>,
     ) -> io::Result<DecodedPcmTrack> {
-        use symphonia::core::audio::{SampleBuffer, SignalSpec};
-        use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+        use symphonia::core::codecs::CodecParameters;
+        use symphonia::core::codecs::audio::AudioDecoderOptions;
         use symphonia::core::errors::Error as SymphoniaError;
-        use symphonia::core::formats::FormatOptions;
+        use symphonia::core::formats::probe::Hint;
+        use symphonia::core::formats::{FormatOptions, TrackType};
         use symphonia::core::io::MediaSourceStream;
         use symphonia::core::meta::MetadataOptions;
-        use symphonia::core::probe::Hint;
 
         let cursor = io::Cursor::new(bytes);
         let mss = MediaSourceStream::new(Box::new(cursor), Default::default());
@@ -202,43 +202,43 @@ impl SymphoniaDecoder {
             hint.with_extension(ext);
         }
 
-        let probed = symphonia::default::get_probe()
-            .format(
+        let mut format = symphonia::default::get_probe()
+            .probe(
                 &hint,
                 mss,
-                &FormatOptions {
-                    enable_gapless: true,
-                    ..Default::default()
-                },
-                &MetadataOptions::default(),
+                FormatOptions::default(),
+                MetadataOptions::default(),
             )
             .map_err(|e| {
                 io::Error::new(io::ErrorKind::InvalidData, format!("probe failed: {e}"))
             })?;
 
-        let mut format = probed.format;
         let track = format
-            .default_track()
-            .or_else(|| {
-                format
-                    .tracks()
-                    .iter()
-                    .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            })
+            .default_track(TrackType::Audio)
+            .or_else(|| format.first_track_known_codec(TrackType::Audio))
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidData, "no decodable audio track found")
             })?;
 
         let track_id = track.id;
-        let mut sample_rate = track.codec_params.sample_rate.unwrap_or(48_000);
-        let mut channels = track
-            .codec_params
+        let params = match track.codec_params.as_ref() {
+            Some(CodecParameters::Audio(params)) => params,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "no decodable audio track found",
+                ));
+            }
+        };
+        let mut sample_rate = params.sample_rate.unwrap_or(48_000);
+        let mut channels = params
             .channels
+            .as_ref()
             .map(|c| c.count())
             .unwrap_or(2)
             .max(1);
         let mut decoder = symphonia::default::get_codecs()
-            .make(&track.codec_params, &DecoderOptions::default())
+            .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|e| {
                 io::Error::new(
                     io::ErrorKind::Unsupported,
@@ -246,12 +246,13 @@ impl SymphoniaDecoder {
                 )
             })?;
 
-        let mut samples = Vec::new();
-        let mut sample_buf: Option<(SampleBuffer<f32>, usize, SignalSpec)> = None;
+        let mut samples = Vec::<f32>::new();
+        let mut scratch = Vec::<f32>::new();
 
         loop {
             let packet = match format.next_packet() {
-                Ok(packet) => packet,
+                Ok(Some(packet)) => packet,
+                Ok(None) => break,
                 Err(SymphoniaError::IoError(err)) if err.kind() == io::ErrorKind::UnexpectedEof => {
                     break;
                 }
@@ -267,32 +268,17 @@ impl SymphoniaDecoder {
                 }
             };
 
-            if packet.track_id() != track_id {
+            if packet.track_id != track_id {
                 continue;
             }
 
             match decoder.decode(&packet) {
                 Ok(decoded) => {
-                    let spec = *decoded.spec();
-                    let frames_cap = decoded.capacity();
-                    sample_rate = spec.rate.max(8_000);
-                    channels = spec.channels.count().max(1);
-
-                    let needs_realloc = match &sample_buf {
-                        Some((_, cap, prev_spec)) => *cap < frames_cap || *prev_spec != spec,
-                        None => true,
-                    };
-                    if needs_realloc {
-                        sample_buf = Some((
-                            SampleBuffer::<f32>::new(frames_cap as u64, spec),
-                            frames_cap,
-                            spec,
-                        ));
-                    }
-                    if let Some((ref mut buf, _, _)) = sample_buf {
-                        buf.copy_interleaved_ref(decoded);
-                        samples.extend_from_slice(buf.samples());
-                    }
+                    let spec = decoded.spec();
+                    sample_rate = spec.rate().max(8_000);
+                    channels = spec.channels().count().max(1);
+                    decoded.copy_to_vec_interleaved(&mut scratch);
+                    samples.extend_from_slice(&scratch);
                 }
                 Err(SymphoniaError::DecodeError(_)) => {
                     // Skip transient corrupt packet and continue decoding subsequent frames.

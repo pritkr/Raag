@@ -10,7 +10,10 @@ Resonance (`Raag`) pins critical UI, YouTube protocol, and embedded JS runtime c
 | `ytmapi-rs` | `0.3.4` | **Monthly** (or on `protocol-drift` issue) | InnerTube `browse`/`search`/`library` parser breakage | `cargo test --workspace`, `cargo run --bin client_probe -- --verify-canary`, `cargo test --test live_smoke -- --ignored` |
 | `rustypipe` | `0.11.4` | **Monthly** (or on `protocol-drift` issue) | Fallback catalog/playback parsing & BotGuard helpers | `cargo test --workspace`, `cargo run --bin client_probe -- --verify-canary` |
 | `rquickjs` | `0.9.0` | **Bi-monthly** (or on `yt-dlp-ejs` ES syntax bump) | `yt-dlp-ejs` AST parser (`meriyah`) compatibility, 64 MB/160 MB heap caps, 10s watchdog | `cargo test --test st1_persistence_ejs_remote_config_test`, `cargo run --bin client_probe -- --test-ejs-bundle <bundle>` |
-| `symphonia` & `cpal` | `0.5` / `0.15` | **Quarterly** | Desktop Opus/AAC/FLAC decoding & lock-free RT PCM callback | `cargo test --features desktop-pcm --workspace`, `cargo test --test audio_dsp_parity_test` |
+| `symphonia` & `cpal` | `0.6` / `0.18` | **Quarterly** | Desktop Opus/AAC/FLAC decoding & lock-free RT PCM callback | `cargo test --features desktop-pcm --workspace`, `cargo test --test audio_dsp_parity_test` |
+| `lofty` | `0.26` | **Quarterly** | Local-library tags/artwork, offline tagger, audio properties | `cargo test --workspace`, `cargo test --test offline_store_test` |
+| AGP, Kotlin & Gradle (`platform/android`) | `9.5.3` / `2.5.0` / `9.9.3` | **Quarterly** | Android host build, built-in Kotlin, Media3 packaging | `gradle -p platform/android assembleDebug assembleRelease` |
+| Flatpak runtime, Bun & relay images | GNOME `51` / `1.4.5` / Debian `13` | **Quarterly** | Desktop bundle ABI, preview bridge, relay container base | `bun run lint && bun test src/previewState.test.ts`, `docker build -f deploy/room-relay/Dockerfile .` |
 
 ## Upgrade Procedure
 

@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 - **Native Shell 0.9.0**: Upgraded `nsh-core`, `nsh-base`, `nsh-engine`, and `nsh-testing` to the `=0.9.0` pin, migrated virtualized lists to the 0.9 `list()` API, adapted the PO-token provider signals/timeout variants, and refreshed release installers for the 0.9 CLI (`NSH_VERSION=v0.9.0`, `~/.nsh/bin`).
+- **Dependency Refresh**: Bumped `lofty` 0.25→0.26, `symphonia` 0.5→0.6 (migrated to the 0.6 `AudioDecoder`/`GenericAudioBufferRef` API), `cpal` 0.15→0.18, Media3 1.5.1→1.11.1, AndroidX Core 1.15→1.19.1, AGP 8.7.2→9.5.3 with the built-in Kotlin migration, Kotlin 2.0.21→2.5.0, and refreshed the lockfiles (Vite 8.4.2, `@vitejs/plugin-react` 6.3.1, `lucide-react` 1.89). `rquickjs` stays pinned to 0.9 for the shared QuickJS link contract.
+- **Toolchain & Runtime Refresh**: Android `compileSdk` 35→37, `targetSdk` 35→36 (Play submission floor), NDK 28.2→30.0, Gradle pinned to 9.9.3 in CI via `gradle/actions/setup-gradle` (replacing the unpinned distro `gradle`), JDK 17→21, Flatpak runtime GNOME 47→51, relay images `rust:1.86`→`rust:1.100.1` and Debian 12→13 (trixie), and Bun pinned to 1.4.5.
+- **CI Actions Refresh**: Bumped GitHub Actions to `checkout@v7`, `upload-artifact@v7`, `download-artifact@v8`, `setup-java@v6`, `github-script@v9`, and `action-gh-release@v3`; pinned `gradle/actions/setup-gradle@v6.4.1` with Gradle 9.9.3 and Android build-tools 37.0.0 for AGP 9.5.
 
 ### Fixed
 - Aligned Android auto-updater target slug (`android-arm64`) between `.github/workflows/release.yml` and `crates/core/src/updater/manifest.rs` (with backwards-compatible `android-arm64-v8a` alias matching).

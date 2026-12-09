@@ -1,8 +1,8 @@
 # AGENTS.md — `platform/android/` (Android Host & Build)
 
-Targets Android API 26+ (`compileSdk = 35`, `targetSdk = 35`, `arm64-v8a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.9.0` lacks Android platform APIs.
+Targets Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.9.0` lacks Android platform APIs.
 
-- **Toolchain & Layout:** `.cargo/config.toml` configures NDK 28.2 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` (no `gradlew`). `build.gradle.kts` reads `jniLibs` from `../../target/android-jniLibs` and pins Media3 `1.5.1`.
+- **Toolchain & Layout:** `.cargo/config.toml` configures NDK 30.0 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` 9.9.3 (CI pin; 9.6.0+ works) with no `gradlew`. `build.gradle.kts` uses AGP `9.5.3` with built-in Kotlin (`KGP 2.5.0`), reads `jniLibs` from `../../target/android-jniLibs`, and pins Media3 `1.11.1` plus AndroidX Core `1.19.1` for `compileSdk = 37`.
 - **Kotlin Shims (`src/main/kotlin/dev/resonance/ytmusic/`):**
   - `MainActivity.kt` — Edge-to-edge insets, predictive back, `KeystoreBridge` probe, `PlaybackForegroundService` binding.
   - `ResonanceNativeBridge.kt` — `@Keep` R8-safe bidirectional JNI facade; command/state opcodes must stay 1:1 with `platform/android.rs`.

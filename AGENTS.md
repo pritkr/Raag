@@ -1,6 +1,6 @@
 # AGENTS.md — Resonance (`Raag`)
 
-Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resonance`, app ID `dev.resonance.ytmusic`) on **NSH `=0.9.0`** (`nsh.json`: `"root": "App"`, `"rust": "."`, `"theme": "theme.json"`). Targets Desktop and Android API 26+ (`targetSdk = 35`, `arm64-v8a`).
+Pure Rust YouTube Music client (`GPL-3.0-or-later`, Rust `2024`, package `resonance`, app ID `dev.resonance.ytmusic`) on **NSH `=0.9.0`** (`nsh.json`: `"root": "App"`, `"rust": "."`, `"theme": "theme.json"`). Targets Desktop and Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a`).
 
 ## Workspace & Nested Docs
 - `crates/` ([crates/AGENTS.md](crates/AGENTS.md)) — Workspace crates: `contract` (frozen traits/domain/state), `core` (InnerTube/hybrid providers, EJS solver, PO-token chain, 3-tier cache, Proxy v2, PCM/DSP engine, offline vault, local media, Listen Together rooms, LAN casting, updater, integrations), and `room-relay` (zero-DB Listen Together relay binary).
