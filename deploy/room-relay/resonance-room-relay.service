@@ -1,0 +1,31 @@
+[Unit]
+Description=Raag Listen Together Room Relay (Zero-DB WebSocket/Long-Poll)
+Documentation=https://github.com/pritkr/Raag
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/resonance-room-relay
+Environment=RESONANCE_RELAY_ADDR=127.0.0.1:8787
+Environment=RUST_LOG=info
+Restart=on-failure
+RestartSec=3
+
+# Least-privilege sandboxing (relay is pure in-RAM, zero disk/DB writes)
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

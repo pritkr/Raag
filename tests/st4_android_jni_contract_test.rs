@@ -3,13 +3,14 @@ use std::path::Path;
 use std::sync::Arc;
 
 use resonance::platform::android::{
-    ANDROID_KEYSTORE_KEY, AndroidKeystoreAuthStore, AndroidMediaBridge, BridgeCall,
-    MockAndroidBridgeInvoker, handle_inbound_auth_cookies, handle_inbound_media_command,
-    handle_inbound_playback_progress, handle_inbound_playback_state,
+    ANDROID_KEYSTORE_KEY, AndroidBotGuardPoTokenProvider, AndroidKeystoreAuthStore,
+    AndroidMediaBridge, BridgeCall, MockAndroidBridgeInvoker, handle_inbound_auth_cookies,
+    handle_inbound_media_command, handle_inbound_playback_progress, handle_inbound_playback_state,
 };
 use resonance_contract::{
     AudioBackend, AudioTelemetry, AuthError, AuthSession, AuthStore, CredentialBackendKind,
-    MediaCommand, NowPlayingMetadata,
+    MediaCommand, NowPlayingMetadata, PoTokenError, PoTokenHealthStatus, PoTokenProvider,
+    PoTokenRequest, PoTokenScope,
 };
 use resonance_core::innertube::FileAuthStore;
 use tempfile::tempdir;
@@ -239,10 +240,13 @@ fn android_repo_hygiene_and_security_contract_gates() {
         assert!(kt_dir.join(file).exists(), "missing Kotlin file: {file}");
     }
 
-    // 2. ProGuard keep rules cover ResonanceNativeBridge & KeystoreBridge
+    // 2. ProGuard keep rules cover JNI bridges, Keystore, BotGuard & DSP processor
     let proguard = fs::read_to_string(root.join("platform/android/proguard-rules.pro")).unwrap();
     assert!(proguard.contains("-keep class dev.resonance.ytmusic.ResonanceNativeBridge { *; }"));
     assert!(proguard.contains("-keep class dev.resonance.ytmusic.KeystoreBridge { *; }"));
+    assert!(proguard.contains("-keep class dev.resonance.ytmusic.BotGuardAttestationBridge { *; }"));
+    assert!(proguard.contains("-keep class dev.resonance.ytmusic.ResonanceDspAudioProcessor { *; }"));
+    assert!(proguard.contains("-keepattributes JavascriptInterface"));
 
     // 3. PlaybackForegroundService.kt security invariants
     let svc = fs::read_to_string(kt_dir.join("PlaybackForegroundService.kt")).unwrap();
@@ -255,4 +259,49 @@ fn android_repo_hygiene_and_security_contract_gates() {
     let manifest = fs::read_to_string(root.join("platform/android/AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("android:usesCleartextTraffic=\"false\""));
     assert!(!manifest.contains("usesCleartextTraffic=\"true\""));
+}
+
+#[tokio::test]
+async fn android_botguard_potoken_provider_mints_via_jni_and_rejects_bad_bindings() {
+    let invoker = Arc::new(MockAndroidBridgeInvoker::new());
+    invoker.set_botguard_po_token(Some("MnQ_mock_android_po_token_valid_123456".to_owned()));
+    let provider = AndroidBotGuardPoTokenProvider::with_invoker(invoker.clone());
+
+    let req = PoTokenRequest::new(
+        "WEB_REMIX",
+        PoTokenScope::Gvs,
+        "dQw4w9WgXcQ",
+        Some("CgtnS1N5XzRfTQ%3D%3D".to_owned()),
+        false,
+    );
+    let token = provider.mint_token(&req).await.unwrap();
+    assert_eq!(token.value, "MnQ_mock_android_po_token_valid_123456");
+    assert_eq!(token.scope, PoTokenScope::Gvs);
+    assert_eq!(provider.diagnostics().status, PoTokenHealthStatus::Healthy);
+    assert_eq!(
+        invoker.calls(),
+        vec![BridgeCall::MintBotGuardPoToken {
+            identifier: "CgtnS1N5XzRfTQ%3D%3D".to_owned(),
+        }]
+    );
+
+    // Unsafe shell metacharacters in binding are rejected before crossing JNI.
+    let bad_req = PoTokenRequest::new(
+        "WEB_REMIX",
+        PoTokenScope::Player,
+        "bad;rm -rf /",
+        None,
+        false,
+    );
+    assert!(provider.mint_token(&bad_req).await.is_err());
+    assert_eq!(invoker.calls().len(), 1);
+
+    // Simulated WebView timeout / failure degrades cleanly without panicking.
+    invoker.set_botguard_failure(true);
+    let err = provider.mint_token(&req).await.unwrap_err();
+    assert!(matches!(err, PoTokenError::Unavailable(_)));
+    assert_eq!(
+        provider.diagnostics().status,
+        PoTokenHealthStatus::DegradedColdStart
+    );
 }

@@ -9,10 +9,14 @@
 
 pub mod android;
 pub mod desktop;
+pub mod desktop_potoken;
 pub mod nsh_audio;
 
-use resonance_contract::{AudioBackend, AuthBackendStatus, AuthSession, AuthStore};
+use resonance_contract::{
+    AudioBackend, AuthBackendStatus, AuthSession, AuthStore, PoTokenProvider,
+};
 use resonance_core::innertube::auth::extract_cookie;
+use resonance_core::potoken::WebViewBotguardRunner;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,6 +29,35 @@ pub fn create_platform_audio_backend() -> Arc<dyn AudioBackend> {
     #[cfg(not(target_os = "android"))]
     {
         Arc::new(nsh_audio::NshAudioBackend::new())
+    }
+}
+
+/// Creates the zero-setup platform `PoTokenProvider` when available on the target OS:
+/// - Android: `AndroidBotGuardPoTokenProvider` (ephemeral WebView via `ResonanceNativeBridge`)
+/// - Desktop: `None` (uses `create_platform_webview_botguard_runner` inside `EmbeddedWebViewAttestationProvider`)
+pub fn create_platform_po_token_provider() -> Option<Arc<dyn PoTokenProvider>> {
+    #[cfg(target_os = "android")]
+    {
+        Some(Arc::new(android::AndroidBotGuardPoTokenProvider::new()))
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
+    }
+}
+
+/// Creates the zero-setup ephemeral hidden WebView BotGuard runner for Desktop platforms
+/// (`WKWebView` / `WebView2` / `WebKitGTK` via NSH `web_view_html`).
+///
+/// Returns `None` on Android where `AndroidBotGuardPoTokenProvider` handles WebView attestation via JNI.
+pub fn create_platform_webview_botguard_runner() -> Option<Arc<dyn WebViewBotguardRunner>> {
+    #[cfg(not(target_os = "android"))]
+    {
+        Some(Arc::new(desktop_potoken::DesktopWebViewBotguardRunner::new()))
+    }
+    #[cfg(target_os = "android")]
+    {
+        None
     }
 }
 

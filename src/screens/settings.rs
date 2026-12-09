@@ -1414,6 +1414,17 @@ fn shortcuts_section() -> impl IntoElement {
 
 // ── 8. About & Diagnostics Section ──────────────────────────────────────────
 
+fn format_po_provider_label(provider: &str) -> &str {
+    match provider {
+        "desktop-webview-botguard" => "Desktop WebView (Zero-Setup)",
+        "android-webview-botguard" => "Android WebView (Zero-Setup)",
+        "bgutil" | "bgutil-http" | "sidecar" => "Local Sidecar (bgutil)",
+        "rustypipe-botguard" => "rustypipe-botguard",
+        "quickjs-vm-fallback" => "QuickJS VM Fallback",
+        other => other,
+    }
+}
+
 fn stream_diagnostics_card() -> impl IntoElement {
     let expanded = signal(true);
 
@@ -1436,7 +1447,7 @@ fn stream_diagnostics_card() -> impl IntoElement {
                                 .text_color(move || theme().foreground),
                         )
                         .child(
-                            text("Stream resolver status, attestation & signed remote config")
+                            text("Zero-setup WebView attestation, resolver status & signed config")
                                 .text_xs()
                                 .text_color(move || theme().muted_foreground),
                         ),
@@ -1470,20 +1481,30 @@ fn stream_diagnostics_card() -> impl IntoElement {
                     .border_t_1()
                     .border_color(glass_hairline)
                     .child(
-                        text(move || {
-                            let diag = store::po_token_diagnostics();
-                            SharedString::from(format!(
-                                "{} • {}",
-                                diag.active_provider, diag.detail
-                            ))
-                        })
-                        .test_id("po-token-diagnostics-detail")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                        view()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                text(move || {
+                                    let diag = store::po_token_diagnostics();
+                                    let label = format_po_provider_label(&diag.active_provider);
+                                    SharedString::from(format!("{label} • {}", diag.detail))
+                                })
+                                .test_id("po-token-diagnostics-detail")
+                                .flex_1()
+                                .min_w(px(180.0))
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                            )
+                            .child(secondary_button("Refresh Token", store::refresh_po_token)),
                     )
                     .child(
                         view()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap_2()
@@ -1504,6 +1525,8 @@ fn stream_diagnostics_card() -> impl IntoElement {
                                     ))
                                 })
                                 .test_id("remote-config-status-detail")
+                                .flex_1()
+                                .min_w(px(180.0))
                                 .text_xs()
                                 .tabular_nums()
                                 .text_color(move || theme().muted_foreground),

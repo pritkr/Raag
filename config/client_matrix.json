@@ -15,9 +15,9 @@
       "category": "premium_itag"
     },
     {
-      "id": "age_gate_probe_id",
-      "label": "age_restricted_probe",
-      "category": "age_restricted"
+      "id": "fJ9rUzIMcZQ",
+      "label": "extended_catalog_probe",
+      "category": "catalog_canary"
     }
   ],
   "clients": [

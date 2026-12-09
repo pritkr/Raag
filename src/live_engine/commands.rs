@@ -54,6 +54,7 @@ impl AppEngine {
             | EngineCommand::CancelTvOAuth
             | EngineCommand::LaunchAndroidWebViewSignIn
             | EngineCommand::RefreshRemoteConfig
+            | EngineCommand::RefreshPoToken
             | EngineCommand::ClearCaches
             | EngineCommand::PersistSettings { .. }
             | EngineCommand::SetAtrSync(_)

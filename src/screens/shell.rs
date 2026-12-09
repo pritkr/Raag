@@ -2489,4 +2489,5 @@ pub fn app_shell() -> impl IntoElement {
                 })),
             )
         }))
+        .child(crate::platform::desktop_potoken::desktop_potoken_webview_host())
 }

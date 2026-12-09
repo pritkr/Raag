@@ -64,6 +64,11 @@ impl AppEngine {
                             let status = platform_auth_status(provider.current_session().as_ref());
                             let _ignored = tx.send(LiveUpdate::AuthStatus(status)).is_ok();
                             let _ignored = tx
+                                .send(LiveUpdate::PoTokenDiagnostics(
+                                    provider.po_token_diagnostics(),
+                                ))
+                                .is_ok();
+                            let _ignored = tx
                                 .send(LiveUpdate::AuthUpdated {
                                     signed_in: true,
                                     banner: "Signed in securely (stored in OS Keystore)".into(),
@@ -119,6 +124,11 @@ impl AppEngine {
                     let status = platform_auth_status(provider.current_session().as_ref());
                     let _ignored = tx.send(LiveUpdate::AccountProfileUpdated(None)).is_ok();
                     let _ignored = tx.send(LiveUpdate::AuthStatus(status)).is_ok();
+                    let _ignored = tx
+                        .send(LiveUpdate::PoTokenDiagnostics(
+                            provider.po_token_diagnostics(),
+                        ))
+                        .is_ok();
                     let _ignored = tx
                         .send(LiveUpdate::AuthUpdated {
                             signed_in: false,
@@ -278,6 +288,36 @@ impl AppEngine {
                     let _ignored = tx
                         .send(LiveUpdate::RemoteConfigUpdated(rc.status()))
                         .is_ok();
+                });
+            }
+            EngineCommand::RefreshPoToken => {
+                let provider = self.provider.clone();
+                let tx = self.tx.clone();
+                self.rt.spawn(async move {
+                    let _ignored = tx
+                        .send(LiveUpdate::StatusBanner(
+                            "Refreshing stream attestation token…".into(),
+                        ))
+                        .is_ok();
+                    match provider.refresh_po_token().await {
+                        Ok(diag) => {
+                            let active = diag.active_provider.clone();
+                            let _ignored = tx.send(LiveUpdate::PoTokenDiagnostics(diag)).is_ok();
+                            let _ignored = tx
+                                .send(LiveUpdate::StatusBanner(format!(
+                                    "Stream attestation token refreshed ({active})"
+                                )))
+                                .is_ok();
+                        }
+                        Err(e) => {
+                            let _ignored = tx
+                                .send(LiveUpdate::PoTokenDiagnostics(
+                                    provider.po_token_diagnostics(),
+                                ))
+                                .is_ok();
+                            surface_error(&tx, "PO token refresh unavailable", &e);
+                        }
+                    }
                 });
             }
             EngineCommand::ClearCaches => {

@@ -352,6 +352,20 @@ async fn handle_http(
     let path = req.uri().path().to_owned();
     let query = req.uri().query().unwrap_or("").to_owned();
 
+    // GET /health or /healthz — lightweight readiness probe for Docker / Fly.io / systemd
+    if method == Method::GET && (path == "/health" || path == "/healthz") {
+        let active_rooms = state.rooms.read().await.len();
+        return Ok(json_resp(
+            StatusCode::OK,
+            &serde_json::json!({
+                "status": "ok",
+                "service": "resonance-room-relay",
+                "active_rooms": active_rooms,
+                "max_rooms": MAX_ROOMS,
+            }),
+        ));
+    }
+
     // POST /v1/rooms
     if method == Method::POST && path == "/v1/rooms" {
         if state.rooms.read().await.len() >= MAX_ROOMS {

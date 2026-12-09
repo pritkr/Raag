@@ -28,7 +28,7 @@ jobs:
       - name: Install Linux build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev
+          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev libdbus-1-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -448,12 +448,27 @@ jobs:
     needs: [verify, android, macos, ios, windows, linux]
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/production' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
+    env:
+      RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
+      HAS_UPDATER_HEX_KEY: ${{ secrets.RESONANCE_UPDATER_ED25519_PRIVKEY_HEX != '' }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+
+      - name: Install Linux build deps for manifest signing
+        if: env.HAS_UPDATER_HEX_KEY == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev libdbus-1-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.HAS_UPDATER_HEX_KEY == 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: env.HAS_UPDATER_HEX_KEY == 'true'
 
       - name: Install NSH CLI (0.7.0)
         run: |
@@ -502,10 +517,10 @@ jobs:
               -o artifacts/manifest/ || true
           elif [ -n "$RESONANCE_UPDATER_ED25519_PRIVKEY_HEX" ]; then
             python3 -c 'import glob, hashlib, json, os, time; repo = os.environ.get("GITHUB_REPOSITORY", ""); tag = os.environ.get("RELEASE_TAG", "v0.1.0"); ver = os.environ.get("RELEASE_VERSION", "0.1.0"); ch = os.environ.get("RELEASE_CHANNEL", "stable"); mapping = [("macos-aarch64", "artifacts/macos-bundle/*.zip"), ("windows-x86_64", "artifacts/windows-installer/*.exe"), ("linux-x86_64", "artifacts/linux-bundle/*.tar.gz"), ("android-arm64-v8a", "artifacts/android-apk/*.apk")]; entries = [{"target": t, "url": f"https://github.com/{repo}/releases/download/{tag}/{os.path.basename(m[0])}", "sha256": hashlib.sha256(open(m[0], "rb").read()).hexdigest(), "size_bytes": os.path.getsize(m[0])} for t, pat in mapping for m in [sorted(glob.glob(pat))] if m]; print(json.dumps({"schema_version": 1, "version": ver, "channel": ch, "released_at_unix_secs": int(time.time()), "notes_markdown": f"Release {tag}", "artifacts": entries}, indent=2))' > artifacts/manifest/latest.json
-            cargo run --release --bin sign_config -- sign \
-              --key-hex "$RESONANCE_UPDATER_ED25519_PRIVKEY_HEX" \
-              --input artifacts/manifest/latest.json \
-              --output artifacts/manifest/latest.json.sig || true
+            cargo run --release --bin sign_config -- \
+              --sign --key-env RESONANCE_UPDATER_ED25519_PRIVKEY_HEX \
+              artifacts/manifest/latest.json
+            test -s artifacts/manifest/latest.json.sig
           else
             echo "Updater signing secret unavailable; skipping manifest signing"
           fi

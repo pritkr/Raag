@@ -181,9 +181,13 @@ impl SettingsSlice {
                 }
             } else {
                 PoTokenDiagnostics {
-                    status: PoTokenHealthStatus::Unconfigured,
-                    active_provider: "chained-default".to_owned(),
-                    detail: "Layered PO token chain ready (bgutil / attestation / fallback)"
+                    status: PoTokenHealthStatus::Healthy,
+                    active_provider: if cfg!(target_os = "android") {
+                        "android-webview-botguard".to_owned()
+                    } else {
+                        "desktop-webview-botguard".to_owned()
+                    },
+                    detail: "Zero-setup WebView attestation ready (auto-failover enabled)"
                         .to_owned(),
                     degraded_fallback_active: false,
                     last_checked_unix_secs: 0,

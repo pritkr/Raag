@@ -779,6 +779,14 @@ pub fn set_po_token_diagnostics(diag: PoTokenDiagnostics) {
     settings_signal().update(|s| s.po_token_diagnostics = diag);
 }
 
+pub fn refresh_po_token() {
+    if is_fixture_mode() {
+        set_status_banner("PO token refresh is disabled in offline fixture preview");
+    } else {
+        live_engine::dispatch(EngineCommand::RefreshPoToken);
+    }
+}
+
 // ── Rooms, Local Media, Updater & Cast ───────────────────────────────────────
 
 pub fn rooms_snapshot() -> RoomsSlice {
