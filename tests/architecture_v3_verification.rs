@@ -731,7 +731,10 @@ fn settings_surfaces_po_token_diagnostics_badge_and_audio_dsp_controls() -> Resu
     })
     .expect("desktop headless starts cleanly");
 
-    app.wait_for("Raag")?;
+    // A whole-app boot mounts the engine, store and theme before the shell's
+    // first text lands; the harness default of 5 s is tight on a loaded CI
+    // runner.
+    app.wait_for_within("Raag", Duration::from_secs(30))?;
     app.press("id:nav-settings")?;
     app.press("id:settings-tab-about")?;
     app.wait_for("Stream Acquisition & PO Token")?;

@@ -1937,12 +1937,19 @@ async fn potoken_failover_isolation_tv_oauth_single_flight_and_secret_redaction(
 // 5. SELF-VERIFYING WORKSPACE LINT & OFFLINE-DEFAULT GATE
 // ============================================================================
 
+/// Reads a repo file with line endings normalized to LF. A Windows checkout
+/// may use CRLF (Git for Windows' default `core.autocrlf=true`), and the
+/// assertions below match multi-line fragments.
+fn read_repo_file(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 #[test]
 fn workspace_lints_ci_and_offline_test_defaults_are_self_enforced() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
 
     // Root Cargo.toml enforces workspace-wide Rust + Clippy lints
-    let root_toml = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let root_toml = read_repo_file(&root.join("Cargo.toml"));
     for required in [
         "[workspace.lints.rust]",
         "dead_code = \"deny\"",
@@ -1968,7 +1975,7 @@ fn workspace_lints_ci_and_offline_test_defaults_are_self_enforced() {
         "crates/core/Cargo.toml",
         "crates/room-relay/Cargo.toml",
     ] {
-        let content = fs::read_to_string(root.join(member)).unwrap();
+        let content = read_repo_file(&root.join(member));
         assert!(
             content.contains("[lints]\nworkspace = true"),
             "{member} must inherit workspace lints"
@@ -1976,12 +1983,12 @@ fn workspace_lints_ci_and_offline_test_defaults_are_self_enforced() {
     }
 
     // clippy.toml exists with test-only allowances
-    let clippy_toml = fs::read_to_string(root.join("clippy.toml")).unwrap();
+    let clippy_toml = read_repo_file(&root.join("clippy.toml"));
     assert!(clippy_toml.contains("allow-unwrap-in-tests = true"));
     assert!(clippy_toml.contains("allow-expect-in-tests = true"));
 
     // CI enforces cargo clippy --workspace --all-targets -- -D warnings
-    let ci = fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+    let ci = read_repo_file(&root.join(".github/workflows/ci.yml"));
     assert!(ci.contains("cargo clippy --workspace --all-targets -- -D warnings"));
     assert!(
         ci.contains("cargo nextest run --workspace") || ci.contains("cargo test --workspace"),
@@ -1989,7 +1996,7 @@ fn workspace_lints_ci_and_offline_test_defaults_are_self_enforced() {
     );
 
     // Every test in live_smoke.rs must be #[ignore]d so the CI suite makes 0 live calls
-    let live_smoke = fs::read_to_string(root.join("tests/live_smoke.rs")).unwrap();
+    let live_smoke = read_repo_file(&root.join("tests/live_smoke.rs"));
     let test_attrs = live_smoke
         .lines()
         .filter(|l| {

@@ -41,8 +41,9 @@ fn start_headless(w: f32, h: f32) -> Headless {
 
 #[test]
 fn heart_icon_color_follows_is_liked_not_is_current() {
-    let media_rows =
-        fs::read_to_string(Path::new("src/ui/controls/media_rows.rs")).expect("read media_rows.rs");
+    let media_rows = fs::read_to_string(Path::new("src/ui/controls/media_rows.rs"))
+        .expect("read media_rows.rs")
+        .replace("\r\n", "\n");
     // Ensure heart color check uses store::is_track_liked, never is_current.
     assert!(
         media_rows.contains("if store::is_track_liked(&track_id_color)"),

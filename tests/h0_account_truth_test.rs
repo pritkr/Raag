@@ -1,6 +1,7 @@
 //! H0 Account Truth & Pre-Requisites Offline Test Suite (Wave 0 Gate 0).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use nsh_engine::{EngineConfig, Points, Root, Size};
@@ -20,6 +21,11 @@ use resonance_core::fixture::fixture_tracks;
 use resonance_core::offline::{DownloadManager, OfflineVault, PinnedCollectionKind};
 use resonance_core::storage::{migrate_legacy_temp_dir_from, resolve_app_paths};
 use tempfile::TempDir;
+
+/// A whole-app headless boot mounts the engine, store and theme before the
+/// shell's first text lands. The harness default is 5 s, which a loaded CI
+/// runner can exceed, so boot waits get a generous budget.
+const BOOT_WAIT: Duration = Duration::from_secs(30);
 
 struct MockLibraryProvider {
     liked: Vec<Track>,
@@ -233,7 +239,7 @@ fn download_action_surface_reflects_queued_downloading_offline_and_failed_states
     })
     .unwrap();
 
-    app.wait_for("Listen again").unwrap();
+    app.wait_for_within("Listen again", BOOT_WAIT).unwrap();
     app.press("id:mini-player-open").unwrap();
     app.wait_for("id:now-playing-download-btn").unwrap();
     app.press("id:now-playing-download-btn").unwrap();
@@ -410,7 +416,7 @@ async fn offline_vault_pinned_collections_surface_and_honest_radio_mix_label() {
         ..EngineConfig::new(Root::of::<resonance::App>())
     })
     .unwrap();
-    app.wait_for("Listen together").unwrap();
+    app.wait_for_within("Listen together", BOOT_WAIT).unwrap();
 
     app.press("Library").unwrap();
     app.wait_for("lib-filter-downloads").unwrap();
