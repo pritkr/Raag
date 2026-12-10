@@ -499,6 +499,10 @@ fn watch_metadata_column(detail: VideoDetail) -> impl IntoElement {
         subscribed_at_unix_secs: resonance_core::unix_secs(),
     };
     let is_sub = move || store::is_channel_subscribed(&ch_id_sub);
+    let is_sub_label = is_sub.clone();
+    let is_sub_selected = is_sub.clone();
+    let is_sub_bg = is_sub.clone();
+    let is_sub_text = is_sub.clone();
 
     let vid_id_wl = summary.id.clone();
     let vid_id_dl_vid = summary.id.clone();
@@ -579,13 +583,13 @@ fn watch_metadata_column(detail: VideoDetail) -> impl IntoElement {
                             button()
                                 .test_id("watch-subscribe-btn")
                                 .accessibility_label(move || {
-                                    Some(SharedString::from(if is_sub() {
+                                    Some(SharedString::from(if is_sub_label() {
                                         "Unsubscribe"
                                     } else {
                                         "Subscribe"
                                     }))
                                 })
-                                .selected(is_sub)
+                                .selected(is_sub_selected)
                                 .min_h(move || {
                                     px(if is_desktop_layout() {
                                         38.0
@@ -598,7 +602,7 @@ fn watch_metadata_column(detail: VideoDetail) -> impl IntoElement {
                                 .justify_center()
                                 .rounded(radius_pill)
                                 .bg(move || {
-                                    if is_sub() {
+                                    if is_sub_bg() {
                                         pill_glass_surface()
                                     } else {
                                         theme().primary
@@ -619,7 +623,7 @@ fn watch_metadata_column(detail: VideoDetail) -> impl IntoElement {
                                 })
                                 .child(
                                     text(move || {
-                                        if is_sub() {
+                                        if is_sub_text() {
                                             SharedString::from("Subscribed")
                                         } else {
                                             SharedString::from("Subscribe")

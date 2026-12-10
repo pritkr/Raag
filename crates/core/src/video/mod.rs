@@ -456,7 +456,7 @@ impl OnDeviceYouTubeExtractor {
                 .map(|n| resonance_contract::format_compact_count(n, "subscribers"))
                 .unwrap_or_default();
 
-            return Ok(VideoDetail {
+            Ok(VideoDetail {
                 summary: VideoSummary {
                     id: video_id.to_owned(),
                     title,

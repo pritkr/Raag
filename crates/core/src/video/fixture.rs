@@ -628,7 +628,7 @@ pub fn fixture_search_videos(query: &str, filter: VideoSearchFilter) -> VideoSea
         })
         .collect();
     if filter.sort_by == VideoSearchSort::ViewCount {
-        videos.sort_by(|a, b| b.view_count.cmp(&a.view_count));
+        videos.sort_by_key(|a| std::cmp::Reverse(a.view_count));
     }
     let channels: Vec<LocalSubscription> = fixture_default_subscriptions()
         .into_iter()
