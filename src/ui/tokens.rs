@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use nsh_base::theme;
 use nsh_core::prelude::*;
+use resonance_contract::{VideoSponsorCategory, VideoThemePreset};
 use resonance_core::palette::AmbientPalette;
 
 /// Breakpoint separating mobile bottom-bar layout from desktop sidebar layout.
@@ -129,6 +130,20 @@ pub fn grid_columns() -> u32 {
     }
 }
 
+/// Responsive 16:9 YouTube video grid column count (1 on mobile, 2–4 on desktop).
+pub fn video_grid_columns() -> usize {
+    let w = window().width.0;
+    if w >= 1400.0 {
+        4
+    } else if w >= 1040.0 {
+        3
+    } else if w >= 660.0 {
+        2
+    } else {
+        1
+    }
+}
+
 pub fn is_narrow_viewport() -> bool {
     window().width.0 < NARROW_VIEWPORT_MAX_WIDTH
 }
@@ -174,7 +189,11 @@ fn rgb_u8_to_hsla(c: [u8; 3], alpha: f32) -> Hsla {
 /// calibrated per scheme to preserve WCAG AA contrast (>= 11:1 dark, >= 13:1 light).
 /// Falls back to clean solid `theme().background` when Dynamic Background is disabled.
 pub fn ambient_backdrop_color(palette: AmbientPalette) -> AdaptiveColor {
-    if !crate::store::dynamic_background() {
+    let preset = crate::store::video_theme_preset();
+    if preset == VideoThemePreset::MaterialBlack {
+        return theme().color("oled-canvas").unwrap_or(theme().background);
+    }
+    if preset == VideoThemePreset::MaterialLight || !crate::store::dynamic_background() {
         return theme().background;
     }
     AdaptiveColor::new(
@@ -694,6 +713,50 @@ pub fn color_destructive_foreground() -> AdaptiveColor {
 /// Guaranteed white (`#ffffff`) foreground for monograms & badges painted over cover gradients.
 pub fn color_on_cover() -> AdaptiveColor {
     theme().color("on-cover").unwrap_or(theme().foreground)
+}
+
+/// Root canvas surface honoring multi-theme presets (true `#000000` OLED in Material Black).
+pub fn app_canvas_bg() -> AdaptiveColor {
+    if crate::store::video_theme_preset() == VideoThemePreset::MaterialBlack {
+        return theme().color("oled-canvas").unwrap_or(theme().background);
+    }
+    theme().background
+}
+
+/// Elevated card surface for video cards, comments, and watch metadata respecting Material Black OLED.
+pub fn video_surface_card() -> AdaptiveColor {
+    if crate::store::video_theme_preset() == VideoThemePreset::MaterialBlack {
+        return theme().color("oled-card").unwrap_or(theme().card);
+    }
+    frosted_settings_card()
+}
+
+/// True cinema black frame background for 16:9 video & 9:16 Shorts stages.
+pub fn video_stage_bg() -> AdaptiveColor {
+    theme().color("video-stage").unwrap_or(theme().background)
+}
+
+/// Calibrated translucent black scrim for video controls, duration badges, and floating HUD pills.
+pub fn video_scrim(alpha: f32) -> AdaptiveColor {
+    theme()
+        .color("video-scrim")
+        .unwrap_or(theme().background)
+        .opacity(alpha.clamp(0.0, 1.0))
+}
+
+/// Semantic SponsorBlock segment marker tint on the video seek timeline.
+pub fn sponsor_segment_color(cat: VideoSponsorCategory) -> AdaptiveColor {
+    let key = match cat {
+        VideoSponsorCategory::Sponsor => "sb-sponsor",
+        VideoSponsorCategory::Intro => "sb-intro",
+        VideoSponsorCategory::Outro => "sb-outro",
+        VideoSponsorCategory::SelfPromo => "sb-selfpromo",
+        VideoSponsorCategory::Interaction => "sb-interaction",
+        VideoSponsorCategory::Preview
+        | VideoSponsorCategory::Filler
+        | VideoSponsorCategory::MusicOfftopic => "sb-filler",
+    };
+    theme().color(key).unwrap_or(color_sponsor_badge())
 }
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ pub mod migrations;
 pub mod offline;
 pub mod state;
 pub mod transient;
+pub mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -28,12 +29,14 @@ pub use state::{
     AppStateRepo, load_cached_library_snapshot, load_persisted_settings, save_persisted_settings,
 };
 pub use transient::TransientCacheRepo;
+pub use video::VideoStateRepo;
 
 pub struct SqliteCacheStore {
     db_path: PathBuf,
     transient: TransientCacheRepo,
     app_state: AppStateRepo,
     offline: OfflineVaultRepo,
+    video: VideoStateRepo,
 }
 
 impl SqliteCacheStore {
@@ -67,13 +70,15 @@ impl SqliteCacheStore {
         let shared = Arc::new(Mutex::new(conn));
         let transient = TransientCacheRepo::new(shared.clone(), DEFAULT_MAX_AUDIO_CACHE_BYTES);
         let app_state = AppStateRepo::new(shared.clone(), transient.clone());
-        let offline = OfflineVaultRepo::new(shared, downloads_dir);
+        let offline = OfflineVaultRepo::new(shared.clone(), downloads_dir);
+        let video = VideoStateRepo::new(shared);
 
         Ok(Self {
             db_path,
             transient,
             app_state,
             offline,
+            video,
         })
     }
 
@@ -91,6 +96,10 @@ impl SqliteCacheStore {
 
     pub fn offline_vault(&self) -> &OfflineVaultRepo {
         &self.offline
+    }
+
+    pub fn video_state(&self) -> &VideoStateRepo {
+        &self.video
     }
 }
 

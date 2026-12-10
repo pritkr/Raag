@@ -397,11 +397,93 @@ body {
   will-change: transform, opacity;
 }
 
+.nsh-storyboard-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 92;
+  pointer-events: none;
+  width: 172px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(14, 13, 12, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  opacity: 0;
+  transition: opacity 110ms var(--ease-out);
+  will-change: transform, opacity;
+}
+
+.nsh-storyboard-tile {
+  width: 160px;
+  height: 90px;
+  border-radius: 6px;
+  background-color: #0b0a09;
+  background-repeat: no-repeat;
+  overflow: hidden;
+}
+
+.nsh-storyboard-label {
+  margin-top: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: #f6f4f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.nsh-pip-overlay {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 55;
+  width: 264px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(16, 15, 14, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.65);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  color: #f6f4f0;
+}
+
+/* Prevent overlapping scrub previews when the web host renders the pixel-cropped sprite sheet card */
+[data-host-storyboard-active="true"] [data-testid="video-scrub-preview"] {
+  opacity: 0 !important;
+}
+
+@keyframes nsh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nsh-buffering-ring {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 2.5px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #eb7a3c;
+  animation: nsh-spin 680ms linear infinite;
+}
+
+[data-testid="video-loading-spinner"] img {
+  animation: nsh-spin 900ms linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nsh-ambient-blob-a,
   .nsh-ambient-blob-b,
   .nsh-ambient-blob-c,
-  .nsh-ambient-blob-d {
+  .nsh-ambient-blob-d,
+  .nsh-buffering-ring {
     animation: none !important;
   }
   .nsh-pressable:active:not(:disabled),

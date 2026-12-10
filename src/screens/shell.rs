@@ -11,6 +11,7 @@ use std::sync::Arc;
 use nsh_base::{button, input, popover, tab, tabs, theme};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
+use resonance_contract::AppMode;
 use resonance_core::offline::PinnedCollectionKind;
 
 use crate::screens::{
@@ -21,24 +22,28 @@ use crate::screens::{
     listen_together::{ListenTogetherCallbacks, listen_together_screen},
     lyrics, now_playing, queue, search, settings,
     settings_updater_card::updater_top_banner,
+    video_channel, video_home, video_library, video_search, video_shorts, video_subscriptions,
+    video_watch,
 };
-use crate::store::{self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist};
+use crate::store::{
+    self, AppTab, DesktopSidePanel, EntityRoute, LibraryFilter, SidebarPlaylist, VideoTab,
+};
 use crate::ui::controls::{
     GLOBAL_SHORTCUT_GROUPS, active_state_dot, add_to_playlist_sheet, ambient_shell_backdrop,
-    artwork_box, back_button, cast_picker_sheet, command_palette_sheet, confirm_destructive,
-    desktop_player_bar, last_interaction_was_keyboard, live_equalizer_indicator,
-    mark_pointer_interaction, mini_player_bar, modal_sheet_backdrop, search_shortcut_badge,
-    setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button, track_action_sheet,
-    ui_palette_fade_ms, ui_press_ms, ui_press_scale, volume_slider,
+    artwork_box, back_button, cast_picker_sheet, channel_avatar, command_palette_sheet,
+    confirm_destructive, desktop_player_bar, last_interaction_was_keyboard,
+    live_equalizer_indicator, mark_pointer_interaction, mini_player_bar, modal_sheet_backdrop,
+    search_shortcut_badge, setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button,
+    track_action_sheet, ui_palette_fade_ms, ui_press_ms, ui_press_scale, volume_slider,
 };
 use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
 use crate::ui::tokens::{
-    MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, color_control, color_control_fg,
-    color_lyric_inactive, color_on_cover, cover_gradient_pair, eyebrow_label, frosted_bar_surface,
-    frosted_card_surface, frosted_drawer_surface, frosted_header_surface, frosted_sidebar_surface,
-    glass_hairline, glass_specular_hairline, is_desktop_layout, is_desktop_panel_visible, motion,
-    pill_glass_hover, pill_glass_surface, radius_card, radius_panel, radius_pill, radius_tab_inner,
-    sidebar_active_surface,
+    MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, app_canvas_bg, color_control,
+    color_control_fg, color_lyric_inactive, color_on_cover, cover_gradient_pair, eyebrow_label,
+    frosted_bar_surface, frosted_card_surface, frosted_drawer_surface, frosted_header_surface,
+    frosted_sidebar_surface, glass_hairline, glass_specular_hairline, is_desktop_layout,
+    is_desktop_panel_visible, motion, pill_glass_hover, pill_glass_surface, radius_card,
+    radius_inset, radius_panel, radius_pill, radius_tab_inner, sidebar_active_surface,
 };
 
 fn shell_transition_ms() -> f32 {
@@ -247,6 +252,385 @@ fn mobile_nav_item(tab_kind: AppTab, label: &'static str, icon_kind: IconKind) -
         )
 }
 
+fn video_nav_test_id(tab: VideoTab) -> &'static str {
+    match tab {
+        VideoTab::VideoHome => "nav-video-home",
+        VideoTab::Subscriptions => "nav-video-subscriptions",
+        VideoTab::Shorts => "nav-video-shorts",
+        VideoTab::Trending => "nav-video-trending",
+        VideoTab::Watch => "nav-video-watch",
+        VideoTab::Channel => "nav-video-channel",
+        VideoTab::VideoSearch => "nav-video-search",
+        VideoTab::VideoLibrary => "nav-video-library",
+    }
+}
+
+fn mode_switcher_segmented(compact: bool) -> impl IntoElement {
+    let is_video = move || store::app_mode() == AppMode::Video;
+    let is_music = move || store::app_mode() == AppMode::Music;
+
+    view()
+        .test_id("mode-switcher")
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .p_1()
+        .rounded(radius_card)
+        .bg(pill_glass_surface)
+        .border_1()
+        .border_color(glass_hairline)
+        .child(
+            button()
+                .test_id("mode-switch-video")
+                .accessibility_label("Switch to Video mode")
+                .selected(is_video)
+                .flex_1()
+                .min_h(px(if compact {
+                    MOBILE_MIN_TOUCH_TARGET
+                } else {
+                    34.0
+                }))
+                .px_2p5()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_1p5()
+                .rounded(radius_inset)
+                .style_when(is_video, |s| s.bg(sidebar_active_surface))
+                .hover(|s| s.bg(pill_glass_hover))
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .on_press(|| store::set_app_mode(AppMode::Video))
+                .child(icon(IconKind::Video, 14.0, move || {
+                    if is_video() {
+                        theme().primary
+                    } else {
+                        theme().muted_foreground
+                    }
+                }))
+                .child(
+                    text("Video")
+                        .number_of_lines(1)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || {
+                            if is_video() {
+                                theme().foreground
+                            } else {
+                                theme().muted_foreground
+                            }
+                        }),
+                ),
+        )
+        .child(
+            button()
+                .test_id("mode-switch-music")
+                .accessibility_label("Switch to Music mode")
+                .selected(is_music)
+                .flex_1()
+                .min_h(px(if compact {
+                    MOBILE_MIN_TOUCH_TARGET
+                } else {
+                    34.0
+                }))
+                .px_2p5()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap_1p5()
+                .rounded(radius_inset)
+                .style_when(is_music, |s| s.bg(sidebar_active_surface))
+                .hover(|s| s.bg(pill_glass_hover))
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .on_press(|| store::set_app_mode(AppMode::Music))
+                .child(icon(IconKind::Headphones, 14.0, move || {
+                    if is_music() {
+                        theme().primary
+                    } else {
+                        theme().muted_foreground
+                    }
+                }))
+                .child(
+                    text("Music")
+                        .number_of_lines(1)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || {
+                            if is_music() {
+                                theme().foreground
+                            } else {
+                                theme().muted_foreground
+                            }
+                        }),
+                ),
+        )
+}
+
+fn desktop_video_nav_item(
+    tab_kind: VideoTab,
+    label: &'static str,
+    icon_kind: IconKind,
+) -> impl IntoElement {
+    let selected =
+        move || store::active_tab() != AppTab::Settings && store::active_video_tab() == tab_kind;
+    let collapsed = store::sidebar_collapsed;
+
+    button()
+        .test_id(video_nav_test_id(tab_kind))
+        .selected(selected)
+        .accessibility_label(label)
+        .on_press(move || store::set_video_tab(tab_kind))
+        .w_full()
+        .h(px(40.0))
+        .flex_row()
+        .items_center()
+        .style_when(collapsed, |s| s.justify_center().px_2())
+        .style_when(move || !collapsed(), |s| s.gap_3().px_3())
+        .rounded(radius_card)
+        .style_when(selected, |s| {
+            s.bg(sidebar_active_surface)
+                .border_1()
+                .border_color(glass_hairline)
+        })
+        .hover(|s| s.bg(pill_glass_surface))
+        .active(|s| s.opacity(0.84))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .child(icon(icon_kind, 18.0, move || {
+            if selected() {
+                theme().primary
+            } else {
+                theme().muted_foreground
+            }
+        }))
+        .child(when(
+            move || !collapsed(),
+            move || {
+                text(label)
+                    .flex_1()
+                    .number_of_lines(1)
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .style_when(selected, |s| s.font_weight(FontWeight::SEMIBOLD))
+                    .text_color(move || {
+                        if selected() {
+                            theme().foreground
+                        } else {
+                            theme().muted_foreground
+                        }
+                    })
+            },
+        ))
+}
+
+fn mobile_video_nav_item(
+    tab_kind: VideoTab,
+    label: &'static str,
+    icon_kind: IconKind,
+) -> impl IntoElement {
+    let selected =
+        move || store::active_tab() != AppTab::Settings && store::active_video_tab() == tab_kind;
+
+    button()
+        .test_id(video_nav_test_id(tab_kind))
+        .selected(selected)
+        .accessibility_label(label)
+        .on_press(move || store::set_video_tab(tab_kind))
+        .flex_1()
+        .min_h(px(MOBILE_MIN_TOUCH_TARGET))
+        .min_w(px(MOBILE_MIN_TOUCH_TARGET))
+        .items_center()
+        .justify_center()
+        .gap_0p5()
+        .py_1()
+        .rounded(radius_card)
+        .style_when(selected, |s| s.bg(sidebar_active_surface))
+        .hover(|s| s.bg(pill_glass_surface))
+        .active(|s| s.opacity(0.84))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .child(icon(icon_kind, 20.0, move || {
+            if selected() {
+                theme().primary
+            } else {
+                theme().muted_foreground
+            }
+        }))
+        .child(
+            text(label)
+                .number_of_lines(1)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if selected() {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }),
+        )
+}
+
+fn video_background_mini_bar() -> impl IntoElement {
+    let show = move || {
+        if !store::background_video_audio() || store::active_video_detail().is_none() {
+            return false;
+        }
+        let vp = store::video_player_snapshot();
+        if store::app_mode() == AppMode::Video {
+            store::active_tab() != AppTab::Settings
+                && store::active_video_tab() != VideoTab::Watch
+                && (vp.is_playing || vp.position_ms > 0)
+        } else {
+            store::active_tab() != AppTab::NowPlaying
+                && vp.is_playing
+                && !store::player_snapshot().state.is_playing()
+        }
+    };
+    let is_playing = move || store::video_player_snapshot().is_playing;
+
+    when(show, move || {
+        view()
+            .test_id("video-background-mini-bar")
+            .w_full()
+            .flex_shrink_0()
+            .backdrop_blur(px(motion::GLASS_BLUR_BAR))
+            .bg(frosted_bar_surface)
+            .border_t_1()
+            .border_color(glass_hairline)
+            .child(
+                view().w_full().h(px(2.0)).bg(move || theme().muted).child(
+                    view()
+                        .h_full()
+                        .w(move || {
+                            let vp = store::video_player_snapshot();
+                            let ratio = if vp.duration_ms > 0 {
+                                (vp.position_ms as f32 / vp.duration_ms as f32).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            percentage(ratio)
+                        })
+                        .bg(move || theme().primary),
+                ),
+            )
+            .child(
+                view()
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_2p5()
+                    .px_4()
+                    .py_2()
+                    .child(
+                        button()
+                            .accessibility_label("Return to active video")
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .min_h(px(40.0))
+                            .flex_row()
+                            .items_center()
+                            .gap_2p5()
+                            .on_press(|| store::set_video_tab(VideoTab::Watch))
+                            .child(icon(IconKind::Video, 18.0, move || theme().primary))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .gap_0p5()
+                                    .child(
+                                        text(move || {
+                                            SharedString::from(
+                                                store::active_video_detail()
+                                                    .map(|d| d.summary.title)
+                                                    .unwrap_or_default(),
+                                            )
+                                        })
+                                        .number_of_lines(1)
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(move || theme().foreground),
+                                    )
+                                    .child(
+                                        text(move || {
+                                            let p = store::video_player_snapshot();
+                                            let ch = store::active_video_detail()
+                                                .map(|d| d.summary.channel_name)
+                                                .unwrap_or_default();
+                                            let badge = if store::app_mode() == AppMode::Music {
+                                                "Video Audio · "
+                                            } else {
+                                                ""
+                                            };
+                                            SharedString::from(format!(
+                                                "{badge}{ch} · {} / {}",
+                                                resonance_contract::format_video_secs(
+                                                    p.position_ms / 1000
+                                                ),
+                                                resonance_contract::format_video_secs(
+                                                    p.duration_ms / 1000
+                                                )
+                                            ))
+                                        })
+                                        .number_of_lines(1)
+                                        .text_xs()
+                                        .tabular_nums()
+                                        .text_color(move || theme().muted_foreground),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                button()
+                                    .test_id("video-mini-play-pause")
+                                    .accessibility_label(move || {
+                                        Some(SharedString::from(if is_playing() {
+                                            "Pause"
+                                        } else {
+                                            "Play"
+                                        }))
+                                    })
+                                    .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .bg(color_control)
+                                    .on_press(store::video_toggle_play_pause)
+                                    .child(reactive_icon(
+                                        move || {
+                                            if is_playing() {
+                                                IconKind::Pause
+                                            } else {
+                                                IconKind::Play
+                                            }
+                                        },
+                                        16.0,
+                                        color_control_fg,
+                                    )),
+                            )
+                            .child(
+                                button()
+                                    .test_id("video-mini-close")
+                                    .accessibility_label("Stop background video playback")
+                                    .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .on_press(store::video_stop_background_playback)
+                                    .child(icon(IconKind::Close, 16.0, move || {
+                                        theme().muted_foreground
+                                    })),
+                            ),
+                    ),
+            )
+    })
+}
+
 fn has_active_entity_screen() -> bool {
     store::current_entity_route().is_some()
 }
@@ -435,52 +819,95 @@ fn wired_listen_together_screen() -> impl IntoElement {
 }
 
 fn active_screen() -> impl IntoElement {
-    view().flex_1().min_h(px(0.0)).child(
-        when(has_active_entity_screen, || {
-            dynamic(render_active_entity_screen)
-        })
-        .otherwise(|| {
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(when(
-                    move || store::active_tab() == AppTab::Home,
-                    home::home_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::Explore,
-                    explore::explore_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::Search,
-                    search::search_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::Queue,
-                    queue::queue_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::NowPlaying,
-                    now_playing::now_playing_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::Lyrics,
-                    lyrics::lyrics_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::Library,
-                    library::library_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::ListenTogether,
-                    wired_listen_together_screen,
-                ))
-                .child(when(
-                    move || store::active_tab() == AppTab::Settings,
-                    settings::settings_screen,
-                ))
-        }),
-    )
+    let is_settings = move || store::active_tab() == AppTab::Settings;
+    let is_video_mode = move || store::app_mode() == AppMode::Video;
+
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .child(
+            when(is_settings, settings::settings_screen).otherwise(move || {
+                when(is_video_mode, || {
+                    view()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::VideoHome,
+                            video_home::video_home_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::Subscriptions,
+                            video_subscriptions::video_subscriptions_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::Shorts,
+                            video_shorts::video_shorts_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::Trending,
+                            video_home::video_trending_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::Watch,
+                            video_watch::video_watch_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::Channel,
+                            video_channel::video_channel_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::VideoSearch,
+                            video_search::video_search_screen,
+                        ))
+                        .child(when(
+                            move || store::active_video_tab() == VideoTab::VideoLibrary,
+                            video_library::video_library_screen,
+                        ))
+                })
+                .otherwise(|| {
+                    when(has_active_entity_screen, || {
+                        dynamic(render_active_entity_screen)
+                    })
+                    .otherwise(|| {
+                        view()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .child(when(
+                                move || store::active_tab() == AppTab::Home,
+                                home::home_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::Explore,
+                                explore::explore_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::Search,
+                                search::search_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::Queue,
+                                queue::queue_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::NowPlaying,
+                                now_playing::now_playing_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::Lyrics,
+                                lyrics::lyrics_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::Library,
+                                library::library_screen,
+                            ))
+                            .child(when(
+                                move || store::active_tab() == AppTab::ListenTogether,
+                                wired_listen_together_screen,
+                            ))
+                    })
+                })
+            }),
+        )
 }
 
 /// Floating Sonner-style interruptible notification toast (zero layout shift).
@@ -911,49 +1338,214 @@ fn desktop_sidebar() -> impl IntoElement {
                     },
                 )),
         )
-        // Primary navigation in exact ytm-rs order: Home, Explore, Library, Listen together
+        // Mode Switcher (`Video | Music`)
         .child(
-            view()
-                .gap_1()
-                .child(desktop_nav_item(AppTab::Home, "Home", IconKind::Home))
-                .child(desktop_nav_item(
-                    AppTab::Explore,
-                    "Explore",
-                    IconKind::Explore,
-                ))
-                .child(desktop_nav_item(
-                    AppTab::Library,
-                    "Library",
-                    IconKind::Library,
-                ))
-                .child(desktop_nav_item(
-                    AppTab::ListenTogether,
-                    "Listen together",
-                    IconKind::ListenTogether,
-                )),
+            when(
+                move || !collapsed(),
+                || view().mb_2().child(mode_switcher_segmented(false)),
+            )
+            .otherwise(|| {
+                button()
+                    .test_id("mode-switch-compact")
+                    .accessibility_label("Switch Video or Music mode")
+                    .w_full()
+                    .h(px(36.0))
+                    .mb_2()
+                    .items_center()
+                    .justify_center()
+                    .rounded(radius_card)
+                    .bg(pill_glass_surface)
+                    .border_1()
+                    .border_color(glass_hairline)
+                    .hover(|s| s.bg(pill_glass_hover))
+                    .on_press(|| {
+                        let next = if store::app_mode() == AppMode::Video {
+                            AppMode::Music
+                        } else {
+                            AppMode::Video
+                        };
+                        store::set_app_mode(next);
+                    })
+                    .child(reactive_icon(
+                        || {
+                            if store::app_mode() == AppMode::Video {
+                                IconKind::Video
+                            } else {
+                                IconKind::Headphones
+                            }
+                        },
+                        16.0,
+                        move || theme().primary,
+                    ))
+            }),
         )
-        // Divider + PLAYLISTS header
+        // Mode-aware primary navigation
+        .child(
+            when(
+                || store::app_mode() == AppMode::Video,
+                || {
+                    view()
+                        .gap_1()
+                        .child(desktop_video_nav_item(
+                            VideoTab::VideoHome,
+                            "Home",
+                            IconKind::Home,
+                        ))
+                        .child(desktop_video_nav_item(
+                            VideoTab::Subscriptions,
+                            "Subscriptions",
+                            IconKind::Tv,
+                        ))
+                        .child(desktop_video_nav_item(
+                            VideoTab::Shorts,
+                            "Shorts",
+                            IconKind::Zap,
+                        ))
+                        .child(desktop_video_nav_item(
+                            VideoTab::Trending,
+                            "Trending",
+                            IconKind::Flame,
+                        ))
+                        .child(desktop_video_nav_item(
+                            VideoTab::VideoLibrary,
+                            "Library",
+                            IconKind::Library,
+                        ))
+                },
+            )
+            .otherwise(|| {
+                view()
+                    .gap_1()
+                    .child(desktop_nav_item(AppTab::Home, "Home", IconKind::Home))
+                    .child(desktop_nav_item(
+                        AppTab::Explore,
+                        "Explore",
+                        IconKind::Explore,
+                    ))
+                    .child(desktop_nav_item(
+                        AppTab::Library,
+                        "Library",
+                        IconKind::Library,
+                    ))
+                    .child(desktop_nav_item(
+                        AppTab::ListenTogether,
+                        "Listen together",
+                        IconKind::ListenTogether,
+                    ))
+            }),
+        )
+        // Divider + Subscriptions (Video mode) or Playlists (Music mode)
         .child(view().h(px(1.0)).w_full().bg(glass_hairline).my_2())
         .child(when(
             move || !collapsed(),
-            || view().px_3().pb_1().child(eyebrow_label("Playlists")),
+            || {
+                view().px_3().pb_1().child(eyebrow_label(move || {
+                    if store::app_mode() == AppMode::Video {
+                        SharedString::from("Subscriptions")
+                    } else {
+                        SharedString::from("Playlists")
+                    }
+                }))
+            },
         ))
-        // Independently scrollable playlists list
+        // Independently scrollable Subscriptions / Playlists list
         .child(scroll().flex_1().min_h(px(0.0)).child(dynamic(move || {
             let is_collapsed = collapsed();
+            if store::app_mode() == AppMode::Video {
+                let subs = store::video_subscriptions();
+                return view()
+                    .gap_0p5()
+                    .children(subs.into_iter().map(move |sub| {
+                        let cid = sub.channel_id.clone();
+                        let name = sub.name.clone();
+                        button()
+                            .accessibility_label(format!("Open channel {}", name))
+                            .w_full()
+                            .min_h(px(44.0))
+                            .flex_row()
+                            .items_center()
+                            .when(is_collapsed, |b| b.justify_center().px_2().py_1())
+                            .when(!is_collapsed, |b| b.gap_2p5().px_2().py_1p5())
+                            .rounded(radius_card)
+                            .hover(|s| s.bg(pill_glass_surface))
+                            .focus_visible(|s| {
+                                s.outline(px(2.0)).outline_color(move || theme().ring)
+                            })
+                            .on_press(move || store::open_channel(cid.clone()))
+                            .child(channel_avatar(name.clone(), sub.avatar_url, 30.0))
+                            .when(!is_collapsed, |b| {
+                                b.child(
+                                    text(name)
+                                        .flex_1()
+                                        .number_of_lines(1)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                            })
+                    }))
+                    .into_element();
+            }
             let list = playlists_memo.get();
-            view().gap_0p5().children(
-                list.into_iter()
-                    .map(move |pl| sidebar_playlist_row(pl, is_collapsed)),
-            )
+            view()
+                .gap_0p5()
+                .children(
+                    list.into_iter()
+                        .map(move |pl| sidebar_playlist_row(pl, is_collapsed)),
+                )
+                .into_element()
         })))
         // Bottom-pinned Settings item
         .child(view().h(px(1.0)).w_full().bg(glass_hairline).my_1())
-        .child(desktop_nav_item(
-            AppTab::Settings,
-            "Settings",
-            IconKind::Settings,
-        ))
+        .child(
+            button()
+                .test_id("nav-settings")
+                .selected(move || store::active_tab() == AppTab::Settings)
+                .accessibility_label("Settings")
+                .on_press(store::open_settings_from_any_mode)
+                .w_full()
+                .h(px(40.0))
+                .flex_row()
+                .items_center()
+                .style_when(collapsed, |s| s.justify_center().px_2())
+                .style_when(move || !collapsed(), |s| s.gap_3().px_3())
+                .rounded(radius_card)
+                .style_when(
+                    move || store::active_tab() == AppTab::Settings,
+                    |s| {
+                        s.bg(sidebar_active_surface)
+                            .border_1()
+                            .border_color(glass_hairline)
+                    },
+                )
+                .hover(|s| s.bg(pill_glass_surface))
+                .active(|s| s.opacity(0.84))
+                .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+                .child(icon(IconKind::Settings, 18.0, move || {
+                    if store::active_tab() == AppTab::Settings {
+                        theme().foreground
+                    } else {
+                        theme().muted_foreground
+                    }
+                }))
+                .child(when(
+                    move || !collapsed(),
+                    || {
+                        text("Settings")
+                            .flex_1()
+                            .number_of_lines(1)
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || {
+                                if store::active_tab() == AppTab::Settings {
+                                    theme().foreground
+                                } else {
+                                    theme().muted_foreground
+                                }
+                            })
+                    },
+                )),
+        )
 }
 
 fn search_suggestions_dropdown(header_query: Signal<String>) -> impl IntoElement {
@@ -1250,7 +1842,13 @@ fn desktop_top_header() -> impl IntoElement {
                             "Refresh Home",
                             true,
                             move || theme().muted_foreground,
-                            store::refresh_home,
+                            || {
+                                if store::app_mode() == AppMode::Video {
+                                    store::load_video_home();
+                                } else {
+                                    store::refresh_home();
+                                }
+                            },
                         )),
                 )
                 // Center: Pill-shaped search bar + floating live suggestions dropdown
@@ -1298,8 +1896,14 @@ fn desktop_top_header() -> impl IntoElement {
                                             })
                                             .on_press(move || {
                                                 store::set_search_dropdown_open(false);
-                                                store::run_search(&header_query.get_untracked());
-                                                store::set_tab(AppTab::Search);
+                                                let q = header_query.get_untracked();
+                                                if store::app_mode() == AppMode::Video {
+                                                    store::set_video_search_query(q);
+                                                    store::submit_video_search();
+                                                } else {
+                                                    store::run_search(&q);
+                                                    store::set_tab(AppTab::Search);
+                                                }
                                             })
                                             .child(icon(IconKind::Search, 16.0, move || {
                                                 theme().muted_foreground
@@ -1311,29 +1915,46 @@ fn desktop_top_header() -> impl IntoElement {
                                             .value(move || header_query.get())
                                             .on_focus(|| {
                                                 crate::ui::controls::set_text_input_focused(true);
-                                                store::set_search_dropdown_open(true);
+                                                if store::app_mode() == AppMode::Music {
+                                                    store::set_search_dropdown_open(true);
+                                                }
                                             })
                                             .on_blur(|| {
                                                 crate::ui::controls::set_text_input_focused(false);
                                             })
                                             .on_change(move |txt: &str| {
                                                 header_query.set(txt.to_owned());
-                                                store::fetch_search_suggestions(txt);
-                                                store::set_search_dropdown_open(true);
-                                                store::run_search(txt);
-                                                if !txt.trim().is_empty()
-                                                    && store::active_tab() != AppTab::Search
-                                                {
-                                                    store::set_tab(AppTab::Search);
+                                                if store::app_mode() == AppMode::Video {
+                                                    store::set_video_search_query(txt);
+                                                    if !txt.trim().is_empty()
+                                                        && store::active_video_tab()
+                                                            != VideoTab::VideoSearch
+                                                    {
+                                                        store::set_video_tab(VideoTab::VideoSearch);
+                                                    }
+                                                } else {
+                                                    store::fetch_search_suggestions(txt);
+                                                    store::set_search_dropdown_open(true);
+                                                    store::run_search(txt);
+                                                    if !txt.trim().is_empty()
+                                                        && store::active_tab() != AppTab::Search
+                                                    {
+                                                        store::set_tab(AppTab::Search);
+                                                    }
                                                 }
                                             })
                                             .on_submit(move |txt: &str| {
                                                 header_query.set(txt.to_owned());
                                                 store::set_search_dropdown_open(false);
-                                                store::run_search(txt);
-                                                store::set_tab(AppTab::Search);
+                                                if store::app_mode() == AppMode::Video {
+                                                    store::set_video_search_query(txt);
+                                                    store::submit_video_search();
+                                                } else {
+                                                    store::run_search(txt);
+                                                    store::set_tab(AppTab::Search);
+                                                }
                                             })
-                                            .placeholder("Search songs, albums, artists, podcasts")
+                                            .placeholder("Search videos, songs, channels, artists")
                                             .placeholder_color(|| color(theme().muted_foreground))
                                             .caret_color(|| color(theme().primary))
                                             .return_key_type(ReturnKeyType::Search)
@@ -1355,7 +1976,11 @@ fn desktop_top_header() -> impl IntoElement {
                                                 move || {
                                                     header_query.set(String::new());
                                                     store::set_search_dropdown_open(false);
-                                                    store::run_search("");
+                                                    if store::app_mode() == AppMode::Video {
+                                                        store::set_video_search_query("");
+                                                    } else {
+                                                        store::run_search("");
+                                                    }
                                                 },
                                             )
                                         },
@@ -1973,70 +2598,110 @@ fn mobile_top_header() -> impl IntoElement {
                         .flex_row()
                         .items_center()
                         .gap_1()
-                        .child(
-                            button()
-                                .test_id("nav-rooms")
-                                .selected(move || store::active_tab() == AppTab::ListenTogether)
-                                .accessibility_label("Listen together")
-                                .w(px(MOBILE_MIN_TOUCH_TARGET))
-                                .h(px(MOBILE_MIN_TOUCH_TARGET))
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap_0p5()
-                                .rounded_full()
-                                .style_when(
-                                    move || store::active_tab() == AppTab::ListenTogether,
-                                    |s| s.bg(sidebar_active_surface),
-                                )
-                                .hover(|s| s.bg(pill_glass_hover))
-                                .focus_visible(|s| {
-                                    s.outline(px(2.0)).outline_color(move || theme().ring)
-                                })
-                                .on_press(|| store::set_tab(AppTab::ListenTogether))
-                                .child(icon(IconKind::ListenTogether, 20.0, move || {
-                                    if store::active_tab() == AppTab::ListenTogether {
-                                        theme().primary
-                                    } else {
-                                        theme().foreground
-                                    }
-                                }))
-                                .child(active_state_dot(move || {
-                                    store::active_tab() == AppTab::ListenTogether
-                                })),
-                        )
-                        .child(
-                            button()
-                                .test_id("nav-queue")
-                                .selected(move || store::active_tab() == AppTab::Queue)
-                                .accessibility_label("Queue")
-                                .w(px(MOBILE_MIN_TOUCH_TARGET))
-                                .h(px(MOBILE_MIN_TOUCH_TARGET))
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap_0p5()
-                                .rounded_full()
-                                .style_when(
-                                    move || store::active_tab() == AppTab::Queue,
-                                    |s| s.bg(sidebar_active_surface),
-                                )
-                                .hover(|s| s.bg(pill_glass_hover))
-                                .focus_visible(|s| {
-                                    s.outline(px(2.0)).outline_color(move || theme().ring)
-                                })
-                                .on_press(|| store::set_tab(AppTab::Queue))
-                                .child(icon(IconKind::Queue, 20.0, move || {
-                                    if store::active_tab() == AppTab::Queue {
-                                        theme().primary
-                                    } else {
-                                        theme().foreground
-                                    }
-                                }))
-                                .child(active_state_dot(move || {
-                                    store::active_tab() == AppTab::Queue
-                                })),
-                        )
+                        .child(mode_switcher_segmented(true))
+                        .child(when(
+                            || store::app_mode() == AppMode::Video,
+                            || {
+                                button()
+                                    .test_id("nav-video-search-top")
+                                    .accessibility_label("Search Videos")
+                                    .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .h(px(MOBILE_MIN_TOUCH_TARGET))
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .on_press(|| store::set_video_tab(VideoTab::VideoSearch))
+                                    .child(icon(IconKind::Search, 20.0, move || theme().foreground))
+                            },
+                        ))
+                        .child(when(
+                            || store::app_mode() == AppMode::Music,
+                            || {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .child(
+                                        button()
+                                            .test_id("nav-rooms")
+                                            .selected(move || {
+                                                store::active_tab() == AppTab::ListenTogether
+                                            })
+                                            .accessibility_label("Listen together")
+                                            .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                            .h(px(MOBILE_MIN_TOUCH_TARGET))
+                                            .flex_col()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_0p5()
+                                            .rounded_full()
+                                            .style_when(
+                                                move || {
+                                                    store::active_tab() == AppTab::ListenTogether
+                                                },
+                                                |s| s.bg(sidebar_active_surface),
+                                            )
+                                            .hover(|s| s.bg(pill_glass_hover))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
+                                            .on_press(|| store::set_tab(AppTab::ListenTogether))
+                                            .child(icon(
+                                                IconKind::ListenTogether,
+                                                20.0,
+                                                move || {
+                                                    if store::active_tab() == AppTab::ListenTogether
+                                                    {
+                                                        theme().primary
+                                                    } else {
+                                                        theme().foreground
+                                                    }
+                                                },
+                                            ))
+                                            .child(active_state_dot(move || {
+                                                store::active_tab() == AppTab::ListenTogether
+                                            })),
+                                    )
+                                    .child(
+                                        button()
+                                            .test_id("nav-queue")
+                                            .selected(move || store::active_tab() == AppTab::Queue)
+                                            .accessibility_label("Queue")
+                                            .w(px(MOBILE_MIN_TOUCH_TARGET))
+                                            .h(px(MOBILE_MIN_TOUCH_TARGET))
+                                            .flex_col()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_0p5()
+                                            .rounded_full()
+                                            .style_when(
+                                                move || store::active_tab() == AppTab::Queue,
+                                                |s| s.bg(sidebar_active_surface),
+                                            )
+                                            .hover(|s| s.bg(pill_glass_hover))
+                                            .focus_visible(|s| {
+                                                s.outline(px(2.0))
+                                                    .outline_color(move || theme().ring)
+                                            })
+                                            .on_press(|| store::set_tab(AppTab::Queue))
+                                            .child(icon(IconKind::Queue, 20.0, move || {
+                                                if store::active_tab() == AppTab::Queue {
+                                                    theme().primary
+                                                } else {
+                                                    theme().foreground
+                                                }
+                                            }))
+                                            .child(active_state_dot(move || {
+                                                store::active_tab() == AppTab::Queue
+                                            })),
+                                    )
+                            },
+                        ))
                         .child(
                             button()
                                 .test_id("nav-settings")
@@ -2057,7 +2722,7 @@ fn mobile_top_header() -> impl IntoElement {
                                 .focus_visible(|s| {
                                     s.outline(px(2.0)).outline_color(move || theme().ring)
                                 })
-                                .on_press(|| store::set_tab(AppTab::Settings))
+                                .on_press(store::open_settings_from_any_mode)
                                 .child(icon(IconKind::Settings, 20.0, move || {
                                     if store::active_tab() == AppTab::Settings {
                                         theme().primary
@@ -2090,18 +2755,62 @@ fn mobile_bottom_nav() -> impl IntoElement {
         .ease_out()
         .border_t_1()
         .border_color(glass_hairline)
-        .child(mobile_nav_item(AppTab::Home, "Home", IconKind::Home))
-        .child(mobile_nav_item(
-            AppTab::Explore,
-            "Explore",
-            IconKind::Explore,
-        ))
-        .child(mobile_nav_item(AppTab::Search, "Search", IconKind::Search))
-        .child(mobile_nav_item(
-            AppTab::Library,
-            "Library",
-            IconKind::Library,
-        ))
+        .child(
+            when(
+                || store::app_mode() == AppMode::Video,
+                || {
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .items_center()
+                        .justify_around()
+                        .child(mobile_video_nav_item(
+                            VideoTab::VideoHome,
+                            "Home",
+                            IconKind::Home,
+                        ))
+                        .child(mobile_video_nav_item(
+                            VideoTab::Subscriptions,
+                            "Subs",
+                            IconKind::Tv,
+                        ))
+                        .child(mobile_video_nav_item(
+                            VideoTab::Shorts,
+                            "Shorts",
+                            IconKind::Zap,
+                        ))
+                        .child(mobile_video_nav_item(
+                            VideoTab::Trending,
+                            "Trend",
+                            IconKind::Flame,
+                        ))
+                        .child(mobile_video_nav_item(
+                            VideoTab::VideoLibrary,
+                            "Library",
+                            IconKind::Library,
+                        ))
+                },
+            )
+            .otherwise(|| {
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .justify_around()
+                    .child(mobile_nav_item(AppTab::Home, "Home", IconKind::Home))
+                    .child(mobile_nav_item(
+                        AppTab::Explore,
+                        "Explore",
+                        IconKind::Explore,
+                    ))
+                    .child(mobile_nav_item(AppTab::Search, "Search", IconKind::Search))
+                    .child(mobile_nav_item(
+                        AppTab::Library,
+                        "Library",
+                        IconKind::Library,
+                    ))
+            }),
+        )
 }
 
 fn floating_miniplayer_overlay() -> impl IntoElement {
@@ -2403,7 +3112,7 @@ pub fn app_shell() -> impl IntoElement {
         .relative()
         .flex_1()
         .overflow_hidden()
-        .bg(move || theme().background)
+        .bg(app_canvas_bg)
         // Full-window dynamic moving blurred-glass ambient backdrop (outside all virtual lists)
         .child(ambient_shell_backdrop())
         .child(
@@ -2424,7 +3133,10 @@ pub fn app_shell() -> impl IntoElement {
                                     .flex_row()
                                     // Full-window Now Playing slides over the left sidebar (matching ytm-rs)
                                     .child(when(
-                                        move || store::active_tab() != AppTab::NowPlaying,
+                                        move || {
+                                            store::app_mode() == AppMode::Video
+                                                || store::active_tab() != AppTab::NowPlaying
+                                        },
                                         desktop_sidebar,
                                     ))
                                     .child(
@@ -2437,16 +3149,23 @@ pub fn app_shell() -> impl IntoElement {
                                             .child(dynamic(move || {
                                                 updater_top_banner(
                                                     store::updater_available(),
-                                                    Rc::new(|| store::set_tab(AppTab::Settings)),
+                                                    Rc::new(store::open_settings_from_any_mode),
                                                     Rc::new(store::dismiss_updater_banner),
                                                 )
                                                 .into_element()
                                             }))
                                             .child(active_screen()),
                                     )
-                                    .child(desktop_side_panel()),
+                                    .child(when(
+                                        || store::app_mode() == AppMode::Music,
+                                        desktop_side_panel,
+                                    )),
                             )
-                            .child(desktop_player_bar())
+                            .child(video_background_mini_bar())
+                            .child(when(
+                                || store::app_mode() == AppMode::Music,
+                                desktop_player_bar,
+                            ))
                     })
                     .otherwise(|| {
                         view()
@@ -2454,7 +3173,11 @@ pub fn app_shell() -> impl IntoElement {
                             .pt_safe_area()
                             .child(mobile_top_header())
                             .child(active_screen())
-                            .child(persistent_mini_player())
+                            .child(video_background_mini_bar())
+                            .child(when(
+                                || store::app_mode() == AppMode::Music,
+                                persistent_mini_player,
+                            ))
                             .child(mobile_bottom_nav())
                     }),
                 ),

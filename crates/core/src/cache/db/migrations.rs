@@ -1,9 +1,9 @@
-//! SQLite schema migrations (`user_version` v1 -> v3).
+//! SQLite schema migrations (`user_version` v1 -> v4).
 
 use resonance_contract::{CacheError, CoreError, CoreResult, OfflineStorageError};
 use rusqlite::Connection;
 
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 
 pub fn migrate_all(conn: &Connection) -> CoreResult<()> {
     let version: i32 = conn
@@ -18,6 +18,9 @@ pub fn migrate_all(conn: &Connection) -> CoreResult<()> {
     }
     if version < 3 {
         migrate_v3(conn)?;
+    }
+    if version < 4 {
+        migrate_v4(conn)?;
     }
     Ok(())
 }
@@ -133,5 +136,42 @@ fn migrate_v3(conn: &Connection) -> CoreResult<()> {
         ",
     )
     .map_err(|e| CoreError::OfflineStorage(OfflineStorageError::Sqlite(e.to_string())))?;
+    Ok(())
+}
+
+fn migrate_v4(conn: &Connection) -> CoreResult<()> {
+    conn.execute_batch(
+        "
+        BEGIN IMMEDIATE;
+        CREATE TABLE IF NOT EXISTS video_subscriptions (
+            channel_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            avatar_url TEXT,
+            subscriber_text TEXT NOT NULL DEFAULT '',
+            subscribed_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_video_subs_time ON video_subscriptions(subscribed_at DESC);
+
+        CREATE TABLE IF NOT EXISTS video_watch_history (
+            video_id TEXT PRIMARY KEY,
+            video_json TEXT NOT NULL,
+            position_secs INTEGER NOT NULL DEFAULT 0,
+            duration_secs INTEGER NOT NULL DEFAULT 0,
+            watched_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_video_history_time ON video_watch_history(watched_at DESC);
+
+        CREATE TABLE IF NOT EXISTS video_downloads (
+            video_id TEXT PRIMARY KEY,
+            record_json TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_video_downloads_time ON video_downloads(updated_at DESC);
+
+        PRAGMA user_version = 4;
+        COMMIT;
+        ",
+    )
+    .map_err(|e| CoreError::Cache(CacheError::Sqlite(e.to_string())))?;
     Ok(())
 }

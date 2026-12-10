@@ -84,6 +84,63 @@ export interface NshPlaybackTelemetry {
   toastKey: string | null;
 }
 
+export interface NshVideoChapter {
+  startSecs: number;
+  title: string;
+}
+
+export interface NshStoryboardSpec {
+  templateUrl: string;
+  frameWidth: number;
+  frameHeight: number;
+  cols: number;
+  rows: number;
+  intervalMs: number;
+  frameCount: number;
+}
+
+export interface NshVideoSponsorSegment {
+  category: string;
+  startSecs: number;
+  endSecs: number;
+}
+
+export interface NshVideoPlayerTelemetry {
+  appMode: 'video' | 'music';
+  videoTab:
+    | 'home'
+    | 'subscriptions'
+    | 'shorts'
+    | 'trending'
+    | 'watch'
+    | 'channel'
+    | 'search'
+    | 'library';
+  videoId: string | null;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  bufferedMs: number;
+  baseRate: number;
+  effectiveRate: number;
+  isHolding2x: boolean;
+  volume: number;
+  muted: boolean;
+  isFullscreen: boolean;
+  isPip: boolean;
+  audioOnly: boolean;
+  activeQuality: string;
+  activeCaptionLang: string | null;
+  loadingStartedAtMs: number | null;
+  chapters: NshVideoChapter[];
+  storyboard: NshStoryboardSpec | null;
+  sponsorSegments: NshVideoSponsorSegment[];
+  videoThemePreset?: string;
+  title?: string | null;
+  channelName?: string | null;
+  thumbnailUrl?: string | null;
+}
+
 export interface NshTreeResponse {
   version: number;
   engine: string;
@@ -95,6 +152,7 @@ export interface NshTreeResponse {
   apkSizeBytes: number;
   ambient?: NshAmbientPayload;
   playback?: NshPlaybackTelemetry;
+  videoPlayer?: NshVideoPlayerTelemetry;
   root: NshNode | null;
 }
 
@@ -590,6 +648,142 @@ export function computeWaapiProgressSpec(
   const endScale = Math.max(1, endRatio / startRatio);
   return { startRatio, endScale, durationMs };
 }
+
+export const VIDEO_RESUME_STORAGE_PREFIX = 'raag:video-resume:';
+
+function isSafeStorageVideoId(videoId: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(videoId);
+}
+
+/**
+ * Reads a persisted resume timestamp (in whole seconds) for a given video ID.
+ * Returns `0` when absent, malformed, or unavailable in the current environment.
+ */
+export function readVideoResumeSecs(videoId: string): number {
+  if (!isSafeStorageVideoId(videoId) || typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(`${VIDEO_RESUME_STORAGE_PREFIX}${videoId}`);
+    if (!raw) return 0;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 5 ? parsed : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Persists a video playback resume position to localStorage.
+ * Automatically clears completed videos (>= 95%) and ignores positions < 5s.
+ */
+export function writeVideoResumeSecs(
+  videoId: string,
+  positionSecs: number,
+  durationSecs: number,
+): void {
+  if (!isSafeStorageVideoId(videoId) || typeof window === 'undefined') return;
+  try {
+    const key = `${VIDEO_RESUME_STORAGE_PREFIX}${videoId}`;
+    const cleanPos = Math.max(0, Math.floor(positionSecs));
+    const cleanDur = Math.max(0, Math.floor(durationSecs));
+    if (cleanDur > 0 && cleanPos / cleanDur >= 0.95) {
+      window.localStorage.removeItem(key);
+      return;
+    }
+    if (cleanPos < 5) {
+      return;
+    }
+    window.localStorage.setItem(key, String(cleanPos));
+  } catch {
+    // Ignore storage quota or privacy-mode failures
+  }
+}
+
+export interface StoryboardCropResult {
+  sheetUrl: string;
+  sheetIndex: number;
+  frameIndex: number;
+  xPx: number;
+  yPx: number;
+  widthPx: number;
+  heightPx: number;
+  sheetWidthPx: number;
+  sheetHeightPx: number;
+}
+
+/**
+ * Resolves the exact storyboard sprite sheet URL and tile crop coordinates for a hover timestamp.
+ */
+export function computeStoryboardCrop(
+  spec: NshStoryboardSpec | null | undefined,
+  hoverMs: number,
+): StoryboardCropResult | null {
+  if (
+    !spec ||
+    spec.cols <= 0 ||
+    spec.rows <= 0 ||
+    spec.frameWidth <= 0 ||
+    spec.frameHeight <= 0 ||
+    !Number.isFinite(hoverMs)
+  ) {
+    return null;
+  }
+  const interval = Math.max(1000, spec.intervalMs);
+  const clampedHover = Math.max(0, hoverMs);
+  const maxIdx = Math.max(0, spec.frameCount - 1);
+  const frameIndex = Math.min(maxIdx, Math.floor(clampedHover / interval));
+  const framesPerSheet = Math.max(1, spec.cols * spec.rows);
+  const sheetIndex = Math.floor(frameIndex / framesPerSheet);
+  const inSheet = frameIndex % framesPerSheet;
+  const col = inSheet % spec.cols;
+  const row = Math.floor(inSheet / spec.cols);
+  const sheetUrl = spec.templateUrl.replace('$M', String(sheetIndex));
+  return {
+    sheetUrl,
+    sheetIndex,
+    frameIndex,
+    xPx: col * spec.frameWidth,
+    yPx: row * spec.frameHeight,
+    widthPx: spec.frameWidth,
+    heightPx: spec.frameHeight,
+    sheetWidthPx: spec.cols * spec.frameWidth,
+    sheetHeightPx: spec.rows * spec.frameHeight,
+  };
+}
+
+/**
+ * Formats a video scrub timestamp paired with the active chapter title (if any).
+ */
+export function formatChapterHoverLabel(
+  hoverMs: number,
+  chapters: readonly NshVideoChapter[],
+): string {
+  const ts = formatScrubTimestamp(hoverMs);
+  if (!chapters.length) return ts;
+  const hoverSecs = Math.max(0, Math.floor(hoverMs / 1000));
+  let activeTitle: string | null = null;
+  for (const ch of chapters) {
+    if (hoverSecs >= ch.startSecs) {
+      activeTitle = ch.title;
+    } else {
+      break;
+    }
+  }
+  return activeTitle ? `${ts} · ${activeTitle}` : ts;
+}
+
+/**
+ * Returns true strictly when buffering has persisted beyond the delayed-spinner threshold (default 300ms).
+ */
+export function shouldShowDelayedSpinner(
+  loadingStartedMs: number | null | undefined,
+  nowMs: number,
+  delayMs = 300,
+): boolean {
+  if (loadingStartedMs === null || loadingStartedMs === undefined) return false;
+  if (!Number.isFinite(loadingStartedMs) || !Number.isFinite(nowMs)) return false;
+  return nowMs - loadingStartedMs > delayMs;
+}
+
 
 
 

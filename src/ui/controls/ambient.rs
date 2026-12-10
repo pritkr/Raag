@@ -430,25 +430,47 @@ fn lerp_oklab(a: Hsla, b: Hsla, t: f32) -> Hsla {
     srgb_f32_to_hsla(r, g, b_ch, a.a + (b.a - a.a) * t)
 }
 
-fn is_immersive_tab(tab: store::AppTab) -> bool {
-    matches!(tab, store::AppTab::NowPlaying | store::AppTab::Lyrics)
+fn is_immersive_stage() -> bool {
+    if store::app_mode() == resonance_contract::AppMode::Video {
+        matches!(
+            store::active_video_tab(),
+            store::VideoTab::Watch | store::VideoTab::Shorts
+        )
+    } else {
+        matches!(
+            store::active_tab(),
+            store::AppTab::NowPlaying | store::AppTab::Lyrics
+        )
+    }
+}
+
+fn is_ambient_media_playing() -> bool {
+    if store::app_mode() == resonance_contract::AppMode::Video {
+        store::video_player_snapshot().is_playing
+    } else {
+        store::player_snapshot().state.is_playing()
+    }
+}
+
+fn ambient_shader_enabled() -> bool {
+    store::dynamic_background() && store::video_theme_preset().uses_dynamic_ambient()
 }
 
 /// Single full-window drifting blurred-glass ambient backdrop mounted once behind the entire
-/// app shell (sidebar, top bar, browse screens, Now Playing, Synced Lyrics, queue drawer, and
-/// player bar). Smoothly ramps intensity between calm browse (`0.72`) and immersive Now Playing
-/// / Lyrics (`1.0`) — eliminating double-stacked full-screen shader fill rate.
+/// app shell (sidebar, top bar, browse screens, Now Playing, Synced Lyrics, Video Watch, and
+/// player bar). Smoothly ramps intensity between calm browse (`0.72`) and immersive Watch /
+/// Now Playing (`1.0`) — and turns off completely in OLED Material Black / Material Light.
 pub fn ambient_shell_backdrop() -> impl IntoElement {
     let initial_palette = store::active_ambient_palette();
     let initial_preset = store::appearance_preset();
-    let initial_immersive = is_immersive_tab(store::active_tab());
+    let initial_immersive = is_immersive_stage();
     update_ambient_mirror(
         initial_palette,
         initial_preset,
-        store::dynamic_background(),
+        ambient_shader_enabled(),
         store::theme_choice(),
         store::reduced_motion(),
-        store::player_snapshot().state.is_playing(),
+        is_ambient_media_playing(),
         initial_immersive,
     );
     let initial = ambient_shader_palette_triple(initial_palette);
@@ -489,11 +511,11 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
     effect(move || {
         let palette = store::active_ambient_palette();
         let preset = store::appearance_preset();
-        let dynamic_enabled = store::dynamic_background();
+        let dynamic_enabled = ambient_shader_enabled();
         let theme_choice = store::theme_choice();
         let reduced = store::reduced_motion();
-        let playing = store::player_snapshot().state.is_playing();
-        let immersive = is_immersive_tab(store::active_tab());
+        let playing = is_ambient_media_playing();
+        let immersive = is_immersive_stage();
         update_ambient_mirror(
             palette,
             preset,
@@ -554,7 +576,7 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
         .duration(crate::ui::controls::ui_palette_fade_ms)
         .ease_out()
         .child(when(
-            move || store::dynamic_background() && shaders_available() && has_shader,
+            move || ambient_shader_enabled() && shaders_available() && has_shader,
             {
                 let shader_handle = maybe_shader.clone();
                 let blend_uniform = blend;
@@ -568,8 +590,8 @@ pub fn ambient_shell_backdrop() -> impl IntoElement {
                         .size_full()
                         .paused(move || {
                             store::reduced_motion()
-                                || !is_immersive_tab(store::active_tab())
-                                || !store::player_snapshot().state.is_playing()
+                                || !is_immersive_stage()
+                                || !is_ambient_media_playing()
                         })
                         .uniform("prev_c1", move || UniformValue::from(prev_colors.get().0))
                         .uniform("prev_c2", move || UniformValue::from(prev_colors.get().1))

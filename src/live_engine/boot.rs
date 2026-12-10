@@ -41,9 +41,10 @@ use super::EngineCommand;
 use super::handlers;
 use super::{AppEngine, LiveUpdate};
 use crate::platform::{
-    create_platform_auth_store, create_platform_po_token_provider,
+    create_platform_auth_store, create_platform_po_token_provider, create_platform_video_backend,
     create_platform_webview_botguard_runner, platform_auth_status,
 };
+use resonance_core::video::OnDeviceYouTubeExtractor;
 
 pub(super) const TV_OAUTH_TOKEN_FILE: &str = "tv_oauth_tokens.enc";
 pub(super) const TV_OAUTH_KEY_FILE: &str = ".tv_oauth_vault.key";
@@ -449,6 +450,29 @@ impl AppEngine {
         }
 
         let settings_tx = spawn_settings_persister(&rt, cache.clone());
+        let video_extractor = Arc::new(OnDeviceYouTubeExtractor::new_default(false));
+        let video_backend = create_platform_video_backend();
+
+        // Hydrate local video subscriptions, history, and offline video downloads immediately.
+        if let Ok(subs) = cache.video_state().list_subscriptions()
+            && !subs.is_empty()
+        {
+            let _ignored = tx.send(LiveUpdate::VideoSubscriptionsLoaded(subs)).is_ok();
+        }
+        if let Ok(hist) = cache.video_state().load_watch_history(100)
+            && !hist.is_empty()
+        {
+            let _ignored = tx.send(LiveUpdate::VideoWatchHistoryLoaded(hist)).is_ok();
+        }
+        if let Ok(dls) = cache.video_state().list_video_downloads()
+            && !dls.is_empty()
+        {
+            let _ignored = tx.send(LiveUpdate::VideoDownloadsLoaded(dls)).is_ok();
+        }
+        let initial_video_snap = rt.block_on(video_backend.snapshot());
+        let _ignored = tx
+            .send(LiveUpdate::VideoBackendUpdated(initial_video_snap))
+            .is_ok();
 
         Ok(Self {
             rt,
@@ -480,6 +504,8 @@ impl AppEngine {
             integrations,
             stream_deck_stop,
             settings_tx,
+            video_extractor,
+            video_backend,
             tx,
             rx,
         })

@@ -22,12 +22,15 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use resonance_contract::{
     AccountProfile, AlbumDetail, ArtistDetail, AudioDspCapability, AuthBackendStatus, CacheStats,
-    CastDevice, CastSessionState, DownloadRecord, EventBus, ExplorePage, HomeSection,
-    LibraryCollectionRef, LibrarySnapshot, LikeAction, LocalFolderRoot, LocalScanProgress,
-    LocalTrackRecord, LyricsDocument, MoodCategory, MutationCommand, MutationReceipt,
-    PlayerSnapshot, Playlist, PlaylistEditOp, PlaylistPrivacy, PoTokenDiagnostics, QueuePermission,
-    RemoteConfigStatus, RepeatMode, RoomTrackRef, SearchCategory, SearchResults, SettingsV1,
-    SleepTimerState, Track, TrackId, UpdateChannel, UpdateInfo, UpdatePhase, WatchtimeReport,
+    CastDevice, CastSessionState, ChannelDetail, ChannelTab, CommentSort, DownloadRecord, EventBus,
+    ExplorePage, HomeSection, LibraryCollectionRef, LibrarySnapshot, LikeAction, LocalFolderRoot,
+    LocalScanProgress, LocalSubscription, LocalTrackRecord, LyricsDocument, MoodCategory,
+    MutationCommand, MutationReceipt, PlayerSnapshot, Playlist, PlaylistEditOp, PlaylistPrivacy,
+    PoTokenDiagnostics, QueuePermission, RemoteConfigStatus, RepeatMode, RoomTrackRef,
+    SearchCategory, SearchResults, SettingsV1, SleepTimerState, Track, TrackId, TrendingCategory,
+    UpdateChannel, UpdateInfo, UpdatePhase, VideoBackend, VideoBackendSnapshot, VideoComment,
+    VideoDetail, VideoDownloadKind, VideoDownloadRecord, VideoLoadRequest, VideoSearchFilter,
+    VideoSearchResults, VideoSummary, WatchHistoryItem, WatchtimeReport,
 };
 use resonance_core::audio_dsp::DspConfig;
 use resonance_core::auth_flows::TvOAuthTokenManager;
@@ -46,6 +49,7 @@ pub use resonance_core::providers::refresh_library_snapshot;
 use resonance_core::rooms::RoomStateSnapshot;
 use resonance_core::solver::PlayerScriptFetcher;
 use resonance_core::updater::UpdaterService;
+use resonance_core::video::OnDeviceYouTubeExtractor;
 use tokio::runtime::Runtime;
 
 /// Internal command channel sent to the active Listen Together room task.
@@ -60,6 +64,22 @@ pub(super) enum RoomTaskCmd {
     RemoveTrack(usize),
     MoveTrack { from_index: usize, to_index: usize },
     SetQueuePermission(QueuePermission),
+}
+
+/// Embedded video playback command sent to `MpvVideoBackend` or `AndroidMedia3VideoBackend`.
+#[derive(Debug, Clone)]
+pub enum VideoPlayerCmd {
+    Load(VideoLoadRequest),
+    Play,
+    Pause,
+    Stop,
+    SeekMs(u64),
+    SetRate(f32),
+    SetVolume(f32),
+    SetAudioOnly(bool),
+    SetCaption(Option<String>),
+    SetFullscreen(bool),
+    SetPip(bool),
 }
 
 /// Typed commands dispatched from the NSH UI store to [`AppEngine`].
@@ -243,6 +263,52 @@ pub enum EngineCommand {
     CancelUpdateDownload,
     InstallUpdateOnQuit,
     RestartToInstallUpdate,
+
+    // YouTube Video On-Device Extraction, Subscriptions, History, Downloads & libmpv Player
+    LoadVideoHome,
+    LoadTrending(TrendingCategory),
+    LoadShorts,
+    SearchVideos {
+        query: String,
+        filter: VideoSearchFilter,
+    },
+    VideoSearchSuggestions {
+        prefix: String,
+    },
+    OpenVideo {
+        video_id: String,
+        resume_override_secs: Option<u64>,
+        preferred_quality: String,
+        ryd_enabled: bool,
+        sponsorblock_enabled: bool,
+        default_captions_lang: Option<String>,
+        comment_sort: CommentSort,
+        volume: u8,
+        rate_centi: u16,
+    },
+    LoadVideoComments {
+        video_id: String,
+        sort: CommentSort,
+    },
+    LoadChannel {
+        channel_id: String,
+        tab: ChannelTab,
+    },
+    ToggleSubscribeChannel(LocalSubscription),
+    ImportSubscriptionsJson(String),
+    SaveVideoProgress {
+        video: VideoSummary,
+        position_secs: u64,
+    },
+    ClearWatchHistory,
+    EnqueueVideoDownload {
+        video: VideoSummary,
+        kind: VideoDownloadKind,
+        preferred_quality: String,
+    },
+    TogglePauseVideoDownload(String),
+    DeleteVideoDownload(String),
+    VideoPlayer(VideoPlayerCmd),
 }
 
 /// Typed updates pushed from [`AppEngine`] to the NSH UI thread.
@@ -354,6 +420,38 @@ pub enum LiveUpdate {
     CastDevicesUpdated(Vec<CastDevice>),
     CastSessionUpdated(CastSessionState),
     UpdaterPhaseUpdated(UpdatePhase),
+    VideoHomeLoaded(Vec<VideoSummary>),
+    VideoTrendingLoaded {
+        category: TrendingCategory,
+        videos: Vec<VideoSummary>,
+    },
+    VideoShortsLoaded(Vec<VideoSummary>),
+    VideoSearchLoaded(VideoSearchResults),
+    VideoSearchSuggestionsLoaded {
+        prefix: String,
+        suggestions: Vec<String>,
+    },
+    VideoDetailLoaded {
+        detail: Box<VideoDetail>,
+        resume_secs: u64,
+        backend_snapshot: VideoBackendSnapshot,
+    },
+    VideoCommentsLoaded {
+        video_id: String,
+        sort: CommentSort,
+        comments: Vec<VideoComment>,
+    },
+    VideoChannelLoaded(Box<ChannelDetail>),
+    VideoSubscriptionsLoaded(Vec<LocalSubscription>),
+    VideoWatchHistoryLoaded(Vec<WatchHistoryItem>),
+    VideoDownloadsLoaded(Vec<VideoDownloadRecord>),
+    VideoBackendUpdated(VideoBackendSnapshot),
+    /// Failure loading the video open on the Watch screen (scoped, unlike `VideoError`).
+    VideoWatchError {
+        video_id: String,
+        message: String,
+    },
+    VideoError(String),
     StatusBanner(String),
 }
 
@@ -389,6 +487,8 @@ pub struct AppEngine {
     pub(super) integrations: Arc<IntegrationsService>,
     pub(super) stream_deck_stop: Arc<Mutex<Option<tokio::sync::watch::Sender<bool>>>>,
     pub(super) settings_tx: tokio::sync::mpsc::UnboundedSender<(SettingsV1, bool)>,
+    pub(super) video_extractor: Arc<OnDeviceYouTubeExtractor>,
+    pub(super) video_backend: Arc<dyn VideoBackend>,
     pub(super) tx: Sender<LiveUpdate>,
     pub(super) rx: Receiver<LiveUpdate>,
 }

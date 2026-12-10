@@ -10,14 +10,17 @@ import {
   computeAmbientRampRate,
   computeDragVelocityPxMs,
   computeSheetDismissOffsetPx,
+  computeStoryboardCrop,
   computeWaapiProgressSpec,
   extrapolateProgressRatio,
+  formatChapterHoverLabel,
   formatHostError,
   formatScrubTimestamp,
   INITIAL_PREVIEW_STATE,
   opticalTypeMetrics,
   overlayAnimationClass,
   previewReducer,
+  readVideoResumeSecs,
   resolveAmbientPlaybackRate,
   resolveInputHints,
   resolveScrollPolicy,
@@ -26,6 +29,8 @@ import {
   rubberBandOffset,
   shouldDismissSheetSwipe,
   shouldDismissSheetWithVelocity,
+  shouldShowDelayedSpinner,
+  writeVideoResumeSecs,
   type NshTreeResponse,
 } from './previewState';
 
@@ -383,3 +388,62 @@ test('computeWaapiProgressSpec computes bounded compositor scaleX animation and 
     null,
   );
 });
+
+test('computeStoryboardCrop maps hover timestamps across sheets and tiles safely', () => {
+  const spec = {
+    templateUrl: 'https://i.ytimg.com/sb/abc/storyboard3_L2/M$M.jpg',
+    frameWidth: 160,
+    frameHeight: 90,
+    cols: 5,
+    rows: 5,
+    intervalMs: 2000,
+    frameCount: 60,
+  };
+  const first = computeStoryboardCrop(spec, 0);
+  assert.ok(first);
+  assert.equal(first.sheetIndex, 0);
+  assert.equal(first.xPx, 0);
+  assert.equal(first.yPx, 0);
+  assert.equal(first.sheetUrl, 'https://i.ytimg.com/sb/abc/storyboard3_L2/M0.jpg');
+
+  // Frame 26 (52s) lands on sheet 1, index 1 -> col 1, row 0
+  const sheet1 = computeStoryboardCrop(spec, 52_000);
+  assert.ok(sheet1);
+  assert.equal(sheet1.sheetIndex, 1);
+  assert.equal(sheet1.frameIndex, 26);
+  assert.equal(sheet1.xPx, 160);
+  assert.equal(sheet1.yPx, 0);
+  assert.equal(sheet1.sheetUrl, 'https://i.ytimg.com/sb/abc/storyboard3_L2/M1.jpg');
+
+  // Invalid specs return null
+  assert.equal(computeStoryboardCrop(null, 5000), null);
+  assert.equal(computeStoryboardCrop({ ...spec, cols: 0 }, 5000), null);
+});
+
+test('formatChapterHoverLabel pairs timestamp with matching chapter title', () => {
+  const chapters = [
+    { startSecs: 0, title: 'Intro' },
+    { startSecs: 90, title: 'Chorus' },
+    { startSecs: 240, title: 'Outro' },
+  ];
+  assert.equal(formatChapterHoverLabel(15_000, chapters), '0:15 · Intro');
+  assert.equal(formatChapterHoverLabel(102_000, chapters), '1:42 · Chorus');
+  assert.equal(formatChapterHoverLabel(300_000, chapters), '5:00 · Outro');
+  assert.equal(formatChapterHoverLabel(45_000, []), '0:45');
+});
+
+test('shouldShowDelayedSpinner gates buffering indicator strictly past delay threshold', () => {
+  assert.equal(shouldShowDelayedSpinner(null, 1000), false);
+  assert.equal(shouldShowDelayedSpinner(1000, 1200, 300), false);
+  assert.equal(shouldShowDelayedSpinner(1000, 1300, 300), false);
+  assert.equal(shouldShowDelayedSpinner(1000, 1301, 300), true);
+  assert.equal(shouldShowDelayedSpinner(Number.NaN, 1500, 300), false);
+});
+
+test('readVideoResumeSecs and writeVideoResumeSecs safely no-op outside browser or on unsafe IDs', () => {
+  assert.equal(readVideoResumeSecs('dQw4w9WgXcQ'), 0);
+  assert.equal(readVideoResumeSecs('../bad-id'), 0);
+  assert.doesNotThrow(() => writeVideoResumeSecs('dQw4w9WgXcQ', 42, 300));
+  assert.doesNotThrow(() => writeVideoResumeSecs('bad/id', 42, 300));
+});
+

@@ -25,6 +25,8 @@ pub mod rooms_slice;
 pub mod settings_slice;
 pub mod ui_slice;
 pub mod updater_slice;
+mod video_actions;
+pub mod video_slice;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, RwLock};
@@ -47,8 +49,10 @@ pub use playback_actions::*;
 pub use playback_slice::{AudioDriverSnapshot, PlaybackSlice, ShortcutAction, map_shortcut_key};
 pub use rooms_slice::{ListenTogetherSubMode, RoomsSlice};
 pub use settings_slice::{AppearancePreset, AudioDspCapability, SettingsSlice, ThemeChoice};
-pub use ui_slice::{AppTab, DesktopSidePanel, NowPlayingTab, SettingsSection, UiSlice};
+pub use ui_slice::{AppTab, DesktopSidePanel, NowPlayingTab, SettingsSection, UiSlice, VideoTab};
 pub use updater_slice::UpdaterSlice;
+pub use video_actions::*;
+pub use video_slice::{VideoLibrarySubTab, VideoSlice, WatchSidebarTab};
 
 /// Isolated Cast discovery and active-session state slice.
 #[derive(Debug, Clone, Default)]
@@ -206,6 +210,10 @@ pub(crate) fn cast_signal() -> Signal<CastSlice> {
     global::<CastSlice>()
 }
 
+pub(crate) fn video_signal() -> Signal<VideoSlice> {
+    global::<VideoSlice>()
+}
+
 pub(crate) fn persist_settings_now(immediate: bool) {
     if is_fixture_mode() {
         return;
@@ -243,6 +251,7 @@ pub fn mount_live_engine_bridge() {
         return;
     }
     sync_android_back_state();
+    live_engine::dispatch(EngineCommand::LoadVideoHome);
     live_engine::dispatch(EngineCommand::LoadHome);
     live_engine::dispatch(EngineCommand::LoadExplore);
     live_engine::dispatch(EngineCommand::LoadLocalMedia);
@@ -533,6 +542,16 @@ fn apply_live_update(update: LiveUpdate) {
                 loaded_dsp = s.dsp_config.clone();
             });
             playback_signal().set(p);
+            // Restore the persisted workspace mode; fixture/test boots keep
+            // their deterministic Music default.
+            if !(cfg!(test) || is_fixture_mode()) {
+                let persisted_mode = settings.app_mode;
+                let mode_changed = ui_signal().with(|u| u.app_mode != persisted_mode);
+                if mode_changed {
+                    ui_signal().update(|u| u.set_app_mode(persisted_mode));
+                    sync_android_back_state();
+                }
+            }
             let channel = if settings.update_channel.eq_ignore_ascii_case("beta") {
                 UpdateChannel::Beta
             } else {
@@ -643,6 +662,162 @@ fn apply_live_update(update: LiveUpdate) {
                     u.phase = other;
                 }
             });
+        }
+        LiveUpdate::VideoHomeLoaded(videos) => {
+            video_signal().update(|v| {
+                if !videos.is_empty() {
+                    v.home_videos = videos;
+                }
+                v.subscriptions_feed = v
+                    .home_videos
+                    .iter()
+                    .filter(|vid| {
+                        v.subscriptions
+                            .iter()
+                            .any(|s| s.channel_id == vid.channel_id)
+                    })
+                    .cloned()
+                    .collect();
+                v.loading_feed = false;
+            });
+        }
+        LiveUpdate::VideoTrendingLoaded { category, videos } => {
+            video_signal().update(|v| {
+                if v.trending_category == category && !videos.is_empty() {
+                    v.trending_videos = videos;
+                }
+                v.loading_feed = false;
+            });
+        }
+        LiveUpdate::VideoShortsLoaded(shorts) => {
+            video_signal().update(|v| {
+                if !shorts.is_empty() {
+                    v.shorts = shorts;
+                }
+            });
+        }
+        LiveUpdate::VideoSearchLoaded(results) => {
+            video_signal().update(|v| {
+                v.search_results = results;
+                v.search_loading = false;
+            });
+        }
+        LiveUpdate::VideoSearchSuggestionsLoaded {
+            prefix,
+            suggestions,
+        } => {
+            video_signal().update(|v| {
+                if v.search_query == prefix {
+                    v.search_suggestions = suggestions;
+                }
+            });
+        }
+        LiveUpdate::VideoDetailLoaded {
+            detail,
+            resume_secs,
+            backend_snapshot,
+        } => {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            video_signal().update(|v| {
+                v.player.open_video(
+                    detail.summary.id.clone(),
+                    detail.summary.duration_secs,
+                    resume_secs,
+                    now_ms,
+                );
+                v.player.set_buffering(false, now_ms);
+                // The optimistic caption choice may name a language this video
+                // doesn't ship; clear it so the menu reflects reality.
+                let caption_available = v.player.active_caption_lang.as_ref().is_some_and(|lang| {
+                    detail
+                        .captions
+                        .iter()
+                        .any(|c| c.lang_code.eq_ignore_ascii_case(lang))
+                });
+                if !caption_available {
+                    v.player.active_caption_lang = None;
+                }
+                v.backend_status = backend_snapshot.backend_name;
+                v.hwdec_active = backend_snapshot.hwdec_active;
+                v.active_video_liked = v.liked_video_ids.iter().any(|x| x == &detail.summary.id);
+                v.active_video_disliked =
+                    v.disliked_video_ids.iter().any(|x| x == &detail.summary.id);
+                v.active_video = Some(*detail);
+                v.loading_watch = false;
+                v.video_error = None;
+                v.watch_error = None;
+            });
+        }
+        LiveUpdate::VideoCommentsLoaded {
+            video_id,
+            sort,
+            comments,
+        } => {
+            video_signal().update(|v| {
+                if v.comment_sort == sort
+                    && let Some(ref mut detail) = v.active_video
+                    && detail.summary.id == video_id
+                {
+                    detail.comments = comments;
+                }
+            });
+        }
+        LiveUpdate::VideoChannelLoaded(detail) => {
+            video_signal().update(|v| {
+                v.active_channel = Some(*detail);
+                v.loading_channel = false;
+            });
+        }
+        LiveUpdate::VideoSubscriptionsLoaded(subs) => {
+            video_signal().update(|v| {
+                v.subscriptions = subs;
+                v.subscriptions_feed = v
+                    .home_videos
+                    .iter()
+                    .filter(|vid| {
+                        v.subscriptions
+                            .iter()
+                            .any(|s| s.channel_id == vid.channel_id)
+                    })
+                    .cloned()
+                    .collect();
+            });
+        }
+        LiveUpdate::VideoWatchHistoryLoaded(hist) => {
+            video_signal().update(|v| v.watch_history = hist);
+        }
+        LiveUpdate::VideoDownloadsLoaded(downloads) => {
+            video_signal().update(|v| v.video_downloads = downloads);
+        }
+        LiveUpdate::VideoBackendUpdated(snap) => {
+            video_signal().update(|v| {
+                v.backend_status = snap.backend_name;
+                v.hwdec_active = snap.hwdec_active;
+            });
+        }
+        LiveUpdate::VideoWatchError { video_id, message } => {
+            // Ignore a slow failure for a video the user already left.
+            let still_open =
+                video_signal().with(|v| v.player.video_id.as_deref() == Some(video_id.as_str()));
+            if still_open {
+                video_signal().update(|v| {
+                    v.loading_watch = false;
+                    v.watch_error = Some(message.clone());
+                });
+                ui_signal().update(|u| u.set_status_banner(message));
+            }
+        }
+        LiveUpdate::VideoError(err) => {
+            video_signal().update(|v| {
+                v.loading_watch = false;
+                v.loading_feed = false;
+                v.loading_channel = false;
+                v.video_error = Some(err.clone());
+            });
+            ui_signal().update(|u| u.set_status_banner(err));
         }
         LiveUpdate::StatusBanner(msg) => {
             ui_signal().update(|u| u.set_status_banner(msg));

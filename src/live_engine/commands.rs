@@ -107,6 +107,24 @@ impl AppEngine {
             | EngineCommand::CancelUpdateDownload
             | EngineCommand::InstallUpdateOnQuit
             | EngineCommand::RestartToInstallUpdate => self.dispatch_updater(cmd),
+
+            // YouTube Video On-Device Extraction & Embedded Video Player
+            EngineCommand::LoadVideoHome
+            | EngineCommand::LoadTrending(_)
+            | EngineCommand::LoadShorts
+            | EngineCommand::SearchVideos { .. }
+            | EngineCommand::VideoSearchSuggestions { .. }
+            | EngineCommand::OpenVideo { .. }
+            | EngineCommand::LoadVideoComments { .. }
+            | EngineCommand::LoadChannel { .. }
+            | EngineCommand::ToggleSubscribeChannel(_)
+            | EngineCommand::ImportSubscriptionsJson(_)
+            | EngineCommand::SaveVideoProgress { .. }
+            | EngineCommand::ClearWatchHistory
+            | EngineCommand::EnqueueVideoDownload { .. }
+            | EngineCommand::TogglePauseVideoDownload(_)
+            | EngineCommand::DeleteVideoDownload(_)
+            | EngineCommand::VideoPlayer(_) => self.dispatch_video(cmd),
         }
     }
 }

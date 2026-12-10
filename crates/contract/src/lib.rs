@@ -22,6 +22,7 @@ pub mod state;
 pub mod storage;
 pub mod traits;
 pub mod updater;
+pub mod video;
 
 pub use audio_ext::*;
 pub use casting::*;
@@ -39,3 +40,4 @@ pub use state::*;
 pub use storage::*;
 pub use traits::*;
 pub use updater::*;
+pub use video::*;

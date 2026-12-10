@@ -15,7 +15,7 @@ use resonance_contract::{
     AudioBackend, AudioTelemetry, AuthError, AuthSession, AuthStore, CoreError, CoreResult,
     CredentialBackendKind, MediaCommand, NowPlayingMetadata, PlaybackError, PlayerState, PoToken,
     PoTokenDiagnostics, PoTokenError, PoTokenHealthStatus, PoTokenProvider, PoTokenRequest,
-    PoTokenScope,
+    PoTokenScope, VideoLoadRequest,
 };
 use resonance_core::innertube::FileAuthStore;
 use resonance_core::innertube::auth::{extract_cookie, redact_secrets};
@@ -122,6 +122,21 @@ pub enum BridgeCall {
     MintBotGuardPoToken {
         identifier: String,
     },
+    VideoLoad {
+        video_id: String,
+        url: String,
+        audio_only: bool,
+    },
+    VideoPlay,
+    VideoPause,
+    VideoStop,
+    VideoSeekMs(u64),
+    VideoSetRate(f32),
+    VideoSetVolume(f32),
+    VideoSetAudioOnly(bool),
+    VideoSetCaption(Option<String>),
+    VideoSetFullscreen(bool),
+    VideoSetPip(bool),
 }
 
 /// Telemetry & auth callbacks delivered from Kotlin `ResonanceNativeBridge` into Rust.
@@ -165,6 +180,40 @@ pub trait AndroidBridgeInvoker: Send + Sync {
 
     fn launch_sign_in_webview(&self) -> CoreResult<()>;
     fn mint_botguard_po_token(&self, identifier: &str) -> Result<Option<String>, String>;
+
+    fn video_load(&self, _req: &VideoLoadRequest) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_play(&self) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_pause(&self) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_stop(&self) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_seek_ms(&self, _position_ms: u64) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_set_rate(&self, _rate: f32) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_set_volume(&self, _volume: f32) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_set_audio_only(&self, _audio_only: bool) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_set_caption(&self, _caption_url: Option<&str>) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_set_fullscreen(&self, _fullscreen: bool) -> CoreResult<()> {
+        Ok(())
+    }
+    fn video_set_pip(&self, _pip: bool) -> CoreResult<()> {
+        Ok(())
+    }
 }
 
 /// Deterministic in-memory `AndroidBridgeInvoker` used on desktop CI / `cargo test`.
@@ -375,6 +424,100 @@ impl AndroidBridgeInvoker for MockAndroidBridgeInvoker {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone())
+    }
+
+    fn video_load(&self, req: &VideoLoadRequest) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoLoad {
+                video_id: req.video_id.clone(),
+                url: req.video_url.clone(),
+                audio_only: req.audio_only,
+            });
+        Ok(())
+    }
+
+    fn video_play(&self) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoPlay);
+        Ok(())
+    }
+
+    fn video_pause(&self) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoPause);
+        Ok(())
+    }
+
+    fn video_stop(&self) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoStop);
+        Ok(())
+    }
+
+    fn video_seek_ms(&self, position_ms: u64) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSeekMs(position_ms));
+        Ok(())
+    }
+
+    fn video_set_rate(&self, rate: f32) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSetRate(rate));
+        Ok(())
+    }
+
+    fn video_set_volume(&self, volume: f32) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSetVolume(volume));
+        Ok(())
+    }
+
+    fn video_set_audio_only(&self, audio_only: bool) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSetAudioOnly(audio_only));
+        Ok(())
+    }
+
+    fn video_set_caption(&self, caption_url: Option<&str>) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSetCaption(
+                caption_url.map(ToOwned::to_owned),
+            ));
+        Ok(())
+    }
+
+    fn video_set_fullscreen(&self, fullscreen: bool) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSetFullscreen(fullscreen));
+        Ok(())
+    }
+
+    fn video_set_pip(&self, pip: bool) -> CoreResult<()> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(BridgeCall::VideoSetPip(pip));
+        Ok(())
     }
 }
 
@@ -687,9 +830,182 @@ impl AndroidBridgeInvoker for JniBridgeInvoker {
             Ok(Some(rust_str))
         })
     }
+
+    fn video_load(&self, req: &VideoLoadRequest) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            let j_id = env
+                .new_string(&req.video_id)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let j_title = env
+                .new_string(&req.title)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let j_channel = env
+                .new_string(&req.channel_name)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let j_video_url = env
+                .new_string(&req.video_url)
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let j_audio_url = env
+                .new_string(req.audio_url.as_deref().unwrap_or(""))
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let j_caption_url = env
+                .new_string(req.caption_url.as_deref().unwrap_or(""))
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            let volume = (f32::from(req.volume) / 100.0).clamp(0.0, 1.0);
+            let rate = (f32::from(req.rate_centi) / 100.0).clamp(0.25, 3.0);
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoLoad"),
+                jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JZFF)V"),
+                &[
+                    jni::JValue::Object(&j_id),
+                    jni::JValue::Object(&j_title),
+                    jni::JValue::Object(&j_channel),
+                    jni::JValue::Object(&j_video_url),
+                    jni::JValue::Object(&j_audio_url),
+                    jni::JValue::Object(&j_caption_url),
+                    jni::JValue::Long(req.start_position_ms as i64),
+                    jni::JValue::Bool(req.audio_only),
+                    jni::JValue::Float(volume),
+                    jni::JValue::Float(rate),
+                ],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_play(&self) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(cls, jni::jni_str!("videoPlay"), jni::jni_sig!("()V"), &[])
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_pause(&self) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(cls, jni::jni_str!("videoPause"), jni::jni_sig!("()V"), &[])
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_stop(&self) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(cls, jni::jni_str!("videoStop"), jni::jni_sig!("()V"), &[])
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_seek_ms(&self, position_ms: u64) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSeekMs"),
+                jni::jni_sig!("(J)V"),
+                &[jni::JValue::Long(position_ms as i64)],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_set_rate(&self, rate: f32) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSetRate"),
+                jni::jni_sig!("(F)V"),
+                &[jni::JValue::Float(rate.clamp(0.25, 3.0))],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_set_volume(&self, volume: f32) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSetVolume"),
+                jni::jni_sig!("(F)V"),
+                &[jni::JValue::Float(volume.clamp(0.0, 1.0))],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_set_audio_only(&self, audio_only: bool) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSetAudioOnly"),
+                jni::jni_sig!("(Z)V"),
+                &[jni::JValue::Bool(audio_only)],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_set_caption(&self, caption_url: Option<&str>) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            let j_url = env
+                .new_string(caption_url.unwrap_or(""))
+                .map_err(|e| redact_secrets(&e.to_string()))?;
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSetCaption"),
+                jni::jni_sig!("(Ljava/lang/String;)V"),
+                &[jni::JValue::Object(&j_url)],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_set_fullscreen(&self, fullscreen: bool) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSetFullscreen"),
+                jni::jni_sig!("(Z)V"),
+                &[jni::JValue::Bool(fullscreen)],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
+
+    fn video_set_pip(&self, pip: bool) -> CoreResult<()> {
+        self.with_env(|env, cls| {
+            env.call_static_method(
+                cls,
+                jni::jni_str!("videoSetPip"),
+                jni::jni_sig!("(Z)V"),
+                &[jni::JValue::Bool(pip)],
+            )
+            .map_err(|e| redact_secrets(&e.to_string()))?;
+            Ok(())
+        })
+        .map_err(|e| CoreError::Playback(PlaybackError::BackendUnavailable(redact_secrets(&e))))
+    }
 }
 
-fn default_invoker() -> Arc<dyn AndroidBridgeInvoker> {
+pub(crate) fn default_invoker() -> Arc<dyn AndroidBridgeInvoker> {
     #[cfg(target_os = "android")]
     {
         Arc::new(JniBridgeInvoker::new())

@@ -4,9 +4,9 @@ Targets Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a`), pair
 
 - **Toolchain & Layout:** `.cargo/config.toml` configures NDK 30.0 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` 9.9.3 (CI pin; 9.6.0+ works) with no `gradlew`. `build.gradle.kts` uses AGP `9.5.3` with built-in Kotlin (`KGP 2.5.0`), reads `jniLibs` from `../../target/android-jniLibs`, and pins Media3 `1.11.1` plus AndroidX Core `1.19.1` for `compileSdk = 37`.
 - **Kotlin Shims (`src/main/kotlin/dev/resonance/ytmusic/`):**
-  - `MainActivity.kt` — Edge-to-edge insets, predictive back, `KeystoreBridge` probe, `PlaybackForegroundService` binding.
-  - `ResonanceNativeBridge.kt` — `@Keep` R8-safe bidirectional JNI facade; command/state opcodes must stay 1:1 with `platform/android.rs`.
-  - `PlaybackForegroundService.kt` — Media3 ExoPlayer + `MediaLibraryService`/`MediaSessionService`, `AudioFocus`, `ACTION_AUDIO_BECOMING_NOISY`, and DSP audio sink wiring.
+  - `MainActivity.kt` — Edge-to-edge insets, predictive back, `KeystoreBridge` probe, `PlaybackForegroundService` binding, immersive fullscreen, and Picture-in-Picture (`onUserLeaveHint`).
+  - `ResonanceNativeBridge.kt` — `@Keep` R8-safe bidirectional JNI facade; command/state opcodes (including `video*`) must stay 1:1 with `platform/android.rs`.
+  - `PlaybackForegroundService.kt` — Media3 ExoPlayer + `MediaLibraryService`/`MediaSessionService`, `AudioFocus`, `ACTION_AUDIO_BECOMING_NOISY`, DSP audio sink wiring, and muxed video/subtitle track loading (`loadVideoStream`).
   - `ResonanceDspAudioProcessor.kt` — Zero-copy Media3 `BaseAudioProcessor` forwarding direct PCM `ByteBuffer`s into Rust `DspPipeline`.
   - `AndroidAutoBrowseTree.kt` — Car-safe 2-level Media3 browse tree (`tab_home`, `tab_downloads`, `tab_library`, `tab_queue`; explicit `isBrowsable`/`isPlayable`; declared via `res/xml/automotive_app_desc.xml`).
   - `KeystoreBridge.kt` — `AndroidKeyStore` + `AES/GCM/NoPadding` 256-bit secret storage.

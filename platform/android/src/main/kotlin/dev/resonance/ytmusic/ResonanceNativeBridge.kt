@@ -46,6 +46,19 @@ object ResonanceNativeBridge {
         val generation: Long,
     )
 
+    private data class PendingVideoLoad(
+        val videoId: String,
+        val title: String,
+        val channelName: String,
+        val videoUrl: String,
+        val audioUrl: String?,
+        val captionUrl: String?,
+        val startPositionMs: Long,
+        val audioOnly: Boolean,
+        val volume: Float,
+        val rate: Float,
+    )
+
     @Volatile
     private var appContext: Context? = null
 
@@ -55,9 +68,15 @@ object ResonanceNativeBridge {
     @Volatile
     private var activityRef: WeakReference<MainActivity>? = null
 
+    @Volatile
+    private var videoPlayingActive: Boolean = false
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pendingLock = Any()
     private var pendingLoad: PendingLoadAndPlay? = null
+    private var pendingVideoLoad: PendingVideoLoad? = null
+
+    fun isVideoPlaying(): Boolean = videoPlayingActive
 
     fun initHost(context: Context) {
         appContext = context.applicationContext
@@ -77,21 +96,39 @@ object ResonanceNativeBridge {
     fun registerService(service: PlaybackForegroundService) {
         appContext = service.applicationContext
         serviceRef = WeakReference(service)
-        val pending = synchronized(pendingLock) {
-            val item = pendingLoad
+        val (pendingAudio, pendingVideo) = synchronized(pendingLock) {
+            val audioItem = pendingLoad
+            val videoItem = pendingVideoLoad
             pendingLoad = null
-            item
+            pendingVideoLoad = null
+            audioItem to videoItem
         }
-        if (pending != null) {
+        if (pendingAudio != null) {
             mainHandler.post {
                 service.playFromLoopbackProxy(
-                    pending.url,
-                    pending.title,
-                    pending.artist,
-                    pending.album,
-                    pending.artworkUrl,
-                    pending.durationMs,
-                    pending.generation,
+                    pendingAudio.url,
+                    pendingAudio.title,
+                    pendingAudio.artist,
+                    pendingAudio.album,
+                    pendingAudio.artworkUrl,
+                    pendingAudio.durationMs,
+                    pendingAudio.generation,
+                )
+            }
+        }
+        if (pendingVideo != null) {
+            mainHandler.post {
+                service.loadVideoStream(
+                    pendingVideo.videoId,
+                    pendingVideo.title,
+                    pendingVideo.channelName,
+                    pendingVideo.videoUrl,
+                    pendingVideo.audioUrl,
+                    pendingVideo.captionUrl,
+                    pendingVideo.startPositionMs,
+                    pendingVideo.audioOnly,
+                    pendingVideo.volume,
+                    pendingVideo.rate,
                 )
             }
         }
@@ -106,6 +143,20 @@ object ResonanceNativeBridge {
     internal fun isLoopbackUrl(rawUrl: String): Boolean {
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
         return uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost")
+    }
+
+    internal fun isAllowedVideoUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty() || trimmed.length > 4096 || trimmed.any { it.isISOControl() }) {
+            return false
+        }
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        return when (uri.scheme) {
+            "https" -> !uri.host.isNullOrBlank()
+            "http" -> uri.host in setOf("127.0.0.1", "localhost")
+            "file" -> !uri.path.isNullOrBlank() && !trimmed.contains("..")
+            else -> false
+        }
     }
 
     @JvmStatic
@@ -275,6 +326,130 @@ object ResonanceNativeBridge {
                 ctx.startActivity(intent)
             }
         }
+    }
+
+    @JvmStatic
+    fun videoLoad(
+        videoId: String,
+        title: String,
+        channelName: String,
+        videoUrl: String,
+        audioUrl: String,
+        captionUrl: String,
+        startPositionMs: Long,
+        audioOnly: Boolean,
+        volume: Float,
+        rate: Float,
+    ) {
+        if (!isAllowedVideoUrl(videoUrl)) {
+            return
+        }
+        val cleanAudio = audioUrl.ifEmpty { null }
+        if (cleanAudio != null && !isAllowedVideoUrl(cleanAudio)) {
+            return
+        }
+        val cleanCaption = captionUrl.ifEmpty { null }
+        if (cleanCaption != null && !isAllowedVideoUrl(cleanCaption)) {
+            return
+        }
+        videoPlayingActive = !audioOnly
+        mainHandler.post {
+            val service = serviceRef?.get()
+            if (service != null) {
+                service.loadVideoStream(
+                    videoId = videoId,
+                    title = title,
+                    channelName = channelName,
+                    videoUrl = videoUrl,
+                    audioUrl = cleanAudio,
+                    captionUrl = cleanCaption,
+                    startPositionMs = startPositionMs,
+                    audioOnly = audioOnly,
+                    volume = volume,
+                    rate = rate,
+                )
+            } else {
+                synchronized(pendingLock) {
+                    pendingVideoLoad = PendingVideoLoad(
+                        videoId = videoId,
+                        title = title,
+                        channelName = channelName,
+                        videoUrl = videoUrl,
+                        audioUrl = cleanAudio,
+                        captionUrl = cleanCaption,
+                        startPositionMs = startPositionMs,
+                        audioOnly = audioOnly,
+                        volume = volume,
+                        rate = rate,
+                    )
+                }
+                val ctx = appContext ?: return@post
+                ContextCompat.startForegroundService(
+                    ctx,
+                    Intent(ctx, PlaybackForegroundService::class.java),
+                )
+            }
+        }
+    }
+
+    @JvmStatic
+    fun videoPlay() {
+        videoPlayingActive = true
+        mainHandler.post { serviceRef?.get()?.resumePlayback() }
+    }
+
+    @JvmStatic
+    fun videoPause() {
+        videoPlayingActive = false
+        mainHandler.post { serviceRef?.get()?.pausePlayback() }
+    }
+
+    @JvmStatic
+    fun videoStop() {
+        videoPlayingActive = false
+        mainHandler.post { serviceRef?.get()?.stopPlayback() }
+    }
+
+    @JvmStatic
+    fun videoSeekMs(positionMs: Long) {
+        mainHandler.post { serviceRef?.get()?.seekToMs(positionMs) }
+    }
+
+    @JvmStatic
+    fun videoSetRate(rate: Float) {
+        mainHandler.post { serviceRef?.get()?.setPlaybackSpeed(rate, true) }
+    }
+
+    @JvmStatic
+    fun videoSetVolume(volume: Float) {
+        mainHandler.post { serviceRef?.get()?.setVolume(volume) }
+    }
+
+    @JvmStatic
+    fun videoSetAudioOnly(audioOnly: Boolean) {
+        if (audioOnly) {
+            videoPlayingActive = false
+        }
+        mainHandler.post { serviceRef?.get()?.setVideoAudioOnly(audioOnly) }
+    }
+
+    @JvmStatic
+    fun videoSetCaption(captionUrl: String) {
+        val cleanCaption = captionUrl.ifEmpty { null }
+        if (cleanCaption != null && !isAllowedVideoUrl(cleanCaption)) {
+            return
+        }
+        mainHandler.post { serviceRef?.get()?.setVideoCaption(cleanCaption) }
+    }
+
+    @JvmStatic
+    fun videoSetFullscreen(fullscreen: Boolean) {
+        mainHandler.post { activityRef?.get()?.setVideoFullscreen(fullscreen) }
+    }
+
+    @JvmStatic
+    fun videoSetPip(pip: Boolean) {
+        mainHandler.post { activityRef?.get()?.setVideoPictureInPicture(pip) }
     }
 
     @JvmStatic

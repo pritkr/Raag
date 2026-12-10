@@ -818,6 +818,63 @@ mod host {
 
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
+    struct VideoChapterDto {
+        start_secs: u64,
+        title: String,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct StoryboardSpecDto {
+        template_url: String,
+        frame_width: u32,
+        frame_height: u32,
+        cols: u32,
+        rows: u32,
+        interval_ms: u64,
+        frame_count: u32,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct VideoSponsorSegmentDto {
+        category: String,
+        start_secs: f64,
+        end_secs: f64,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct VideoPlayerTelemetryPayload {
+        app_mode: &'static str,
+        video_tab: &'static str,
+        video_id: Option<String>,
+        is_playing: bool,
+        position_ms: u64,
+        duration_ms: u64,
+        buffered_ms: u64,
+        base_rate: f32,
+        effective_rate: f32,
+        is_holding_2x: bool,
+        volume: f32,
+        muted: bool,
+        is_fullscreen: bool,
+        is_pip: bool,
+        audio_only: bool,
+        active_quality: String,
+        active_caption_lang: Option<String>,
+        loading_started_at_ms: Option<u64>,
+        chapters: Vec<VideoChapterDto>,
+        storyboard: Option<StoryboardSpecDto>,
+        sponsor_segments: Vec<VideoSponsorSegmentDto>,
+        video_theme_preset: &'static str,
+        title: Option<String>,
+        channel_name: Option<String>,
+        thumbnail_url: Option<String>,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct TreeResponse {
         version: u64,
         engine: &'static str,
@@ -829,6 +886,8 @@ mod host {
         apk_size_bytes: u64,
         ambient: AmbientPayload,
         playback: PlaybackTelemetryPayload,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        video_player: Option<VideoPlayerTelemetryPayload>,
         root: Option<SerializedNode>,
     }
 
@@ -908,6 +967,91 @@ mod host {
             };
             let tel = resonance::ui::controls::latest_preview_telemetry();
             let host_reduced = resonance::store::host_reduced_motion();
+            let app_mode_str = match resonance::store::app_mode() {
+                resonance_contract::AppMode::Video => "video",
+                resonance_contract::AppMode::Music => "music",
+            };
+            let video_tab_str = match resonance::store::active_video_tab() {
+                resonance::store::VideoTab::VideoHome => "home",
+                resonance::store::VideoTab::Subscriptions => "subscriptions",
+                resonance::store::VideoTab::Shorts => "shorts",
+                resonance::store::VideoTab::Trending => "trending",
+                resonance::store::VideoTab::Watch => "watch",
+                resonance::store::VideoTab::Channel => "channel",
+                resonance::store::VideoTab::VideoSearch => "search",
+                resonance::store::VideoTab::VideoLibrary => "library",
+            };
+            let vp = resonance::store::video_player_snapshot();
+            let vdetail = resonance::store::active_video_detail();
+            let video_chapters = vdetail
+                .as_ref()
+                .map(|d| {
+                    d.chapters
+                        .iter()
+                        .map(|c| VideoChapterDto {
+                            start_secs: c.start_secs,
+                            title: c.title.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let video_storyboard = vdetail
+                .as_ref()
+                .and_then(|d| d.best_storyboard())
+                .map(|sb| StoryboardSpecDto {
+                    template_url: sb.template_url.clone(),
+                    frame_width: sb.frame_width,
+                    frame_height: sb.frame_height,
+                    cols: sb.cols,
+                    rows: sb.rows,
+                    interval_ms: sb.interval_ms,
+                    frame_count: sb.frame_count,
+                });
+            let video_sponsors = vdetail
+                .as_ref()
+                .map(|d| {
+                    d.sponsor_segments
+                        .iter()
+                        .map(|s| VideoSponsorSegmentDto {
+                            category: s.category.api_name().to_owned(),
+                            start_secs: s.start_secs,
+                            end_secs: s.end_secs,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let video_title = vdetail.as_ref().map(|d| d.summary.title.clone());
+            let video_channel = vdetail.as_ref().map(|d| d.summary.channel_name.clone());
+            let video_thumb = vdetail.as_ref().and_then(|d| {
+                resonance::store::resolve_artwork_url(d.summary.thumbnail_url.clone())
+            });
+            let video_player = Some(VideoPlayerTelemetryPayload {
+                app_mode: app_mode_str,
+                video_tab: video_tab_str,
+                video_id: vp.video_id.clone(),
+                is_playing: vp.is_playing,
+                position_ms: vp.position_ms,
+                duration_ms: vp.duration_ms,
+                buffered_ms: vp.buffered_ms,
+                base_rate: vp.base_rate,
+                effective_rate: vp.effective_rate(),
+                is_holding_2x: vp.is_holding_2x,
+                volume: vp.volume,
+                muted: vp.muted,
+                is_fullscreen: vp.is_fullscreen,
+                is_pip: vp.is_pip,
+                audio_only: vp.audio_only,
+                active_quality: vp.active_quality,
+                active_caption_lang: vp.active_caption_lang,
+                loading_started_at_ms: vp.loading_started_at_ms,
+                chapters: video_chapters,
+                storyboard: video_storyboard,
+                sponsor_segments: video_sponsors,
+                video_theme_preset: resonance::store::video_theme_preset().key(),
+                title: video_title,
+                channel_name: video_channel,
+                thumbnail_url: video_thumb,
+            });
             TreeResponse {
                 version: self.scene.version,
                 engine: "Pure Rust NSH 0.9.0 (nsh-engine + nsh-core + nsh-base)",
@@ -935,6 +1079,7 @@ mod host {
                     has_toast: tel.toast_key.is_some(),
                     toast_key: tel.toast_key,
                 },
+                video_player,
                 root: self.scene.serialize_node(ROOT_ID),
             }
         }
@@ -970,6 +1115,116 @@ mod host {
         width: Option<f32>,
         height: Option<f32>,
         reduced_motion: Option<bool>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct VideoEventReq {
+        action: String,
+        #[serde(default)]
+        now_ms: Option<u64>,
+        #[serde(default)]
+        toggle_short_tap: Option<bool>,
+        #[serde(default)]
+        increase: Option<bool>,
+        #[serde(default)]
+        forward: Option<bool>,
+        #[serde(default)]
+        position_ms: Option<u64>,
+        #[serde(default)]
+        hover_ms: Option<u64>,
+        #[serde(default)]
+        side: Option<String>,
+        #[serde(default)]
+        buffering: Option<bool>,
+        #[serde(default)]
+        video_id: Option<String>,
+        #[serde(default)]
+        saved_secs: Option<u64>,
+        #[serde(default)]
+        delta: Option<i32>,
+    }
+
+    fn is_safe_video_id(s: &str) -> bool {
+        !s.is_empty()
+            && s.len() <= 64
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    }
+
+    fn is_safe_lang_code(s: &str) -> bool {
+        (2..=12).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')
+    }
+
+    fn text_response(
+        status: StatusCode,
+        content_type: &'static str,
+        body: String,
+    ) -> Response<PreviewBody> {
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CACHE_CONTROL, "public, max-age=300")
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(PreviewBody::Full(Full::new(Bytes::from(body))))
+            .unwrap_or_else(|_| {
+                Response::new(PreviewBody::Full(Full::new(Bytes::from_static(b""))))
+            })
+    }
+
+    fn render_storyboard_svg(video_id: &str, sheet: u32) -> String {
+        let mut hash: u32 = 2166136261;
+        for b in video_id.bytes() {
+            hash ^= u32::from(b);
+            hash = hash.wrapping_mul(16777619);
+        }
+        let cols = 5u32;
+        let rows = 5u32;
+        let fw = 160u32;
+        let fh = 90u32;
+        let mut svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\">",
+            cols * fw,
+            rows * fh,
+            cols * fw,
+            rows * fh
+        );
+        for row in 0..rows {
+            for col in 0..cols {
+                let frame_idx = sheet.saturating_mul(cols * rows) + row * cols + col;
+                let hue = (hash.wrapping_add(frame_idx.wrapping_mul(17))) % 360;
+                let x = col * fw;
+                let y = row * fh;
+                let secs = frame_idx.saturating_mul(10);
+                let mm = secs / 60;
+                let ss = secs % 60;
+                svg.push_str(&format!(
+                    "<g transform=\"translate({x},{y})\">\
+                     <rect width=\"{fw}\" height=\"{fh}\" fill=\"hsl({hue},36%,14%)\"/>\
+                     <rect x=\"6\" y=\"6\" width=\"{}\" height=\"{}\" rx=\"4\" fill=\"hsl({},52%,24%)\" opacity=\"0.78\"/>\
+                     <rect x=\"108\" y=\"64\" width=\"44\" height=\"18\" rx=\"4\" fill=\"rgba(0,0,0,0.72)\"/>\
+                     <text x=\"130\" y=\"77\" text-anchor=\"middle\" fill=\"#f4f4f5\" font-family=\"monospace\" font-size=\"11\">{mm}:{ss:02}</text>\
+                     </g>",
+                    fw - 12,
+                    fh - 12,
+                    (hue + 28) % 360,
+                ));
+            }
+        }
+        svg.push_str("</svg>");
+        svg
+    }
+
+    fn render_sample_vtt(video_id: &str, lang: &str) -> String {
+        format!(
+            "WEBVTT\n\n\
+             00:00:01.000 --> 00:00:05.500\n\
+             [{lang}] On-device playback initialized for {video_id}.\n\n\
+             00:00:06.000 --> 00:00:12.000\n\
+             Hardware-accelerated video & native Opus audio stay in sync.\n\n\
+             00:00:12.500 --> 00:00:19.000\n\
+             Hold Space or the video canvas to preview at 2x speed.\n"
+        )
     }
 
     enum PreviewBody {
@@ -1389,6 +1644,132 @@ mod host {
                     )
                 }
             }
+            (Method::POST, "/api/nsh/video-event") => {
+                if let Ok(ev) = serde_json::from_slice::<VideoEventReq>(&body_bytes) {
+                    let now_ms = ev.now_ms.unwrap_or_else(unix_time_ms);
+                    let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+                    match ev.action.as_str() {
+                        "hold2xStart" => resonance::store::video_hold_2x_start(now_ms),
+                        "hold2xCheck" => resonance::store::video_hold_2x_check(now_ms),
+                        "hold2xEnd" => resonance::store::video_hold_2x_end(
+                            now_ms,
+                            ev.toggle_short_tap.unwrap_or(true),
+                        ),
+                        "volumeArrow" => resonance::store::video_volume_arrow(
+                            ev.increase.unwrap_or(true),
+                            now_ms,
+                        ),
+                        "arrowSkip" => {
+                            resonance::store::video_arrow_skip(ev.forward.unwrap_or(true), now_ms)
+                        }
+                        "seekMs" => {
+                            resonance::store::video_seek_ms(ev.position_ms.unwrap_or(0));
+                        }
+                        "scrubHover" => resonance::store::video_scrub_hover(ev.hover_ms),
+                        "mobileTap" => {
+                            let side = match ev.side.as_deref() {
+                                Some("left") => resonance_contract::TouchSide::Left,
+                                Some("right") => resonance_contract::TouchSide::Right,
+                                _ => resonance_contract::TouchSide::Center,
+                            };
+                            resonance::store::video_mobile_tap(side, now_ms);
+                        }
+                        "toggleFullscreen" => resonance::store::video_toggle_fullscreen(),
+                        "togglePip" => resonance::store::video_toggle_pip(),
+                        "togglePlayPause" => resonance::store::video_toggle_play_pause(),
+                        "toggleMute" => resonance::store::video_toggle_mute(),
+                        "setBuffering" => resonance::store::video_set_buffering(
+                            ev.buffering.unwrap_or(false),
+                            now_ms,
+                        ),
+                        "restoreResume" => {
+                            if let Some(vid) = ev.video_id.as_deref()
+                                && is_safe_video_id(vid)
+                            {
+                                resonance::store::video_restore_resume_secs(
+                                    vid,
+                                    ev.saved_secs.unwrap_or(0),
+                                );
+                            }
+                        }
+                        "saveProgress" => {
+                            if let Some(vid) = ev.video_id
+                                && is_safe_video_id(&vid)
+                            {
+                                resonance::store::video_save_progress_now(
+                                    vid,
+                                    ev.saved_secs.unwrap_or(0),
+                                );
+                            }
+                        }
+                        "stepShort" => {
+                            let delta = ev.delta.unwrap_or(1).clamp(-10, 10);
+                            resonance::store::step_short(delta);
+                        }
+                        "unskipSponsor" => resonance::store::video_unskip_sponsor(),
+                        "dismissSponsorToast" => resonance::store::video_dismiss_sponsor_toast(),
+                        "openWatch" => {
+                            resonance::store::set_video_tab(resonance::store::VideoTab::Watch);
+                        }
+                        "restartFromBeginning" => {
+                            resonance::store::video_restart_from_beginning();
+                        }
+                        "closeMenus" => {
+                            resonance::store::video_close_menus();
+                        }
+                        _ => {}
+                    }
+                    st.sync_flush();
+                    let snap = st.snapshot();
+                    let _ignored = version_tx.send(snap.version).is_ok();
+                    json_response(StatusCode::OK, &snap)
+                } else {
+                    json_response(
+                        StatusCode::BAD_REQUEST,
+                        &serde_json::json!({"error": "invalid video-event payload"}),
+                    )
+                }
+            }
+            (Method::GET, p) if p.starts_with("/api/nsh/storyboard/") => {
+                let parts: Vec<&str> = p
+                    .trim_start_matches("/api/nsh/storyboard/")
+                    .split('/')
+                    .collect();
+                if parts.len() == 2
+                    && is_safe_video_id(parts[0])
+                    && let Ok(sheet) = parts[1].parse::<u32>()
+                    && sheet <= 99
+                {
+                    text_response(
+                        StatusCode::OK,
+                        "image/svg+xml; charset=utf-8",
+                        render_storyboard_svg(parts[0], sheet),
+                    )
+                } else {
+                    json_response(
+                        StatusCode::BAD_REQUEST,
+                        &serde_json::json!({"error": "invalid storyboard request"}),
+                    )
+                }
+            }
+            (Method::GET, p) if p.starts_with("/api/nsh/captions/") => {
+                let parts: Vec<&str> = p
+                    .trim_start_matches("/api/nsh/captions/")
+                    .split('/')
+                    .collect();
+                if parts.len() == 2 && is_safe_video_id(parts[0]) && is_safe_lang_code(parts[1]) {
+                    text_response(
+                        StatusCode::OK,
+                        "text/vtt; charset=utf-8",
+                        render_sample_vtt(parts[0], parts[1]),
+                    )
+                } else {
+                    json_response(
+                        StatusCode::BAD_REQUEST,
+                        &serde_json::json!({"error": "invalid caption request"}),
+                    )
+                }
+            }
             _ => json_response(
                 StatusCode::NOT_FOUND,
                 &serde_json::json!({"error": "not found"}),
@@ -1453,9 +1834,17 @@ mod host {
                 if watcher_tx.receiver_count() == 0 {
                     continue;
                 }
+                let video_playing = resonance::store::video_player_snapshot().is_playing;
+                if video_playing {
+                    resonance::store::video_tick_advance(500);
+                }
                 let next_ver = {
                     let mut st = watcher_state.lock().unwrap_or_else(|e| e.into_inner());
-                    st.drain_ready();
+                    if video_playing {
+                        st.sync_flush();
+                    } else {
+                        st.drain_ready();
+                    }
                     st.scene.version
                 };
                 if next_ver != last_broadcast {

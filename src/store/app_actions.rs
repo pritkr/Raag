@@ -1200,6 +1200,7 @@ pub fn import_local_backup_json(raw: &str) -> Result<usize, String> {
         loaded_theme = s.theme_choice;
     });
     playback_signal().set(p);
+    ui_signal().update(|u| u.set_app_mode(backup.settings.app_mode));
     apply_nsh_appearance(loaded_theme);
     persist_settings_now(true);
     let pinned_count = backup.pinned_collections.len();

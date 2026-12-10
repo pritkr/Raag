@@ -81,6 +81,13 @@ impl AppearancePreset {
 
 #[derive(Clone)]
 pub struct SettingsSlice {
+    pub app_mode: resonance_contract::AppMode,
+    pub video_theme_preset: resonance_contract::VideoThemePreset,
+    pub preferred_video_quality: String,
+    pub default_captions_lang: Option<String>,
+    pub background_video_audio: bool,
+    pub ryd_enabled: bool,
+    pub sponsorblock_categories: Vec<String>,
     pub theme_choice: ThemeChoice,
     pub appearance_preset: AppearancePreset,
     pub dynamic_background: bool,
@@ -133,6 +140,13 @@ impl SettingsSlice {
     pub fn new(fixture: bool) -> Self {
         let defaults = SettingsV1::default();
         Self {
+            app_mode: defaults.app_mode,
+            video_theme_preset: defaults.video_theme_preset,
+            preferred_video_quality: defaults.preferred_video_quality,
+            default_captions_lang: defaults.default_captions_lang,
+            background_video_audio: defaults.background_video_audio,
+            ryd_enabled: defaults.ryd_enabled,
+            sponsorblock_categories: defaults.sponsorblock_categories,
             theme_choice: ThemeChoice::System,
             appearance_preset: AppearancePreset::RaagAmbient,
             dynamic_background: defaults.dynamic_background,
@@ -230,6 +244,13 @@ impl SettingsSlice {
         persisted: &SettingsV1,
         playback: &mut PlaybackSlice,
     ) {
+        self.app_mode = persisted.app_mode;
+        self.video_theme_preset = persisted.video_theme_preset;
+        self.preferred_video_quality = persisted.preferred_video_quality.clone();
+        self.default_captions_lang = persisted.default_captions_lang.clone();
+        self.background_video_audio = persisted.background_video_audio;
+        self.ryd_enabled = persisted.ryd_enabled;
+        self.sponsorblock_categories = persisted.sponsorblock_categories.clone();
         self.theme_choice = persisted.theme;
         self.appearance_preset = AppearancePreset::from_id(&persisted.appearance_preset);
         self.dynamic_background = persisted.dynamic_background;
@@ -268,6 +289,13 @@ impl SettingsSlice {
 
     pub fn to_persisted_settings(&self, playback: &PlaybackSlice) -> SettingsV1 {
         let mut settings = SettingsV1 {
+            app_mode: self.app_mode,
+            video_theme_preset: self.video_theme_preset,
+            preferred_video_quality: self.preferred_video_quality.clone(),
+            default_captions_lang: self.default_captions_lang.clone(),
+            background_video_audio: self.background_video_audio,
+            ryd_enabled: self.ryd_enabled,
+            sponsorblock_categories: self.sponsorblock_categories.clone(),
             theme: self.theme_choice,
             ..SettingsV1::default()
         };

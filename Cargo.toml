@@ -96,6 +96,7 @@ jni = "0.22"
 png = { version = "0.18", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav", "all-meta", "opt-simd"] }
 cpal = "0.18"
+libmpv2 = "7.0.1"
 
 [package]
 name = "resonance"
@@ -112,6 +113,7 @@ default = ["provider-ytmapi", "provider-rustypipe", "lan-casting", "desktop-nati
 desktop-keyring = ["dep:keyring"]
 desktop-mpris = ["dep:souvlaki"]
 desktop-pcm = ["dep:cpal", "resonance-core/pcm-symphonia"]
+desktop-mpv = ["dep:libmpv2"]
 desktop-native = ["desktop-mpris", "desktop-keyring", "desktop-pcm"]
 provider-ytmapi = ["resonance-core/provider-ytmapi"]
 provider-rustypipe = ["resonance-core/provider-rustypipe"]
@@ -145,6 +147,7 @@ rquickjs-sys = { version = "=0.9.0", features = ["bindgen"] }
 keyring = { version = "4.2", optional = true, features = ["apple-native-keyring-store", "windows-native-keyring-store", "zbus-secret-service-keyring-store"] }
 souvlaki = { version = "0.9", optional = true }
 cpal = { workspace = true, optional = true }
+libmpv2 = { workspace = true, optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 nsh-engine.workspace = true

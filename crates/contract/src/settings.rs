@@ -112,6 +112,12 @@ pub struct SettingsV1 {
     pub lyrics_offset_ms: i32,
     pub stream_deck_enabled: bool,
     pub discord_rpc_enabled: bool,
+    pub app_mode: crate::AppMode,
+    pub video_theme_preset: crate::VideoThemePreset,
+    pub preferred_video_quality: String,
+    pub default_captions_lang: Option<String>,
+    pub background_video_audio: bool,
+    pub ryd_enabled: bool,
 }
 
 impl Default for SettingsV1 {
@@ -122,7 +128,14 @@ impl Default for SettingsV1 {
             dynamic_background: true,
             reduced_motion: false,
             sponsorblock_enabled: true,
-            sponsorblock_categories: vec!["music_offtopic".into(), "sponsor".into()],
+            sponsorblock_categories: vec![
+                "music_offtopic".into(),
+                "sponsor".into(),
+                "intro".into(),
+                "outro".into(),
+                "selfpromo".into(),
+                "interaction".into(),
+            ],
             loudness_normalization: true,
             silence_skip_enabled: false,
             eq_preset: PersistedEqPreset::Flat,
@@ -152,6 +165,12 @@ impl Default for SettingsV1 {
             lyrics_offset_ms: 0,
             stream_deck_enabled: false,
             discord_rpc_enabled: false,
+            app_mode: crate::AppMode::Video,
+            video_theme_preset: crate::VideoThemePreset::CinemaAmber,
+            preferred_video_quality: "1080p".into(),
+            default_captions_lang: None,
+            background_video_audio: true,
+            ryd_enabled: true,
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, glass_hairline, pill_glass_hover, pill_glass_surface, radius_card,
     radius_pill,
 };
+use resonance_contract::AppMode;
 
 struct PaletteAction {
     id: &'static str,
@@ -27,6 +28,13 @@ struct PaletteAction {
     run: fn(),
 }
 
+fn switch_to_music_tab(tab: AppTab) {
+    if store::app_mode() != AppMode::Music {
+        store::set_app_mode(AppMode::Music);
+    }
+    store::set_tab(tab);
+}
+
 fn palette_actions() -> &'static [PaletteAction] {
     &[
         PaletteAction {
@@ -35,7 +43,13 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Playback",
             shortcut: "Space",
             icon_kind: IconKind::Play,
-            run: store::toggle_play_pause,
+            run: || {
+                if store::app_mode() == AppMode::Video && store::active_tab() != AppTab::Settings {
+                    store::video_toggle_play_pause();
+                } else {
+                    store::toggle_play_pause();
+                }
+            },
         },
         PaletteAction {
             id: "next-track",
@@ -94,12 +108,28 @@ fn palette_actions() -> &'static [PaletteAction] {
             run: open_sleep_timer_sheet,
         },
         PaletteAction {
+            id: "mode-video",
+            title: "Switch to Video Mode",
+            category: "Mode",
+            shortcut: "",
+            icon_kind: IconKind::Video,
+            run: || store::set_app_mode(AppMode::Video),
+        },
+        PaletteAction {
+            id: "mode-music",
+            title: "Switch to Music Mode",
+            category: "Mode",
+            shortcut: "",
+            icon_kind: IconKind::Headphones,
+            run: || store::set_app_mode(AppMode::Music),
+        },
+        PaletteAction {
             id: "nav-home",
             title: "Go to Home",
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::Home,
-            run: || store::set_tab(AppTab::Home),
+            run: || switch_to_music_tab(AppTab::Home),
         },
         PaletteAction {
             id: "nav-explore",
@@ -107,7 +137,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::Explore,
-            run: || store::set_tab(AppTab::Explore),
+            run: || switch_to_music_tab(AppTab::Explore),
         },
         PaletteAction {
             id: "nav-search",
@@ -115,7 +145,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "/",
             icon_kind: IconKind::Search,
-            run: || store::set_tab(AppTab::Search),
+            run: || switch_to_music_tab(AppTab::Search),
         },
         PaletteAction {
             id: "nav-queue",
@@ -123,7 +153,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::Queue,
-            run: || store::set_tab(AppTab::Queue),
+            run: || switch_to_music_tab(AppTab::Queue),
         },
         PaletteAction {
             id: "nav-lyrics",
@@ -131,7 +161,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::Lyrics,
-            run: || store::set_tab(AppTab::Lyrics),
+            run: || switch_to_music_tab(AppTab::Lyrics),
         },
         PaletteAction {
             id: "nav-library",
@@ -139,7 +169,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::Library,
-            run: || store::set_tab(AppTab::Library),
+            run: || switch_to_music_tab(AppTab::Library),
         },
         PaletteAction {
             id: "nav-listen-together",
@@ -147,7 +177,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::ListenTogether,
-            run: || store::set_tab(AppTab::ListenTogether),
+            run: || switch_to_music_tab(AppTab::ListenTogether),
         },
         PaletteAction {
             id: "nav-settings",
@@ -155,7 +185,7 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Navigation",
             shortcut: "",
             icon_kind: IconKind::Settings,
-            run: || store::set_tab(AppTab::Settings),
+            run: store::open_settings_from_any_mode,
         },
         PaletteAction {
             id: "lyrics-translate",

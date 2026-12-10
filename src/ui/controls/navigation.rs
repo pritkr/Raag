@@ -7,7 +7,9 @@ use nsh_base::{button, theme};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
-use crate::store::{self, AppTab};
+use resonance_contract::AppMode;
+
+use crate::store::{self, AppTab, VideoTab};
 use crate::ui::controls::sleep_timer_sheet::{close_sleep_timer_sheet, is_sleep_timer_sheet_open};
 use crate::ui::controls::speed_sheet::{close_speed_sheet, is_speed_sheet_open};
 use crate::ui::icons::{IconKind, icon};
@@ -245,19 +247,27 @@ pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: "Playback",
         items: &[
-            ("Space", "Play / Pause"),
-            ("← / →", "Seek ±5 seconds"),
+            ("Space", "Play / Pause (Hold for 2× in Video)"),
+            ("← / →", "Seek ±5s (accumulates to ±15s)"),
             ("Shift + ← / →", "Seek ±15 seconds"),
             ("N / P", "Next / Previous track"),
             ("S / R", "Shuffle / Repeat"),
         ],
     },
     ShortcutGroup {
+        title: "Video & Shorts",
+        items: &[
+            ("F", "Toggle Fullscreen"),
+            ("I", "Toggle Picture-in-Picture"),
+            ("J / K", "Next / Previous Short"),
+        ],
+    },
+    ShortcutGroup {
         title: "Audio & Library",
         items: &[
-            ("↑ / ↓", "Volume up / down"),
+            ("↑ / ↓", "Volume up / down (±5%)"),
             ("M", "Mute / Unmute"),
-            ("L", "Like current track"),
+            ("L", "Like current media"),
         ],
     },
     ShortcutGroup {
@@ -292,19 +302,37 @@ pub fn is_shortcut_allowed(key: &str, input_focused: bool) -> bool {
             | "m"
             | "s"
             | "r"
+            | "f"
+            | "i"
+            | "j"
+            | "k"
             | "up"
             | "down"
             | "/"
     )
 }
 
+fn shortcut_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Pure, testable global keyboard shortcut dispatcher.
 /// Single-letter and arrow shortcuts are suppressed when `input_focused == true`;
 /// modifier shortcuts (`mod+k`, `mod+p`, `mod+shift+p`, `escape`) always execute.
 pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
+    let in_video = store::app_mode() == AppMode::Video && store::active_tab() != AppTab::Settings;
+    let video_tab = store::active_video_tab();
+
     match key {
         "mod+k" => {
-            store::set_tab(AppTab::Search);
+            if in_video {
+                store::set_video_tab(VideoTab::VideoSearch);
+            } else {
+                store::set_tab(AppTab::Search);
+            }
             true
         }
         "mod+p" | "mod+shift+p" => {
@@ -316,6 +344,17 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
                 set_text_input_focused(false);
                 store::close_command_palette();
                 return true;
+            }
+            if in_video {
+                let vs = store::video_snapshot();
+                if vs.quality_menu_open || vs.speed_menu_open || vs.caption_menu_open {
+                    store::video_close_menus();
+                    return true;
+                }
+                if vs.player.is_fullscreen {
+                    store::video_toggle_fullscreen();
+                    return true;
+                }
             }
             if store::add_to_playlist_track().is_some() {
                 store::close_add_to_playlist_sheet();
@@ -360,63 +399,159 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
         }
         _ if input_focused => false,
         "space" => {
-            store::toggle_play_pause();
+            if in_video {
+                store::video_toggle_play_pause();
+            } else {
+                store::toggle_play_pause();
+            }
             true
         }
         "left" => {
-            let pos = store::player_snapshot().position_ms;
-            store::seek_ms(pos.saturating_sub(5_000));
+            if in_video {
+                store::video_arrow_skip(false, shortcut_now_ms());
+            } else {
+                let pos = store::player_snapshot().position_ms;
+                store::seek_ms(pos.saturating_sub(5_000));
+            }
             true
         }
         "right" => {
-            let pos = store::player_snapshot().position_ms;
-            store::seek_ms(pos.saturating_add(5_000));
+            if in_video {
+                store::video_arrow_skip(true, shortcut_now_ms());
+            } else {
+                let pos = store::player_snapshot().position_ms;
+                store::seek_ms(pos.saturating_add(5_000));
+            }
             true
         }
         "shift+left" => {
-            let pos = store::player_snapshot().position_ms;
-            store::seek_ms(pos.saturating_sub(15_000));
+            if in_video {
+                let pos = store::video_player_snapshot().position_ms;
+                store::video_seek_ms(pos.saturating_sub(15_000));
+            } else {
+                let pos = store::player_snapshot().position_ms;
+                store::seek_ms(pos.saturating_sub(15_000));
+            }
             true
         }
         "shift+right" => {
-            let pos = store::player_snapshot().position_ms;
-            store::seek_ms(pos.saturating_add(15_000));
+            if in_video {
+                let pos = store::video_player_snapshot().position_ms;
+                store::video_seek_ms(pos.saturating_add(15_000));
+            } else {
+                let pos = store::player_snapshot().position_ms;
+                store::seek_ms(pos.saturating_add(15_000));
+            }
             true
+        }
+        "f" => {
+            if in_video {
+                store::video_toggle_fullscreen();
+                true
+            } else {
+                false
+            }
+        }
+        "i" => {
+            if in_video {
+                store::video_toggle_pip();
+                true
+            } else {
+                false
+            }
+        }
+        "j" => {
+            if in_video && video_tab == VideoTab::Shorts {
+                store::step_short(1);
+                true
+            } else {
+                false
+            }
+        }
+        "k" => {
+            if in_video && video_tab == VideoTab::Shorts {
+                store::step_short(-1);
+                true
+            } else {
+                false
+            }
         }
         "n" => {
-            store::next_track();
-            true
+            // Music queue commands stay out of Video mode so they never
+            // silently change background music while watching.
+            if in_video {
+                false
+            } else {
+                store::next_track();
+                true
+            }
         }
         "p" => {
-            store::previous_track();
-            true
+            if in_video {
+                false
+            } else {
+                store::previous_track();
+                true
+            }
         }
         "l" => {
-            store::toggle_like_current();
+            if in_video {
+                store::video_toggle_like();
+            } else {
+                store::toggle_like_current();
+            }
             true
         }
         "m" => {
-            store::toggle_mute();
+            if in_video {
+                store::video_toggle_mute();
+            } else {
+                store::toggle_mute();
+            }
             true
         }
         "s" => {
-            store::toggle_shuffle();
-            true
+            if in_video {
+                false
+            } else {
+                store::toggle_shuffle();
+                true
+            }
         }
         "r" => {
-            store::cycle_repeat();
-            true
+            if in_video {
+                false
+            } else {
+                store::cycle_repeat();
+                true
+            }
         }
         "up" => {
-            store::adjust_volume(0.05);
+            if in_video && video_tab == VideoTab::Shorts {
+                store::step_short(-1);
+            } else if in_video {
+                store::video_volume_arrow(true, shortcut_now_ms());
+            } else {
+                store::adjust_volume(0.05);
+            }
             true
         }
         "down" => {
-            store::adjust_volume(-0.05);
+            if in_video && video_tab == VideoTab::Shorts {
+                store::step_short(1);
+            } else if in_video {
+                store::video_volume_arrow(false, shortcut_now_ms());
+            } else {
+                store::adjust_volume(-0.05);
+            }
             true
         }
         "/" => {
-            store::set_tab(AppTab::Search);
+            if in_video {
+                store::set_video_tab(VideoTab::VideoSearch);
+            } else {
+                store::set_tab(AppTab::Search);
+            }
             true
         }
         _ => false,
@@ -441,6 +576,10 @@ pub fn register_global_shortcuts() {
         "m",
         "s",
         "r",
+        "f",
+        "i",
+        "j",
+        "k",
         "up",
         "down",
         "/",

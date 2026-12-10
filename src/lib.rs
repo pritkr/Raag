@@ -51,7 +51,7 @@ pub fn App() -> impl IntoElement {
 
             view()
                 .flex_1()
-                .bg(move || theme().background)
+                .bg(crate::ui::tokens::app_canvas_bg)
                 .text_color(move || theme().foreground)
                 .child(screens::shell::app_shell())
         })

@@ -270,8 +270,25 @@ impl SettingsSection {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VideoTab {
+    #[default]
+    VideoHome,
+    Subscriptions,
+    Shorts,
+    Trending,
+    Watch,
+    Channel,
+    VideoSearch,
+    VideoLibrary,
+}
+
 #[derive(Clone)]
 pub struct UiSlice {
+    pub app_mode: resonance_contract::AppMode,
+    pub active_video_tab: VideoTab,
+    pub video_nav_history: Vec<VideoTab>,
+    pub video_nav_pos: usize,
     pub active_tab: AppTab,
     pub nav_history: Vec<AppTab>,
     pub nav_pos: usize,
@@ -297,7 +314,16 @@ pub struct UiSlice {
 
 impl Default for UiSlice {
     fn default() -> Self {
+        let initial_mode = if cfg!(test) || super::is_fixture_mode() {
+            resonance_contract::AppMode::Music
+        } else {
+            resonance_contract::AppMode::Video
+        };
         Self {
+            app_mode: initial_mode,
+            active_video_tab: VideoTab::VideoHome,
+            video_nav_history: vec![VideoTab::VideoHome],
+            video_nav_pos: 0,
             active_tab: AppTab::Home,
             nav_history: vec![AppTab::Home],
             nav_pos: 0,
@@ -324,6 +350,19 @@ impl Default for UiSlice {
 }
 
 impl UiSlice {
+    pub fn set_app_mode(&mut self, mode: resonance_contract::AppMode) {
+        self.app_mode = mode;
+    }
+
+    pub fn set_video_tab(&mut self, tab: VideoTab) {
+        if self.active_video_tab != tab {
+            self.video_nav_history.truncate(self.video_nav_pos + 1);
+            self.video_nav_history.push(tab);
+            self.video_nav_pos = self.video_nav_history.len().saturating_sub(1);
+            self.active_video_tab = tab;
+        }
+    }
+
     pub fn set_tab(&mut self, tab: AppTab) {
         if self.active_tab != tab {
             self.nav_history.truncate(self.nav_pos + 1);
@@ -334,22 +373,40 @@ impl UiSlice {
     }
 
     pub fn can_go_back(&self, has_selected_collection: bool) -> bool {
-        has_selected_collection || self.nav_pos > 0
+        if self.app_mode == resonance_contract::AppMode::Video {
+            self.video_nav_pos > 0
+        } else {
+            has_selected_collection || self.nav_pos > 0
+        }
     }
 
     pub fn can_go_forward(&self) -> bool {
-        self.nav_pos + 1 < self.nav_history.len()
+        if self.app_mode == resonance_contract::AppMode::Video {
+            self.video_nav_pos + 1 < self.video_nav_history.len()
+        } else {
+            self.nav_pos + 1 < self.nav_history.len()
+        }
     }
 
     pub fn go_back(&mut self) {
-        if self.nav_pos > 0 {
+        if self.app_mode == resonance_contract::AppMode::Video {
+            if self.video_nav_pos > 0 {
+                self.video_nav_pos -= 1;
+                self.active_video_tab = self.video_nav_history[self.video_nav_pos];
+            }
+        } else if self.nav_pos > 0 {
             self.nav_pos -= 1;
             self.active_tab = self.nav_history[self.nav_pos];
         }
     }
 
     pub fn go_forward(&mut self) {
-        if self.nav_pos + 1 < self.nav_history.len() {
+        if self.app_mode == resonance_contract::AppMode::Video {
+            if self.video_nav_pos + 1 < self.video_nav_history.len() {
+                self.video_nav_pos += 1;
+                self.active_video_tab = self.video_nav_history[self.video_nav_pos];
+            }
+        } else if self.nav_pos + 1 < self.nav_history.len() {
             self.nav_pos += 1;
             self.active_tab = self.nav_history[self.nav_pos];
         }

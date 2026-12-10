@@ -11,11 +11,12 @@ pub mod android;
 pub mod desktop;
 pub mod desktop_potoken;
 pub mod ios;
+pub mod mpv_video;
 pub mod nsh_audio;
 pub mod pcm_backend;
 
 use resonance_contract::{
-    AudioBackend, AuthBackendStatus, AuthSession, AuthStore, PoTokenProvider,
+    AudioBackend, AuthBackendStatus, AuthSession, AuthStore, PoTokenProvider, VideoBackend,
 };
 use resonance_core::innertube::auth::extract_cookie;
 use resonance_core::potoken::WebViewBotguardRunner;
@@ -35,6 +36,20 @@ pub fn create_platform_audio_backend() -> Arc<dyn AudioBackend> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         Arc::new(nsh_audio::NshAudioBackend::new())
+    }
+}
+
+/// Creates the appropriate platform `VideoBackend` for the compiled target:
+/// - Desktop: Embedded `libmpv` (`MpvVideoBackend`)
+/// - Android: Media3 ExoPlayer bridge (`AndroidMedia3VideoBackend`)
+pub fn create_platform_video_backend() -> Arc<dyn VideoBackend> {
+    #[cfg(target_os = "android")]
+    {
+        Arc::new(mpv_video::AndroidMedia3VideoBackend::new())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Arc::new(mpv_video::MpvVideoBackend::new())
     }
 }
 

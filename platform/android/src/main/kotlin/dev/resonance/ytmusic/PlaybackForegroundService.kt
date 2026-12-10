@@ -20,6 +20,7 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -347,10 +348,96 @@ class PlaybackForegroundService : MediaLibraryService() {
             .setMediaMetadata(metadata)
             .build()
         player?.apply {
+            trackSelectionParameters = trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false)
+                .build()
             setMediaItem(item)
             prepare()
             play()
         }
+    }
+
+    fun loadVideoStream(
+        videoId: String,
+        title: String,
+        channelName: String,
+        videoUrl: String,
+        @Suppress("UNUSED_PARAMETER") audioUrl: String?,
+        captionUrl: String?,
+        startPositionMs: Long,
+        audioOnly: Boolean,
+        volume: Float,
+        rate: Float,
+    ) {
+        if (!ResonanceNativeBridge.isAllowedVideoUrl(videoUrl)) {
+            return
+        }
+        val uri = runCatching { Uri.parse(videoUrl) }.getOrNull() ?: return
+        val metadata = buildMediaMetadata(title, channelName, null, null)
+        lastAppliedMetadataKey = metadataKey(title, channelName, null, null)
+        val itemBuilder = MediaItem.Builder()
+            .setMediaId("video:$videoId")
+            .setUri(uri)
+            .setMediaMetadata(metadata)
+        if (captionUrl != null && ResonanceNativeBridge.isAllowedVideoUrl(captionUrl)) {
+            buildSubtitleConfiguration(captionUrl)?.let { subtitle ->
+                itemBuilder.setSubtitleConfigurations(listOf(subtitle))
+            }
+        }
+        val clampedRate = rate.coerceIn(0.25f, 3.0f)
+        player?.apply {
+            trackSelectionParameters = trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+                .build()
+            this.volume = volume.coerceIn(0f, 1f)
+            playbackParameters = PlaybackParameters(clampedRate, 1.0f)
+            setMediaItem(itemBuilder.build(), startPositionMs.coerceAtLeast(0L))
+            prepare()
+            play()
+        }
+    }
+
+    fun setVideoAudioOnly(audioOnly: Boolean) {
+        player?.apply {
+            trackSelectionParameters = trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
+                .build()
+        }
+    }
+
+    fun setVideoCaption(captionUrl: String?) {
+        val exo = player ?: return
+        val current = exo.currentMediaItem ?: return
+        val subtitleList = if (captionUrl != null && ResonanceNativeBridge.isAllowedVideoUrl(captionUrl)) {
+            listOfNotNull(buildSubtitleConfiguration(captionUrl))
+        } else {
+            emptyList()
+        }
+        val positionMs = exo.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = exo.playWhenReady
+        val updated = current.buildUpon()
+            .setSubtitleConfigurations(subtitleList)
+            .build()
+        exo.setMediaItem(updated, positionMs)
+        exo.prepare()
+        exo.playWhenReady = shouldPlay
+    }
+
+    private fun buildSubtitleConfiguration(captionUrl: String): MediaItem.SubtitleConfiguration? {
+        val subtitleUri = runCatching { Uri.parse(captionUrl) }.getOrNull() ?: return null
+        val mimeType = when {
+            captionUrl.contains(".vtt", ignoreCase = true) ||
+                captionUrl.contains("fmt=vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
+            captionUrl.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+            else -> MimeTypes.APPLICATION_TTML
+        }
+        return MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+            .setMimeType(mimeType)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
     }
 
     fun resumePlayback() {

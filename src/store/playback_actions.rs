@@ -38,8 +38,36 @@ fn store_last_active_palette(palette: AmbientPalette) {
 /// While a live track's remote cover art is still being fetched/extracted, holds the
 /// previous track's palette so switching songs never flashes a random hash-fallback color.
 pub fn active_ambient_palette() -> AmbientPalette {
+    let rev = playback_signal().with(|p| p.palette_revision);
+    let _ = rev;
+    if super::app_mode() == resonance_contract::AppMode::Video {
+        let video_art = super::video_signal().with(|v| {
+            v.active_video.as_ref().map(|d| {
+                (
+                    d.summary.id.clone(),
+                    d.summary.title.clone(),
+                    d.summary.thumbnail_url.clone(),
+                )
+            })
+        });
+        if let Some((id, title, thumb)) = video_art {
+            let is_inline_svg = thumb
+                .as_deref()
+                .is_some_and(|u| u.starts_with("data:image/svg+xml"));
+            let waiting_for_artwork = !is_fixture_mode()
+                && thumb.is_some()
+                && !is_inline_svg
+                && !has_extracted_palette(&id);
+            if waiting_for_artwork {
+                return read_last_active_palette();
+            }
+            let palette = palette_for_track_with_artwork(&id, &title, thumb.as_deref());
+            store_last_active_palette(palette);
+            return palette;
+        }
+    }
+
     playback_signal().with(|p| {
-        let _rev = p.palette_revision;
         let palette = match p.player.current_track.as_ref() {
             Some(t) => {
                 let is_inline_svg = t
@@ -63,14 +91,20 @@ pub fn active_ambient_palette() -> AmbientPalette {
 }
 
 /// Applies a background-extracted artwork palette and triggers reactive ambient cross-fade
-/// when it corresponds to the currently active track.
+/// when it corresponds to the currently active track or active video.
 pub fn apply_extracted_palette(track_id: &str, palette: AmbientPalette) {
     cache_extracted_palette(track_id, palette);
-    playback_signal().update(|p| {
-        if p.player
-            .current_track
+    let matches_video = super::video_signal().with(|v| {
+        v.active_video
             .as_ref()
-            .is_some_and(|t| t.id == track_id)
+            .is_some_and(|d| d.summary.id == track_id)
+    });
+    playback_signal().update(|p| {
+        if matches_video
+            || p.player
+                .current_track
+                .as_ref()
+                .is_some_and(|t| t.id == track_id)
         {
             p.palette_revision = p.palette_revision.wrapping_add(1);
         }

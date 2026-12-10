@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use nsh_base::{SliderValue, button, input, slider, theme};
 use nsh_core::prelude::*;
-use resonance_contract::{CredentialBackendKind, PoTokenHealthStatus};
+use resonance_contract::{
+    CredentialBackendKind, PoTokenHealthStatus, VideoSponsorCategory, VideoThemePreset,
+};
 
 use crate::screens::settings_updater_card::{UpdaterCardProps, settings_updater_card};
 use crate::store::{self, AppearancePreset, SettingsSection, ThemeChoice};
@@ -22,7 +24,8 @@ use crate::ui::text_format::{format_mb, pluralize, quote_term};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, PROSE_MAX_WIDTH, ambient_preset_preview_pair, color_on_cover,
     color_player_accent, color_status_ok, frosted_settings_card, glass_hairline, is_desktop_layout,
-    pill_glass_hover, pill_glass_surface, radius_card, radius_pill, sidebar_active_surface,
+    pill_glass_hover, pill_glass_surface, radius_card, radius_inset, radius_pill,
+    sidebar_active_surface, sponsor_segment_color, video_stage_bg,
 };
 
 fn backend_badge_label(kind: CredentialBackendKind) -> &'static str {
@@ -527,6 +530,298 @@ fn playback_section() -> impl IntoElement {
                     store::set_offline_mode,
                 )),
         )
+        .child(
+            glass_card()
+                .test_id("settings-video-playback-card")
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            text("Video Playback")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(move || {
+                                SharedString::from(store::video_snapshot().backend_status)
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || theme().primary),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_4()
+                        .py_2p5()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            text("Preferred video quality")
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(view().flex_row().flex_wrap().gap_1p5().children(
+                            [
+                                "Auto",
+                                "2160p",
+                                "1440p",
+                                "1080p",
+                                "720p",
+                                "480p",
+                                "360p",
+                                "Audio Only",
+                            ]
+                            .into_iter()
+                            .map(|q| {
+                                let is_sel = move || store::preferred_video_quality() == q;
+                                button()
+                                    .test_id(&format!(
+                                        "video-quality-pref-{}",
+                                        q.to_ascii_lowercase().replace(' ', "-")
+                                    ))
+                                    .accessibility_label(q)
+                                    .selected(is_sel)
+                                    .min_h(px(34.0))
+                                    .px_3()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius_pill)
+                                    .bg(move || {
+                                        if is_sel() {
+                                            sidebar_active_surface()
+                                        } else {
+                                            pill_glass_surface()
+                                        }
+                                    })
+                                    .border_1()
+                                    .border_color(move || {
+                                        if is_sel() {
+                                            theme().primary
+                                        } else {
+                                            glass_hairline()
+                                        }
+                                    })
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .on_press(move || store::set_preferred_video_quality(q))
+                                    .child(
+                                        text(q)
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                            }),
+                        )),
+                )
+                .child(setting_switch_with_description(
+                    "Background Audio Playback",
+                    "Keep video audio playing smoothly when browsing or switching to Music mode.",
+                    store::background_video_audio,
+                    store::set_background_video_audio,
+                ))
+                .child(setting_switch_with_description(
+                    "Return YouTube Dislike",
+                    "Show community dislike counts alongside likes on Watch pages.",
+                    store::ryd_enabled,
+                    store::set_ryd_enabled,
+                ))
+                .child(
+                    view()
+                        .test_id("settings-default-captions-row")
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_4()
+                        .py_2p5()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            view()
+                                .gap_0p5()
+                                .child(
+                                    text("Default Captions")
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    text("Auto-enable matching subtitle tracks when opening a video.")
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                ),
+                        )
+                        .child(view().flex_row().flex_wrap().gap_1p5().children(
+                            [
+                                (None, "Off"),
+                                (Some("en"), "English"),
+                                (Some("es"), "Spanish"),
+                                (Some("ja"), "Japanese"),
+                                (Some("hi"), "Hindi"),
+                            ]
+                            .into_iter()
+                            .map(|(code, label)| {
+                                let is_sel =
+                                    move || store::default_captions_lang().as_deref() == code;
+                                button()
+                                    .test_id(&format!(
+                                        "video-caption-pref-{}",
+                                        code.unwrap_or("off")
+                                    ))
+                                    .accessibility_label(format!("Default captions {label}"))
+                                    .selected(is_sel)
+                                    .min_h(move || {
+                                        px(if is_desktop_layout() {
+                                            34.0
+                                        } else {
+                                            MOBILE_MIN_TOUCH_TARGET
+                                        })
+                                    })
+                                    .px_3()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(radius_pill)
+                                    .bg(move || {
+                                        if is_sel() {
+                                            sidebar_active_surface()
+                                        } else {
+                                            pill_glass_surface()
+                                        }
+                                    })
+                                    .border_1()
+                                    .border_color(move || {
+                                        if is_sel() {
+                                            theme().primary
+                                        } else {
+                                            glass_hairline()
+                                        }
+                                    })
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .on_press(move || {
+                                        store::set_default_captions_lang(
+                                            code.map(str::to_owned),
+                                        )
+                                    })
+                                    .child(
+                                        text(label)
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || theme().foreground),
+                                    )
+                            }),
+                        )),
+                )
+                .child(
+                    view()
+                        .test_id("settings-video-sponsorblock-categories")
+                        .gap_2()
+                        .px_4()
+                        .py_3()
+                        .rounded(radius_card)
+                        .bg(pill_glass_surface)
+                        .border_1()
+                        .border_color(glass_hairline)
+                        .child(
+                            view()
+                                .gap_0p5()
+                                .child(
+                                    text("SponsorBlock Skip Categories")
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(move || theme().foreground),
+                                )
+                                .child(
+                                    text("Choose which marked timeline segments auto-skip during video playback.")
+                                        .text_xs()
+                                        .text_color(move || theme().muted_foreground),
+                                ),
+                        )
+                        .child(view().flex_row().flex_wrap().gap_1p5().children(
+                            VideoSponsorCategory::all().iter().copied().map(|cat| {
+                                let is_on = move || store::is_sponsorblock_category_enabled(cat);
+                                button()
+                                    .test_id(&format!("sb-cat-{}", cat.api_name()))
+                                    .accessibility_label(format!(
+                                        "Toggle SponsorBlock {}",
+                                        cat.label()
+                                    ))
+                                    .selected(is_on)
+                                    .min_h(move || {
+                                        px(if is_desktop_layout() {
+                                            34.0
+                                        } else {
+                                            MOBILE_MIN_TOUCH_TARGET
+                                        })
+                                    })
+                                    .px_3()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .rounded(radius_pill)
+                                    .bg(move || {
+                                        if is_on() {
+                                            sidebar_active_surface()
+                                        } else {
+                                            pill_glass_surface()
+                                        }
+                                    })
+                                    .border_1()
+                                    .border_color(move || {
+                                        if is_on() {
+                                            theme().primary
+                                        } else {
+                                            glass_hairline()
+                                        }
+                                    })
+                                    .hover(|s| s.bg(pill_glass_hover))
+                                    .focus_visible(|s| {
+                                        s.outline(px(2.0)).outline_color(move || theme().ring)
+                                    })
+                                    .on_press(move || store::toggle_sponsorblock_category(cat))
+                                    .child(
+                                        view()
+                                            .w(px(8.0))
+                                            .h(px(8.0))
+                                            .rounded_full()
+                                            .bg(move || sponsor_segment_color(cat)),
+                                    )
+                                    .child(
+                                        text(cat.label())
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(move || {
+                                                if is_on() {
+                                                    theme().foreground
+                                                } else {
+                                                    theme().muted_foreground
+                                                }
+                                            }),
+                                    )
+                            }),
+                        )),
+                ),
+        )
         .child(crate::screens::settings_dsp_card::dsp_settings_section())
 }
 
@@ -955,11 +1250,213 @@ fn theme_gallery_card(preset: AppearancePreset) -> impl IntoElement {
         )
 }
 
+fn video_theme_preset_card(preset: VideoThemePreset) -> impl IntoElement {
+    let is_selected = move || store::video_theme_preset() == preset;
+    let swatch = match preset {
+        VideoThemePreset::CinemaAmber => view()
+            .w_full()
+            .h(px(28.0))
+            .px_2p5()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .rounded(radius_inset)
+            .bg(video_stage_bg)
+            .border_1()
+            .border_color(glass_hairline)
+            .child(
+                view()
+                    .w(px(44.0))
+                    .h(px(5.0))
+                    .rounded_full()
+                    .bg(move || theme().primary),
+            )
+            .child(
+                view()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(move || theme().primary),
+            ),
+        VideoThemePreset::MaterialBlack => view()
+            .w_full()
+            .h(px(28.0))
+            .px_2p5()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .rounded(radius_inset)
+            .bg(move || theme().color("oled-canvas").unwrap_or(theme().background))
+            .border_1()
+            .border_color(glass_hairline)
+            .child(
+                view()
+                    .w(px(48.0))
+                    .h(px(5.0))
+                    .rounded_full()
+                    .bg(move || theme().muted),
+            )
+            .child(
+                view()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(color_on_cover),
+            ),
+        VideoThemePreset::MaterialLight => view()
+            .w_full()
+            .h(px(28.0))
+            .px_2p5()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .rounded(radius_inset)
+            .bg(color_on_cover)
+            .border_1()
+            .border_color(glass_hairline)
+            .child(
+                view()
+                    .w(px(48.0))
+                    .h(px(5.0))
+                    .rounded_full()
+                    .bg(move || theme().muted),
+            )
+            .child(
+                view()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(move || theme().primary),
+            ),
+        VideoThemePreset::RaagAmbient => view()
+            .w_full()
+            .h(px(28.0))
+            .px_2p5()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .rounded(radius_inset)
+            .bg_linear_to_r()
+            .gradient_from(move || {
+                ambient_preset_preview_pair(
+                    store::active_ambient_palette(),
+                    AppearancePreset::RaagAmbient,
+                )
+                .0
+            })
+            .gradient_to(move || {
+                ambient_preset_preview_pair(
+                    store::active_ambient_palette(),
+                    AppearancePreset::RaagAmbient,
+                )
+                .1
+            })
+            .border_1()
+            .border_color(glass_hairline)
+            .child(
+                view()
+                    .w(px(48.0))
+                    .h(px(5.0))
+                    .rounded_full()
+                    .bg(color_on_cover),
+            )
+            .child(
+                view()
+                    .w(px(14.0))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(move || theme().primary),
+            ),
+    };
+
+    button()
+        .test_id(&format!("video-theme-preset-{}", preset.key()))
+        .accessibility_label(preset.label())
+        .selected(is_selected)
+        .flex_1()
+        .min_w(px(210.0))
+        .p_3p5()
+        .gap_2()
+        .rounded(radius_card)
+        .bg(move || {
+            if is_selected() {
+                sidebar_active_surface()
+            } else {
+                pill_glass_surface()
+            }
+        })
+        .border_1()
+        .border_color(move || {
+            if is_selected() {
+                color_player_accent()
+            } else {
+                glass_hairline()
+            }
+        })
+        .transition()
+        .duration(crate::ui::controls::ui_press_ms)
+        .ease_out()
+        .hover(|s| s.bg(pill_glass_hover))
+        .active(|s| s.scale(crate::ui::controls::ui_press_scale).opacity(0.84))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .on_press(move || store::set_video_theme_preset(preset))
+        .child(swatch)
+        .child(
+            view()
+                .w_full()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    text(preset.label())
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
+                )
+                .child(when(is_selected, || {
+                    icon(IconKind::CheckCircle, 16.0, color_player_accent)
+                })),
+        )
+        .child(
+            text(preset.description())
+                .number_of_lines(2)
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
 fn appearance_section() -> impl IntoElement {
     let presets = AppearancePreset::all();
 
     view()
         .gap_4()
+        .child(
+            glass_card()
+                .test_id("settings-video-themes-card")
+                .child(
+                    view()
+                        .gap_0p5()
+                        .child(
+                            text("Theme Presets (Video & Music)")
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text("One-tap switch between Cinema Amber, Material Pitch Black (OLED), Material Clean Light, and Raag Ambient.")
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap_2p5()
+                        .children(VideoThemePreset::all().iter().copied().map(video_theme_preset_card)),
+                ),
+        )
         .child(
             glass_card()
                 .child(

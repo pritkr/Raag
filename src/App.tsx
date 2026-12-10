@@ -4,20 +4,34 @@
  */
 
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { Download, Monitor, Moon, RefreshCw, Smartphone, Sun } from 'lucide-react';
+import {
+  Download,
+  Maximize2,
+  Monitor,
+  Moon,
+  Pause,
+  Play,
+  RefreshCw,
+  Smartphone,
+  Sun,
+  X,
+} from 'lucide-react';
 import {
   INITIAL_PREVIEW_STATE,
   clampBackdropBlurPx,
   computeAmbientRampRate,
   computeDragVelocityPxMs,
   computeSheetDismissOffsetPx,
+  computeStoryboardCrop,
   computeWaapiProgressSpec,
+  formatChapterHoverLabel,
   formatHostError,
   formatScrubTimestamp,
   opticalTypeMetrics,
   overlayAnimationClass,
   previewReducer,
   projectMomentumPx,
+  readVideoResumeSecs,
   resolveAmbientPlaybackRate,
   resolveInputHints,
   resolveScrollPolicy,
@@ -25,6 +39,8 @@ import {
   resolveThemeColor,
   rubberBandOffset,
   shouldDismissSheetWithVelocity,
+  shouldShowDelayedSpinner,
+  writeVideoResumeSecs,
   type DragSample,
   type NshAmbientPayload,
   type NshBorderSide,
@@ -796,6 +812,9 @@ function NshNodeView({
         data-testid={node.testId ?? undefined}
         onClick={(e) => {
           e.stopPropagation();
+          if (node.testId === 'video-surface-tap-target' && e.detail !== 0) {
+            return;
+          }
           const rect = e.currentTarget.getBoundingClientRect();
           const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
           const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
@@ -1386,9 +1405,443 @@ export default function App() {
     };
   }, [playback?.durationMs, isPhone]);
 
+  // Thin-bridge YouTube video player keyboard interactions (hold Space for 2x, arrows, f, i, j/k Shorts).
+  const videoPlayer = tree?.videoPlayer;
+  const isVideoMode = videoPlayer?.appMode === 'video';
+  const videoTab = videoPlayer?.videoTab ?? 'home';
+  const activeVideoId = videoPlayer?.videoId ?? null;
+  const videoDurationMs = videoPlayer?.durationMs ?? 0;
+  const videoPositionRef = useRef(0);
+  const videoDurationRef = useRef(0);
+  videoPositionRef.current = videoPlayer?.positionMs ?? 0;
+  videoDurationRef.current = videoDurationMs;
+
+  useEffect(() => {
+    if (!isVideoMode) return;
+    let spaceHeld = false;
+    let hold2xTimer: number | null = null;
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+    };
+
+    const clearHoldTimer = () => {
+      if (hold2xTimer !== null) {
+        window.clearTimeout(hold2xTimer);
+        hold2xTimer = null;
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const onWatch = videoTab === 'watch';
+      const onShorts = videoTab === 'shorts';
+      if (!onWatch && !onShorts) return;
+
+      if (e.code === 'Space' && onWatch) {
+        e.preventDefault();
+        if (e.repeat || spaceHeld) return;
+        spaceHeld = true;
+        const startMs = Date.now();
+        void sendAction('/api/nsh/video-event', { action: 'hold2xStart', nowMs: startMs });
+        clearHoldTimer();
+        hold2xTimer = window.setTimeout(() => {
+          hold2xTimer = null;
+          if (spaceHeld) {
+            void sendAction('/api/nsh/video-event', {
+              action: 'hold2xCheck',
+              nowMs: Date.now(),
+            });
+          }
+        }, 225);
+        return;
+      }
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (onShorts) {
+          void sendAction('/api/nsh/video-event', { action: 'stepShort', delta: -1 });
+        } else {
+          void sendAction('/api/nsh/video-event', {
+            action: 'volumeArrow',
+            increase: true,
+            nowMs: Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (onShorts) {
+          void sendAction('/api/nsh/video-event', { action: 'stepShort', delta: 1 });
+        } else {
+          void sendAction('/api/nsh/video-event', {
+            action: 'volumeArrow',
+            increase: false,
+            nowMs: Date.now(),
+          });
+        }
+        return;
+      }
+
+      if (onShorts && (e.key === 'j' || e.key === 'J')) {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', { action: 'stepShort', delta: 1 });
+        return;
+      }
+      if (onShorts && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', { action: 'stepShort', delta: -1 });
+        return;
+      }
+
+      if (!onWatch) return;
+
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', {
+          action: 'arrowSkip',
+          forward: true,
+          nowMs: Date.now(),
+        });
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', {
+          action: 'arrowSkip',
+          forward: false,
+          nowMs: Date.now(),
+        });
+      } else if (e.key === 'f' || e.key === 'F') {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', { action: 'toggleFullscreen' });
+        const stageEl = stageRootRef.current?.querySelector<HTMLElement>(
+          '[data-testid="video-player-stage"]',
+        );
+        if (document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+        } else if (stageEl?.requestFullscreen) {
+          void stageEl.requestFullscreen().catch(() => {});
+        }
+      } else if (e.key === 'i' || e.key === 'I') {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', { action: 'togglePip' });
+      } else if (e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        void sendAction('/api/nsh/video-event', { action: 'toggleMute' });
+      } else if (e.key === 'Escape') {
+        if (document.fullscreenElement) {
+          void document.exitFullscreen?.().catch(() => {});
+          void sendAction('/api/nsh/video-event', { action: 'toggleFullscreen' });
+        } else {
+          void sendAction('/api/nsh/video-event', { action: 'closeMenus' });
+        }
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || !spaceHeld) return;
+      e.preventDefault();
+      spaceHeld = false;
+      clearHoldTimer();
+      void sendAction('/api/nsh/video-event', {
+        action: 'hold2xEnd',
+        nowMs: Date.now(),
+        toggleShortTap: true,
+      });
+    };
+
+    const onBlur = () => {
+      if (!spaceHeld) return;
+      spaceHeld = false;
+      clearHoldTimer();
+      void sendAction('/api/nsh/video-event', {
+        action: 'hold2xEnd',
+        nowMs: Date.now(),
+        toggleShortTap: false,
+      });
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      clearHoldTimer();
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [isVideoMode, videoTab, sendAction]);
+
+  // Video stage pointer hold-2x, desktop double-click fullscreen, mobile left/center/right tap,
+  // and storyboard/chapter hover scrub preview on [data-testid="video-seek-bar"].
+  const videoChaptersRef = useRef(videoPlayer?.chapters ?? []);
+  videoChaptersRef.current = videoPlayer?.chapters ?? [];
+  const videoStoryboardRef = useRef(videoPlayer?.storyboard ?? null);
+  videoStoryboardRef.current = videoPlayer?.storyboard ?? null;
+  const storyboardCardRef = useRef<HTMLDivElement | null>(null);
+  const storyboardTileRef = useRef<HTMLDivElement | null>(null);
+  const storyboardLabelRef = useRef<HTMLDivElement | null>(null);
+
+  const [delayedSpinnerVisible, setDelayedSpinnerVisible] = useState(false);
+  const loadingStartedAtMs = videoPlayer?.loadingStartedAtMs ?? null;
+  useEffect(() => {
+    if (loadingStartedAtMs === null) {
+      setDelayedSpinnerVisible(false);
+      return;
+    }
+    const now = Date.now();
+    if (shouldShowDelayedSpinner(loadingStartedAtMs, now, 300)) {
+      setDelayedSpinnerVisible(true);
+      return;
+    }
+    setDelayedSpinnerVisible(false);
+    const remaining = Math.max(0, 300 - (now - loadingStartedAtMs));
+    const timer = window.setTimeout(() => {
+      setDelayedSpinnerVisible(true);
+    }, remaining);
+    return () => window.clearTimeout(timer);
+  }, [loadingStartedAtMs]);
+
+  useEffect(() => {
+    const rootEl = stageRootRef.current;
+    const tipEl = scrubTooltipRef.current;
+    const cardEl = storyboardCardRef.current;
+    const tileEl = storyboardTileRef.current;
+    const labelEl = storyboardLabelRef.current;
+    if (!rootEl || !isVideoMode || videoTab !== 'watch') return;
+
+    let pointerHeld = false;
+    let holdEngaged = false;
+    let holdTimer: number | null = null;
+    let lastScrubSentAt = 0;
+    let scrubActive = false;
+
+    const clearHold = () => {
+      if (holdTimer !== null) {
+        window.clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+    };
+
+    const isInteractiveControl = (target: HTMLElement | null): boolean => {
+      const interactive = target?.closest<HTMLElement>(
+        'button, input, [role="button"], [role="slider"], [data-testid="video-seek-bar"]',
+      );
+      if (!interactive) return false;
+      return interactive.dataset.testid !== 'video-surface-tap-target';
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const target = e.target as HTMLElement | null;
+      const stage = target?.closest<HTMLElement>('[data-testid="video-player-stage"]');
+      if (!stage || isInteractiveControl(target)) return;
+
+      pointerHeld = true;
+      holdEngaged = false;
+      const now = Date.now();
+      void sendAction('/api/nsh/video-event', { action: 'hold2xStart', nowMs: now });
+      clearHold();
+      holdTimer = window.setTimeout(() => {
+        holdTimer = null;
+        if (pointerHeld) {
+          holdEngaged = true;
+          void sendAction('/api/nsh/video-event', {
+            action: 'hold2xCheck',
+            nowMs: Date.now(),
+          });
+        }
+      }, 225);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!pointerHeld) return;
+      const wasEngaged = holdEngaged;
+      pointerHeld = false;
+      holdEngaged = false;
+      clearHold();
+
+      const target = e.target as HTMLElement | null;
+      const stage = target?.closest<HTMLElement>('[data-testid="video-player-stage"]');
+
+      if (wasEngaged) {
+        void sendAction('/api/nsh/video-event', {
+          action: 'hold2xEnd',
+          nowMs: Date.now(),
+          toggleShortTap: false,
+        });
+        return;
+      }
+
+      if ((isPhone || e.pointerType === 'touch') && stage) {
+        const rect = stage.getBoundingClientRect();
+        const rel = rect.width > 0 ? (e.clientX - rect.left) / rect.width : 0.5;
+        const side = rel < 0.33 ? 'left' : rel > 0.67 ? 'right' : 'center';
+        void sendAction('/api/nsh/video-event', {
+          action: 'hold2xEnd',
+          nowMs: Date.now(),
+          toggleShortTap: false,
+        });
+        void sendAction('/api/nsh/video-event', {
+          action: 'mobileTap',
+          side,
+          nowMs: Date.now(),
+        });
+      } else {
+        void sendAction('/api/nsh/video-event', {
+          action: 'hold2xEnd',
+          nowMs: Date.now(),
+          toggleShortTap: true,
+        });
+      }
+    };
+
+    const onPointerCancel = () => {
+      if (!pointerHeld) return;
+      pointerHeld = false;
+      holdEngaged = false;
+      clearHold();
+      void sendAction('/api/nsh/video-event', {
+        action: 'hold2xEnd',
+        nowMs: Date.now(),
+        toggleShortTap: false,
+      });
+    };
+
+    const onDoubleClick = (e: MouseEvent) => {
+      if (isPhone) return;
+      const target = e.target as HTMLElement | null;
+      const stage = target?.closest<HTMLElement>('[data-testid="video-player-stage"]');
+      if (!stage || isInteractiveControl(target)) return;
+      e.preventDefault();
+      void sendAction('/api/nsh/video-event', { action: 'toggleFullscreen' });
+    };
+
+    const clearScrub = () => {
+      if (tipEl) tipEl.style.opacity = '0';
+      if (cardEl) cardEl.style.opacity = '0';
+      rootEl.removeAttribute('data-host-storyboard-active');
+      if (scrubActive) {
+        scrubActive = false;
+        void sendAction('/api/nsh/video-event', { action: 'scrubHover', hoverMs: null });
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      const bar = target?.closest<HTMLElement>('[data-testid="video-seek-bar"]');
+      const durMs = videoDurationRef.current;
+      if (!bar || durMs <= 0) {
+        if (scrubActive) clearScrub();
+        return;
+      }
+      const rect = bar.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const hoverMs = Math.round(ratio * durMs);
+      scrubActive = true;
+
+      const label = formatChapterHoverLabel(hoverMs, videoChaptersRef.current);
+      const crop = computeStoryboardCrop(videoStoryboardRef.current, hoverMs);
+      if (crop && cardEl && tileEl && labelEl) {
+        const scale = 160 / crop.widthPx;
+        const tileH = Math.max(64, Math.round(crop.heightPx * scale));
+        tileEl.style.width = '160px';
+        tileEl.style.height = `${tileH}px`;
+        tileEl.style.backgroundImage = `url("${crop.sheetUrl}")`;
+        tileEl.style.backgroundSize = `${Math.round(crop.sheetWidthPx * scale)}px ${Math.round(crop.sheetHeightPx * scale)}px`;
+        tileEl.style.backgroundPosition = `-${Math.round(crop.xPx * scale)}px -${Math.round(crop.yPx * scale)}px`;
+        labelEl.textContent = label;
+        const clampedX = Math.max(rect.left + 90, Math.min(rect.right - 90, e.clientX));
+        cardEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${(rect.top - tileH - 38).toFixed(1)}px, 0) translateX(-50%)`;
+        cardEl.style.opacity = '1';
+        rootEl.setAttribute('data-host-storyboard-active', 'true');
+        if (tipEl) tipEl.style.opacity = '0';
+      } else if (tipEl) {
+        if (cardEl) cardEl.style.opacity = '0';
+        rootEl.removeAttribute('data-host-storyboard-active');
+        tipEl.textContent = label;
+        const clampedX = Math.max(rect.left + 44, Math.min(rect.right - 44, e.clientX));
+        tipEl.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${(rect.top - 32).toFixed(1)}px, 0) translateX(-50%)`;
+        tipEl.style.opacity = '1';
+      }
+
+      const now = performance.now();
+      if (now - lastScrubSentAt >= 85) {
+        lastScrubSentAt = now;
+        void sendAction('/api/nsh/video-event', { action: 'scrubHover', hoverMs });
+      }
+    };
+
+    rootEl.addEventListener('pointerdown', onPointerDown);
+    rootEl.addEventListener('pointerup', onPointerUp);
+    rootEl.addEventListener('pointercancel', onPointerCancel);
+    rootEl.addEventListener('dblclick', onDoubleClick);
+    rootEl.addEventListener('pointermove', onPointerMove);
+    rootEl.addEventListener('pointerleave', clearScrub);
+    return () => {
+      clearHold();
+      rootEl.removeEventListener('pointerdown', onPointerDown);
+      rootEl.removeEventListener('pointerup', onPointerUp);
+      rootEl.removeEventListener('pointercancel', onPointerCancel);
+      rootEl.removeEventListener('dblclick', onDoubleClick);
+      rootEl.removeEventListener('pointermove', onPointerMove);
+      rootEl.removeEventListener('pointerleave', clearScrub);
+      clearScrub();
+    };
+  }, [isVideoMode, videoTab, isPhone, sendAction]);
+
+  // Auto-resume saved video progress on open & throttled 2s/unload persistence.
+  useEffect(() => {
+    if (!isVideoMode || !activeVideoId) return;
+    const saved = readVideoResumeSecs(activeVideoId);
+    if (saved >= 5) {
+      void sendAction('/api/nsh/video-event', {
+        action: 'restoreResume',
+        videoId: activeVideoId,
+        savedSecs: saved,
+      });
+    }
+
+    const persistNow = (syncServer: boolean) => {
+      const posSecs = Math.floor(videoPositionRef.current / 1000);
+      const durSecs = Math.floor(videoDurationRef.current / 1000);
+      writeVideoResumeSecs(activeVideoId, posSecs, durSecs);
+      if (syncServer && posSecs >= 5) {
+        void sendAction('/api/nsh/video-event', {
+          action: 'saveProgress',
+          videoId: activeVideoId,
+          savedSecs: posSecs,
+        });
+      }
+    };
+
+    const intervalId = window.setInterval(() => persistNow(true), 2000);
+    const onHide = () => persistNow(false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        persistNow(false);
+      }
+    };
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+      persistNow(false);
+    };
+  }, [isVideoMode, activeVideoId, sendAction]);
+
   // Keep mobile browser status bar & color-scheme synced with live theme and cover-art ambient base
   useEffect(() => {
-    const targetColor = resolveThemeColor(scheme, tree?.ambient);
+    const isMaterialBlack =
+      scheme === 'dark' && videoPlayer?.videoThemePreset === 'material-black';
+    const targetColor = isMaterialBlack ? '#000000' : resolveThemeColor(scheme, tree?.ambient);
     document.documentElement.style.colorScheme = scheme;
     let liveMeta = document.querySelector<HTMLMetaElement>(
       'meta[name="theme-color"][data-raag-live="true"]',
@@ -1400,7 +1853,12 @@ export default function App() {
       document.head.appendChild(liveMeta);
     }
     liveMeta.content = targetColor;
-  }, [scheme, tree?.ambient?.base, tree?.ambient?.dynamicEnabled]);
+  }, [
+    scheme,
+    tree?.ambient?.base,
+    tree?.ambient?.dynamicEnabled,
+    videoPlayer?.videoThemePreset,
+  ]);
 
   return (
     <div className="host-shell min-h-screen w-full bg-[var(--host-bg)] text-[var(--host-fg)] flex flex-col">
@@ -1568,7 +2026,9 @@ export default function App() {
                 borderRadius: isPhone ? '27px' : '9px',
                 backgroundColor:
                   scheme === 'dark'
-                    ? 'var(--host-viewport-dark)'
+                    ? videoPlayer?.videoThemePreset === 'material-black'
+                      ? '#000000'
+                      : 'var(--host-viewport-dark)'
                     : 'var(--host-viewport-light)',
               }}
             >
@@ -1613,6 +2073,110 @@ export default function App() {
                 }
               />
 
+              {/* Delayed 300ms buffering spinner indicator (fallback only if NSH spinner not mounted) */}
+              {delayedSpinnerVisible &&
+                isVideoMode &&
+                videoTab === 'watch' &&
+                !stageRootRef.current?.querySelector('[data-testid="video-loading-spinner"]') && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="preview-delayed-spinner"
+                    className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center"
+                  >
+                    <div className="nsh-buffering-ring" />
+                  </div>
+                )}
+
+              {/* Floating Picture-in-Picture (i) mini-video overlay */}
+              {videoPlayer?.isPip && videoPlayer?.videoId && (
+                <aside
+                  aria-label="Picture-in-Picture player"
+                  data-testid="video-pip-overlay"
+                  className="nsh-pip-overlay"
+                >
+                  <div
+                    className="relative w-full h-32 bg-black flex items-end overflow-hidden"
+                    style={
+                      videoPlayer.thumbnailUrl
+                        ? {
+                            backgroundImage: `url("${videoPlayer.thumbnailUrl}")`,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-black/35" />
+                    <div className="relative z-10 w-full px-3 pb-2.5 flex items-end justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold truncate text-white">
+                          {videoPlayer.title || 'Now Watching'}
+                        </div>
+                        <div className="text-xs truncate text-white/75 tabular-nums">
+                          {videoPlayer.channelName ? `${videoPlayer.channelName} · ` : ''}
+                          {formatScrubTimestamp(videoPlayer.positionMs)} /{' '}
+                          {formatScrubTimestamp(videoPlayer.durationMs)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={videoPlayer.isPlaying ? 'Pause PiP video' : 'Play PiP video'}
+                          onClick={() =>
+                            void sendAction('/api/nsh/video-event', {
+                              action: 'togglePlayPause',
+                            })
+                          }
+                          className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          {videoPlayer.isPlaying ? (
+                            <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                          ) : (
+                            <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Return to Watch screen"
+                          onClick={() => {
+                            void sendAction('/api/nsh/video-event', { action: 'togglePip' });
+                            void sendAction('/api/nsh/video-event', { action: 'openWatch' });
+                          }}
+                          className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Close Picture-in-Picture"
+                          onClick={() =>
+                            void sendAction('/api/nsh/video-event', { action: 'togglePip' })
+                          }
+                          className="w-7 h-7 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="w-full h-1 bg-white/15">
+                    <div
+                      className="h-full bg-[#eb7a3c]"
+                      style={{
+                        width: `${
+                          videoPlayer.durationMs > 0
+                            ? Math.min(
+                                100,
+                                Math.max(0, (videoPlayer.positionMs / videoPlayer.durationMs) * 100),
+                              )
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </aside>
+              )}
+
               {/* Decorative Android gesture pill indicator in bottom safe-area */}
               {isPhone && (
                 <div
@@ -1647,6 +2211,15 @@ export default function App() {
           aria-hidden="true"
           data-testid="seek-scrub-tooltip"
         />
+        <div
+          ref={storyboardCardRef}
+          className="nsh-storyboard-card"
+          aria-hidden="true"
+          data-testid="video-storyboard-hover-card"
+        >
+          <div ref={storyboardTileRef} className="nsh-storyboard-tile" />
+          <div ref={storyboardLabelRef} className="nsh-storyboard-label" />
+        </div>
       </main>
     </div>
   );

@@ -22,6 +22,7 @@ pub mod sleep_timer_sheet;
 pub mod speed_sheet;
 pub mod transport;
 pub mod vault_widgets;
+pub mod video_cards;
 
 pub use ambient::{
     AmbientBackdropSnapshot, PreviewTelemetrySnapshot, ambient_shell_backdrop,
@@ -55,4 +56,7 @@ pub use speed_sheet::{current_speed_config, open_speed_sheet, speed_badge_label,
 pub use transport::{desktop_player_bar, mini_player_bar, seek_slider, volume_slider};
 pub use vault_widgets::{
     OfflineStorageSettingsProps, collection_pin_button, offline_storage_settings_card,
+};
+pub use video_cards::{
+    channel_avatar, video_card, video_compact_row, video_player_stage, video_thumbnail_frame,
 };

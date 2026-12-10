@@ -13,6 +13,7 @@
 - **Native QuickJS-NG EJS Solver:** Uses `rquickjs` (`0.9`) on a dedicated worker thread with a 10s interrupt watchdog, SHA-256 verified hot-updatable `yt-dlp-ejs` manifests ([`assets/ejs/solver_manifest.json`](assets/ejs/solver_manifest.json)), and per-player `n`-parameter memoization.
 - **Data-Driven InnerTube Client Matrix & Hybrid Providers:** Configured via [`config/client_matrix.json`](config/client_matrix.json) with explicit `AuthMode` isolation (`ANDROID_VR` never receives browser cookies), `PoTokenPolicy`, default `ytmapi-rs` + `rustypipe` failover, decoder-driven format selection, and a standalone `client_probe` binary.
 - **Rich Playback & Social Experience:** 50% next-track pre-resolution, synced karaoke lyrics cascade (YouTube Music → LRCLIB → Better Lyrics), SponsorBlock auto-skip, Album & Artist entity pages, Local Media folder scanning, Listen Together rooms, LAN Casting, signed auto-updater, and deterministic `--fixture` QA mode.
+- **On-Device YouTube Video Mode:** A video-first workspace (Home, Subscriptions, Shorts, Trending, Watch, Channel, Search, Video Library) backed by anonymous `rustypipe` InnerTube extraction — storyboard scrub previews, chapters, comments, SponsorBlock categories, Return YouTube Dislike, hold-for-2× / PiP / fullscreen gestures, resume, and resumable offline downloads. Android renders through Media3; desktop playback is opt-in via the `desktop-mpv` feature (`libmpv`).
 - **Platform Bridges:** Native `nsh/audio` (`platform/nsh_audio.rs`), optional Desktop MPRIS/SMTC media keys (`desktop-mpris`), and thin Android Kotlin shims for Media3 `PlaybackForegroundService` (with DSP audio processor & Android Auto browse tree), `AndroidKeyStore` AES-256-GCM, SAF folder picking, and `; wv`-stripped WebView sign-in.
 
 ## Architecture
@@ -49,6 +50,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full design and performance budge
 - **Rust toolchain** (Edition 2024)
 - **[NSH CLI (`nsh`)](https://nsh.dev/docs/installation.md)** `0.9.0`
 - **Optional (Android):** Android SDK (`compileSdk 37`, `targetSdk 36`, `minSdk 26`), NDK 30.0, JDK 21, Gradle 9.9.3
+- **Optional (Desktop video playback):** system `libmpv` plus the `desktop-mpv` Cargo feature
 - **Optional (Web preview bridge):** [Bun](https://bun.sh)
 
 ### Desktop Check, Smoke Run & Tests
@@ -62,6 +64,9 @@ cargo test
 
 # Engine smoke check (starts SQLite WAL, ChunkCache, LoopbackProxy, PlaybackController)
 cargo run --bin resonance -- --self-check
+
+# Desktop with embedded libmpv video playback (requires libmpv installed)
+cargo run --features desktop-mpv
 
 # Run with NSH development host
 nsh check

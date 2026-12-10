@@ -5,6 +5,7 @@ pub(super) mod catalog;
 pub(super) mod offline_local;
 pub(super) mod playback;
 pub(super) mod rooms_cast;
+pub(super) mod video;
 
 use std::fmt::Display;
 use std::sync::Arc;
