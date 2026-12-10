@@ -30,9 +30,12 @@ fn watch_action_pill(
     test_id_str: &'static str,
     label: impl IntoReactive<SharedString>,
     kind: IconKind,
-    active: impl Fn() -> bool + Copy + 'static,
+    active: impl Fn() -> bool + Clone + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
+    let active_bg = active.clone();
+    let active_border = active.clone();
+    let active_icon = active.clone();
     button()
         .test_id(test_id_str)
         .selected(active)
@@ -50,7 +53,7 @@ fn watch_action_pill(
         .gap_1p5()
         .rounded(radius_pill)
         .bg(move || {
-            if active() {
+            if active_bg() {
                 sidebar_active_surface()
             } else {
                 pill_glass_surface()
@@ -58,7 +61,7 @@ fn watch_action_pill(
         })
         .border_1()
         .border_color(move || {
-            if active() {
+            if active_border() {
                 theme().primary
             } else {
                 glass_hairline()
@@ -72,7 +75,7 @@ fn watch_action_pill(
         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .on_press(on_press)
         .child(icon(kind, 15.0, move || {
-            if active() {
+            if active_icon() {
                 color_liked()
             } else {
                 theme().foreground

@@ -242,6 +242,8 @@ pub fn video_subscriptions_screen() -> impl IntoElement {
                                 store::selected_subscription_channel().as_deref()
                                     == Some(cid_chk.as_str())
                             };
+                            let is_sel_selected = is_sel.clone();
+                            let is_sel_bg = is_sel.clone();
                             let name = sub.name.clone();
                             let avatar = sub.avatar_url.clone();
 
@@ -253,7 +255,7 @@ pub fn video_subscriptions_screen() -> impl IntoElement {
                                     button()
                                         .test_id(&format!("subs-filter-{}", sub.channel_id))
                                         .accessibility_label(format!("Filter by {}", name))
-                                        .selected(is_sel)
+                                        .selected(is_sel_selected)
                                         .min_h(move || {
                                             px(if is_desktop_layout() {
                                                 40.0
@@ -268,7 +270,7 @@ pub fn video_subscriptions_screen() -> impl IntoElement {
                                         .gap_2()
                                         .rounded(radius_pill)
                                         .bg(move || {
-                                            if is_sel() {
+                                            if is_sel_bg() {
                                                 sidebar_active_surface()
                                             } else {
                                                 pill_glass_surface()

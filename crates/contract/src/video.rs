@@ -398,7 +398,7 @@ impl VideoDetail {
             .filter(|s| !s.is_audio_only && s.height > 0)
             .map(|s| (s.height, s.quality_label.clone()))
             .collect();
-        labels.sort_by(|a, b| b.0.cmp(&a.0));
+        labels.sort_by_key(|a| std::cmp::Reverse(a.0));
         labels.dedup_by(|a, b| a.1 == b.1);
         let mut out = vec!["Auto".to_owned()];
         out.extend(labels.into_iter().map(|(_, l)| l));

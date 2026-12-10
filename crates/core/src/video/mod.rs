@@ -12,13 +12,13 @@ use std::sync::Arc;
 
 #[cfg(feature = "provider-rustypipe")]
 use resonance_contract::{
-    CaptionTrack, CoreError, LocalSubscription, Playlist, ProviderError, StoryboardSpec,
-    VideoChapter, VideoComment, VideoDurationFilter, VideoSearchItemType, VideoSearchSort,
-    VideoStreamFormat, VideoUploadDateFilter,
+    CaptionTrack, CoreError, Playlist, ProviderError, StoryboardSpec, VideoChapter, VideoComment,
+    VideoDurationFilter, VideoSearchItemType, VideoSearchSort, VideoStreamFormat,
+    VideoUploadDateFilter,
 };
 use resonance_contract::{
-    ChannelDetail, CommentSort, CoreResult, TrendingCategory, VideoDetail, VideoSearchFilter,
-    VideoSearchResults, VideoSummary,
+    ChannelDetail, CommentSort, CoreResult, LocalSubscription, TrendingCategory, VideoDetail,
+    VideoSearchFilter, VideoSearchResults, VideoSummary,
 };
 
 #[cfg(feature = "provider-rustypipe")]

@@ -198,6 +198,8 @@ pub fn video_shorts_screen() -> impl IntoElement {
             let ch_open = active.channel_id.clone();
             let ch_sub_check = active.channel_id.clone();
             let is_sub = move || store::is_channel_subscribed(&ch_sub_check);
+            let is_sub_bg = is_sub.clone();
+            let is_sub_text = is_sub.clone();
             let sub_rec = LocalSubscription {
                 channel_id: active.channel_id.clone(),
                 name: active.channel_name.clone(),
@@ -355,7 +357,7 @@ pub fn video_shorts_screen() -> impl IntoElement {
                                                         .justify_center()
                                                         .rounded(radius_pill)
                                                         .bg(move || {
-                                                            if is_sub() {
+                                                            if is_sub_bg() {
                                                                 video_scrim(0.75)
                                                             } else {
                                                                 theme().primary
@@ -368,7 +370,7 @@ pub fn video_shorts_screen() -> impl IntoElement {
                                                         })
                                                         .child(
                                                             text(move || {
-                                                                if is_sub() {
+                                                                if is_sub_text() {
                                                                     SharedString::from("Subscribed")
                                                                 } else {
                                                                     SharedString::from("Subscribe")

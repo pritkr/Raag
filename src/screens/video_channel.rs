@@ -73,6 +73,10 @@ pub fn video_channel_screen() -> impl IntoElement {
             let seed_to = channel.id.clone();
             let ch_id_check = channel.id.clone();
             let is_sub = move || store::is_channel_subscribed(&ch_id_check);
+            let is_sub_label = is_sub.clone();
+            let is_sub_selected = is_sub.clone();
+            let is_sub_bg = is_sub.clone();
+            let is_sub_text = is_sub.clone();
             let sub_record = LocalSubscription {
                 channel_id: channel.id.clone(),
                 name: channel.name.clone(),
@@ -164,20 +168,20 @@ pub fn video_channel_screen() -> impl IntoElement {
                             button()
                                 .test_id("channel-subscribe-btn")
                                 .accessibility_label(move || {
-                                    Some(SharedString::from(if is_sub() {
+                                    Some(SharedString::from(if is_sub_label() {
                                         "Unsubscribe"
                                     } else {
                                         "Subscribe"
                                     }))
                                 })
-                                .selected(is_sub)
+                                .selected(is_sub_selected)
                                 .min_h(px(MOBILE_MIN_TOUCH_TARGET))
                                 .px_5()
                                 .items_center()
                                 .justify_center()
                                 .rounded(radius_pill)
                                 .bg(move || {
-                                    if is_sub() {
+                                    if is_sub_bg() {
                                         pill_glass_surface()
                                     } else {
                                         theme().primary
@@ -198,7 +202,7 @@ pub fn video_channel_screen() -> impl IntoElement {
                                 })
                                 .child(
                                     text(move || {
-                                        if is_sub() {
+                                        if is_sub_text() {
                                             SharedString::from("Subscribed")
                                         } else {
                                             SharedString::from("Subscribe")
