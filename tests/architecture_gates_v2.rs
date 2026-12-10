@@ -542,21 +542,39 @@ async fn req4_and_req5_composite_provider_50pct_preresolve_and_perf_memory_budge
         assert_eq!(ids.as_slice(), &[t0_id.as_str(), t1_id.as_str()]);
     }
 
-    // Measure warm cached first-byte latency (< 1500 ms budget, actual < 20 ms)
+    // Measure warm cached first-byte latency (< 1500 ms budget, actual < 20 ms).
+    // Reuse one client and discard a warmup request, then take the median of
+    // three samples: Windows CI runners otherwise pay first-request setup
+    // (connection pool, worker threads) inside the measured request.
     let payload = vec![0xABu8; 256 * 1024];
     chunks
         .write_chunk(&t1_id, 140, 0, &payload, payload.len() as u64)
         .unwrap();
-    let t_warm = Instant::now();
-    let resp = reqwest::Client::new()
-        .get(proxy.stream_url(&t1_id, 140))
+    let client = reqwest::Client::new();
+    let url = proxy.stream_url(&t1_id, 140);
+    let warmup = client
+        .get(&url)
         .header("Range", "bytes=0-8191")
         .send()
         .await
         .unwrap();
-    assert_eq!(resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
-    let _ = resp.bytes().await.unwrap();
-    let warm_ttfa_ms = t_warm.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(warmup.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+    let _ = warmup.bytes().await.unwrap();
+    let mut warm_samples = Vec::with_capacity(3);
+    for _ in 0..3 {
+        let t_warm = Instant::now();
+        let resp = client
+            .get(&url)
+            .header("Range", "bytes=0-8191")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), reqwest::StatusCode::PARTIAL_CONTENT);
+        let _ = resp.bytes().await.unwrap();
+        warm_samples.push(t_warm.elapsed().as_secs_f64() * 1000.0);
+    }
+    warm_samples.sort_by(f64::total_cmp);
+    let warm_ttfa_ms = warm_samples[1];
 
     // Measure current process RSS on Linux (< 100 MB budget)
     let rss_mb = read_process_rss_mb().unwrap_or(0.0);
