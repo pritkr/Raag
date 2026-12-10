@@ -484,7 +484,7 @@ impl OnDeviceYouTubeExtractor {
                 sponsor_segments: sb_segs,
                 comments,
                 comment_count_text,
-            });
+            })
         }
 
         #[cfg(not(feature = "provider-rustypipe"))]
