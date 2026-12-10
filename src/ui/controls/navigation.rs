@@ -247,7 +247,7 @@ pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: "Playback",
         items: &[
-            ("Space", "Play / Pause (Hold for 2× in Video)"),
+            ("Space", "Play / Pause"),
             ("← / →", "Seek ±5s (accumulates to ±15s)"),
             ("Shift + ← / →", "Seek ±15 seconds"),
             ("N / P", "Next / Previous track"),
@@ -257,6 +257,7 @@ pub const GLOBAL_SHORTCUT_GROUPS: &[ShortcutGroup] = &[
     ShortcutGroup {
         title: "Video & Shorts",
         items: &[
+            ("Hold Space", "2× speed in Video"),
             ("F", "Toggle Fullscreen"),
             ("I", "Toggle Picture-in-Picture"),
             ("J / K", "Next / Previous Short"),
@@ -323,6 +324,11 @@ fn shortcut_now_ms() -> u64 {
 /// Single-letter and arrow shortcuts are suppressed when `input_focused == true`;
 /// modifier shortcuts (`mod+k`, `mod+p`, `mod+shift+p`, `escape`) always execute.
 pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
+    // Resolve the text-input guard before touching any reactive store signal:
+    // tests call this directly off the UI runtime.
+    if input_focused && !matches!(key, "mod+k" | "mod+p" | "mod+shift+p" | "escape") {
+        return false;
+    }
     let in_video = store::app_mode() == AppMode::Video && store::active_tab() != AppTab::Settings;
     let video_tab = store::active_video_tab();
 

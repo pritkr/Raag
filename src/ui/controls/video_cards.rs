@@ -1064,7 +1064,7 @@ pub fn video_player_stage(detail: VideoDetail) -> impl IntoElement {
                             .items_center()
                             .justify_between()
                             .rounded(radius_inset)
-                            .style_when(is_active.clone(), |s| s.bg(sidebar_active_surface))
+                            .style_when(is_active, |s| s.bg(sidebar_active_surface))
                             .hover(|s| s.bg(pill_glass_hover))
                             .on_press(move || store::video_set_rate(spd))
                             .child(
