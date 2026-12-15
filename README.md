@@ -78,8 +78,10 @@ nsh run
 
 ```sh
 cargo build --target aarch64-linux-android --release --lib
-mkdir -p target/android-jniLibs/arm64-v8a
+cargo build --target armv7-linux-androideabi --release --lib
+mkdir -p target/android-jniLibs/arm64-v8a target/android-jniLibs/armeabi-v7a
 cp target/aarch64-linux-android/release/libresonance.so target/android-jniLibs/arm64-v8a/libresonance.so
+cp target/armv7-linux-androideabi/release/libresonance.so target/android-jniLibs/armeabi-v7a/libresonance.so
 gradle -p platform/android assembleDebug
 ```
 

@@ -1,5 +1,5 @@
 // Android Gradle build script for Resonance (`dev.resonance.ytmusic`).
-// Bundles the Pure Rust NSH native library (`libresonance.so` for arm64-v8a)
+// Bundles the Pure Rust NSH native library (`libresonance.so` for arm64-v8a and armeabi-v7a)
 // alongside the thin Kotlin Media3 ExoPlayer Foreground Service & MediaSession bridge.
 
 buildscript {
@@ -28,7 +28,7 @@ android {
         versionName = "0.1.0"
 
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 

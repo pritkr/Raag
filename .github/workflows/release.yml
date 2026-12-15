@@ -6,6 +6,11 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      android_only:
+        description: "Build and publish only the Android APK"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -61,7 +66,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
       - uses: Swatinem/rust-cache@v2
 
@@ -91,6 +96,12 @@ jobs:
             echo "CXX_aarch64_linux_android=$NDK_TOOLCHAIN/bin/aarch64-linux-android26-clang++"
             echo "AR_aarch64_linux_android=$NDK_TOOLCHAIN/bin/llvm-ar"
             echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK_TOOLCHAIN/sysroot -target aarch64-linux-android26"
+            echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$NDK_TOOLCHAIN/bin/armv7a-linux-androideabi26-clang"
+            echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_AR=$NDK_TOOLCHAIN/bin/llvm-ar"
+            echo "CC_armv7_linux_androideabi=$NDK_TOOLCHAIN/bin/armv7a-linux-androideabi26-clang"
+            echo "CXX_armv7_linux_androideabi=$NDK_TOOLCHAIN/bin/armv7a-linux-androideabi26-clang++"
+            echo "AR_armv7_linux_androideabi=$NDK_TOOLCHAIN/bin/llvm-ar"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi=--sysroot=$NDK_TOOLCHAIN/sysroot -target armv7a-linux-androideabi26"
           } >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
@@ -115,12 +126,12 @@ jobs:
           mkdir -p dist-android
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
-            nsh package --target android --abi arm64-v8a --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS"
+            nsh package --target android --abi arm64-v8a --abi armeabi-v7a --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS"
             python3 scripts/shrink-android-apk.py .nsh/out/*.apk --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS" --keystore-password "$NSH_KEYSTORE_PASSWORD"
             rm -f release.keystore
           else
             echo "Keystore secrets not configured; falling back to debug-signed APK"
-            nsh package --target android --abi arm64-v8a
+            nsh package --target android --abi arm64-v8a --abi armeabi-v7a
             keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" 2>/dev/null || true
             python3 scripts/shrink-android-apk.py .nsh/out/*.apk
           fi
@@ -132,6 +143,7 @@ jobs:
           path: dist-android/*.apk
 
   macos:
+    if: ${{ !inputs.android_only }}
     name: macOS Universal (.dmg + .zip)
     runs-on: macos-15
     timeout-minutes: 45
@@ -228,6 +240,7 @@ jobs:
             dist-macos/*.zip
 
   ios:
+    if: ${{ !inputs.android_only }}
     name: iOS (.app zip)
     runs-on: macos-15
     timeout-minutes: 35
@@ -288,6 +301,7 @@ jobs:
           path: dist-ios/raag-ios.zip
 
   windows:
+    if: ${{ !inputs.android_only }}
     name: Windows (.exe installer)
     runs-on: windows-latest
     timeout-minutes: 40
@@ -368,6 +382,7 @@ jobs:
           path: dist-windows/*.exe
 
   linux:
+    if: ${{ !inputs.android_only }}
     name: Linux (.deb + .tar.gz)
     runs-on: ubuntu-24.04
     timeout-minutes: 35

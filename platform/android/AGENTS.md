@@ -1,8 +1,8 @@
 # AGENTS.md — `platform/android/` (Android Host & Build)
 
-Targets Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.9.0` lacks Android platform APIs.
+Targets Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a` + `armeabi-v7a`), pairing Pure Rust `libresonance.so` (`platform/android.rs` JNI bridge) with Kotlin shims where NSH `=0.9.0` lacks Android platform APIs.
 
-- **Toolchain & Layout:** `.cargo/config.toml` configures NDK 30.0 `aarch64-linux-android26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` 9.9.3 (CI pin; 9.6.0+ works) with no `gradlew`. `build.gradle.kts` uses AGP `9.5.3` with built-in Kotlin (`KGP 2.5.0`), reads `jniLibs` from `../../target/android-jniLibs`, and pins Media3 `1.11.1` plus AndroidX Core `1.19.1` for `compileSdk = 37`.
+- **Toolchain & Layout:** `.cargo/config.toml` configures NDK 30.0 `aarch64-linux-android26-clang` / `armv7a-linux-androideabi26-clang`, `llvm-ar`, and bindgen sysroot. Use system `gradle` 9.9.3 (CI pin; 9.6.0+ works) with no `gradlew`. `build.gradle.kts` uses AGP `9.5.3` with built-in Kotlin (`KGP 2.5.0`), reads `jniLibs` from `../../target/android-jniLibs`, and pins Media3 `1.11.1` plus AndroidX Core `1.19.1` for `compileSdk = 37`.
 - **Kotlin Shims (`src/main/kotlin/dev/resonance/ytmusic/`):**
   - `MainActivity.kt` — Edge-to-edge insets, predictive back, `KeystoreBridge` probe, `PlaybackForegroundService` binding, immersive fullscreen, and Picture-in-Picture (`onUserLeaveHint`).
   - `ResonanceNativeBridge.kt` — `@Keep` R8-safe bidirectional JNI facade; command/state opcodes (including `video*`) must stay 1:1 with `platform/android.rs`.
@@ -23,8 +23,10 @@ Targets Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a`), pair
 - **Build, Shrink & Install:**
   ```sh
   cargo build --target aarch64-linux-android --release --lib && \
-  mkdir -p target/android-jniLibs/arm64-v8a && \
+  cargo build --target armv7-linux-androideabi --release --lib && \
+  mkdir -p target/android-jniLibs/arm64-v8a target/android-jniLibs/armeabi-v7a && \
   cp target/aarch64-linux-android/release/libresonance.so target/android-jniLibs/arm64-v8a/libresonance.so && \
+  cp target/armv7-linux-androideabi/release/libresonance.so target/android-jniLibs/armeabi-v7a/libresonance.so && \
   gradle -p platform/android assembleDebug
   ```
-  (Or `nsh package --target android --abi arm64-v8a`, optionally `python3 scripts/shrink-android-apk.py` for DEFLATE `.so` compression + `zipalign`/`apksigner`.) Install via `adb install -r platform/android/build/outputs/apk/debug/resonance-android-debug.apk`.
+  (Or `nsh package --target android --abi arm64-v8a --abi armeabi-v7a`, optionally `python3 scripts/shrink-android-apk.py` for DEFLATE `.so` compression + `zipalign`/`apksigner`.) Install via `adb install -r platform/android/build/outputs/apk/debug/resonance-android-debug.apk`.
