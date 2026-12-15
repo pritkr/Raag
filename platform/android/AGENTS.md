@@ -15,6 +15,7 @@ Targets Android API 26+ (`compileSdk = 37`, `targetSdk = 36`, `arm64-v8a`), pair
   - `SafFolderPicker.kt` — Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) persistable read-only folder picker for local music.
 
 ## How It Works
+- **Volume:** Music volume reaches Media3 as `0..=1.6` and the DSP renders the boost above 100%; video volume and cast volume stay `0..=1.0`. Keep music and video volume separate on the shared ExoPlayer, and zero the boost while video owns the player.
 - **JNI & Audio loop:** Rust `AndroidMediaBridge` implements `AudioBackend` by invoking Kotlin `ResonanceNativeBridge` (`@Keep`) via `AndroidBridgeInvoker` (`MockAndroidBridgeInvoker` in desktop tests). Outbound `LoadAndPlay` passes only a `127.0.0.1` `LoopbackProxy` URL + `generation` to `PlaybackForegroundService` (Media3 ExoPlayer), which pipes decoded PCM direct `ByteBuffer`s through `ResonanceDspAudioProcessor` into Rust `DspPipeline` and sends progress/state/media-key opcodes back into Rust channels (`AudioTelemetry` / `MediaCommand`).
 - **Auth, BotGuard, Auto & SAF:** `WebViewSignInActivity` strips `; wv` UA, hands `SAPISID`/`SID` cookies to Rust via `nativeOnAuthCookiesCaptured`, then wipes/destroys the WebView; `AndroidKeystoreAuthStore` encrypts sessions via `KeystoreBridge` (`0o600` fallback). `BotGuardAttestationBridge` runs ephemeral host-allowlisted attestation, `SafFolderPicker` grants persistable read-only URIs, and store updates sync Home/Downloads/Library/Queue into `AndroidAutoBrowseTree`.
 

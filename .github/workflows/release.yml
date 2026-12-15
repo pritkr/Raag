@@ -57,7 +57,7 @@ jobs:
       - name: Install Linux build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev libclang-dev
+          sudo apt-get install -y pkg-config libssl-dev libclang-dev libdbus-1-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -377,7 +377,7 @@ jobs:
       - name: Install GTK 4.14+, OpenSSL, D-Bus & packaging deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev libdbus-1-dev dpkg-dev
+          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev libwebkitgtk-6.0-dev libjavascriptcoregtk-6.0-dev libsoup-3.0-dev libdbus-1-dev dpkg-dev
 
       - uses: dtolnay/rust-toolchain@stable
 
