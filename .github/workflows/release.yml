@@ -592,6 +592,7 @@ jobs:
           files: artifacts/**/*
           prerelease: ${{ steps.reltag.outputs.prerelease == 'true' }}
           generate_release_notes: true
+          body_path: .github/release-install.md
 
       - name: Publish beta-latest channel manifest
         if: steps.reltag.outputs.beta_sync == 'true'
