@@ -10,6 +10,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   CARGO_TERM_COLOR: always
   APP_NAME: Raag
@@ -20,6 +24,7 @@ jobs:
   verify:
     name: Fast Verification
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:
@@ -43,6 +48,7 @@ jobs:
   android:
     name: Android APK
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:
@@ -51,11 +57,11 @@ jobs:
       - name: Install Linux build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev libclang-dev
+          sudo apt-get install -y pkg-config libssl-dev libclang-dev
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
+          targets: aarch64-linux-android
 
       - uses: Swatinem/rust-cache@v2
 
@@ -89,68 +95,36 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/build-tools/37.0.0" >> "$GITHUB_PATH"
 
-      - name: Install NSH CLI (0.9.0)
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh -s || true
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Setup NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
+          components: android
 
       - name: Package Android APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           NSH_KEYSTORE_PASSWORD: ${{ secrets.NSH_KEYSTORE_PASSWORD }}
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+          CARGO_PROFILE_RELEASE_LTO: fat
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: "true"
         run: |
           mkdir -p dist-android
-          if command -v nsh >/dev/null 2>&1; then
-            if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
-              echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
-              nsh package --target android --abi arm64-v8a --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS"
-              python3 scripts/shrink-android-apk.py .nsh/out/*.apk --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS" --keystore-password "$NSH_KEYSTORE_PASSWORD"
-              rm -f release.keystore
-            else
-              echo "Keystore secrets not configured; falling back to debug-signed APK"
-              nsh package --target android --abi arm64-v8a
-              keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" 2>/dev/null || true
-              python3 scripts/shrink-android-apk.py .nsh/out/*.apk
-            fi
-            cp .nsh/out/*.apk dist-android/
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
+            nsh package --target android --abi arm64-v8a --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS"
+            python3 scripts/shrink-android-apk.py .nsh/out/*.apk --keystore release.keystore --key-alias "$ANDROID_KEY_ALIAS" --keystore-password "$NSH_KEYSTORE_PASSWORD"
+            rm -f release.keystore
           else
-            echo "nsh CLI unavailable; falling back to cargo build --release + Gradle"
-            cargo build --release --target aarch64-linux-android
-            mkdir -p platform/android/src/main/jniLibs/arm64-v8a target/android-jniLibs/arm64-v8a
-            cp target/aarch64-linux-android/release/libresonance.so platform/android/src/main/jniLibs/arm64-v8a/libresonance.so
-            cp target/aarch64-linux-android/release/libresonance.so target/android-jniLibs/arm64-v8a/libresonance.so
-            chmod +x platform/android/gradlew 2>/dev/null || true
-            if [ -x platform/android/gradlew ]; then
-              platform/android/gradlew -p platform/android assembleRelease
-            else
-              gradle -p platform/android assembleRelease
-            fi
-            UNSIGNED_APK=$(find platform/android/build/outputs/apk -type f \( -name "*-release-unsigned.apk" -o -name "*-release.apk" \) | head -n1)
-            if [ -z "$UNSIGNED_APK" ]; then
-              echo "No release APK produced by Gradle" >&2
-              find platform/android/build/outputs -maxdepth 4 || true
-              exit 1
-            fi
-            if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$NSH_KEYSTORE_PASSWORD" ]; then
-              echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
-              ALIGNED_APK="dist-android/${{ env.APP_NAME }}-android-release-aligned.apk"
-              SIGNED_APK="dist-android/${{ env.APP_NAME }}-android-release-signed.apk"
-              zipalign -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
-              apksigner sign \
-                --ks release.keystore \
-                --ks-key-alias "$ANDROID_KEY_ALIAS" \
-                --ks-pass "env:NSH_KEYSTORE_PASSWORD" \
-                --out "$SIGNED_APK" \
-                "$ALIGNED_APK"
-              apksigner verify --print-certs "$SIGNED_APK"
-              rm -f release.keystore "$ALIGNED_APK"
-            else
-              echo "Keystore secrets not configured; keeping unsigned APK"
-              cp "$UNSIGNED_APK" dist-android/
-            fi
+            echo "Keystore secrets not configured; falling back to debug-signed APK"
+            nsh package --target android --abi arm64-v8a
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" 2>/dev/null || true
+            python3 scripts/shrink-android-apk.py .nsh/out/*.apk
           fi
+          cp .nsh/out/*.apk dist-android/
 
       - uses: actions/upload-artifact@v7
         with:
@@ -160,6 +134,7 @@ jobs:
   macos:
     name: macOS Universal (.dmg + .zip)
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -182,11 +157,10 @@ jobs:
           echo "short=${SHORT_VER:-0.1.0}" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER:-1}" >> "$GITHUB_OUTPUT"
 
-      - name: Install NSH CLI (0.9.0)
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh -s || true
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Setup NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
 
       - name: Package, sign & notarize universal macOS app
         env:
@@ -201,54 +175,12 @@ jobs:
         run: |
           mkdir -p dist-macos
           APP_BUNDLE="dist-macos/dmg-staging/${{ env.APP_NAME }}.app"
-          if command -v nsh >/dev/null 2>&1; then
-            nsh package --target macos
-            NSH_BUNDLE=$(ls -d .nsh/out/*.app | head -n1)
-            mkdir -p dist-macos/dmg-staging
-            cp -R "$NSH_BUNDLE" "$APP_BUNDLE"
-            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true
-            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true
-          else
-            cargo build --release --target aarch64-apple-darwin --bin resonance --features desktop-native
-            cargo build --release --target x86_64-apple-darwin --bin resonance --features desktop-native
-            mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
-            lipo -create \
-              target/aarch64-apple-darwin/release/resonance \
-              target/x86_64-apple-darwin/release/resonance \
-              -output "$APP_BUNDLE/Contents/MacOS/${{ env.APP_NAME }}"
-            chmod +x "$APP_BUNDLE/Contents/MacOS/${{ env.APP_NAME }}"
-            cp assets/icon.png "$APP_BUNDLE/Contents/Resources/icon.png"
-            cat <<PLIST > "$APP_BUNDLE/Contents/Info.plist"
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>Raag</string>
-            <key>CFBundleDisplayName</key>
-            <string>Raag</string>
-            <key>CFBundleIdentifier</key>
-            <string>dev.resonance.ytmusic</string>
-            <key>CFBundleVersion</key>
-            <string>${BUILD_NUM}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${SHORT_VER}</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleExecutable</key>
-            <string>Raag</string>
-            <key>CFBundleIconFile</key>
-            <string>icon.png</string>
-            <key>LSMinimumSystemVersion</key>
-            <string>13.0</string>
-            <key>NSHighResolutionCapable</key>
-            <true/>
-            <key>NSSupportsAutomaticGraphicsSwitching</key>
-            <true/>
-          </dict>
-          </plist>
-          PLIST
-          fi
+          nsh package --target macos --arch universal
+          NSH_BUNDLE=$(ls -d .nsh/out/*.app | head -n1)
+          mkdir -p dist-macos/dmg-staging
+          cp -R "$NSH_BUNDLE" "$APP_BUNDLE"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || true
 
           # Optional Apple Developer code signing & notarization
           if [ -n "$APPLE_CERTIFICATE_BASE64" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
@@ -296,6 +228,7 @@ jobs:
   ios:
     name: iOS (.app zip)
     runs-on: macos-15
+    timeout-minutes: 35
     env:
       IPHONEOS_DEPLOYMENT_TARGET: "16.0"
     steps:
@@ -319,11 +252,11 @@ jobs:
           echo "short=${SHORT_VER:-0.1.0}" >> "$GITHUB_OUTPUT"
           echo "build=${GITHUB_RUN_NUMBER:-1}" >> "$GITHUB_OUTPUT"
 
-      - name: Install NSH CLI (0.9.0)
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh -s || true
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Setup NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
+          components: ios
 
       - name: Package iOS app
         env:
@@ -331,74 +264,20 @@ jobs:
           BUILD_NUM: ${{ steps.ver.outputs.build }}
         run: |
           mkdir -p dist-ios
-          if command -v nsh >/dev/null 2>&1; then
-            nsh package --target ios
-            APP_BUNDLE=$(find .nsh/out -maxdepth 1 -name '*.app' 2>/dev/null | head -n1 || true)
-            if [ -n "$APP_BUNDLE" ]; then
-              /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
-              /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
-              ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-ios/raag-ios.zip"
-            elif ls .nsh/out/*.ipa >/dev/null 2>&1; then
-              cp .nsh/out/*.ipa "dist-ios/raag-ios.ipa"
-              ditto -c -k --sequesterRsrc "dist-ios/raag-ios.ipa" "dist-ios/raag-ios.zip"
-              rm -f "dist-ios/raag-ios.ipa"
-            else
-              echo "No .app or .ipa produced in .nsh/out" >&2
-              ls -la .nsh/out || true
-              exit 1
-            fi
-          else
-            cargo build --release --target aarch64-apple-ios
-            APP_BUNDLE="dist-ios/${{ env.APP_NAME }}.app"
-            mkdir -p "$APP_BUNDLE"
-            cp target/aarch64-apple-ios/release/resonance "$APP_BUNDLE/${{ env.APP_NAME }}" 2>/dev/null || true
-            cp target/aarch64-apple-ios/release/libresonance.a "$APP_BUNDLE/" 2>/dev/null || true
-            cp target/aarch64-apple-ios/release/libresonance.dylib "$APP_BUNDLE/" 2>/dev/null || true
-            cp assets/icon.png "$APP_BUNDLE/" 2>/dev/null || true
-            cat <<PLIST > "$APP_BUNDLE/Info.plist"
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key>
-            <string>Raag</string>
-            <key>CFBundleDisplayName</key>
-            <string>Raag</string>
-            <key>CFBundleIdentifier</key>
-            <string>dev.resonance.ytmusic</string>
-            <key>CFBundleVersion</key>
-            <string>${BUILD_NUM}</string>
-            <key>CFBundleShortVersionString</key>
-            <string>${SHORT_VER}</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleExecutable</key>
-            <string>Raag</string>
-            <key>CFBundleIconFile</key>
-            <string>icon.png</string>
-            <key>LSRequiresIPhoneOS</key>
-            <true/>
-            <key>MinimumOSVersion</key>
-            <string>16.0</string>
-            <key>UIBackgroundModes</key>
-            <array>
-              <string>audio</string>
-            </array>
-            <key>UIDeviceFamily</key>
-            <array>
-              <integer>1</integer>
-              <integer>2</integer>
-            </array>
-            <key>UISupportedInterfaceOrientations</key>
-            <array>
-              <string>UIInterfaceOrientationPortrait</string>
-              <string>UIInterfaceOrientationLandscapeLeft</string>
-              <string>UIInterfaceOrientationLandscapeRight</string>
-            </array>
-          </dict>
-          </plist>
-          PLIST
+          nsh package --target ios
+          APP_BUNDLE=$(find .nsh/out -maxdepth 1 -name '*.app' 2>/dev/null | head -n1 || true)
+          if [ -n "$APP_BUNDLE" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${SHORT_VER}" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUM}" "$APP_BUNDLE/Info.plist" 2>/dev/null || true
             ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-ios/raag-ios.zip"
+          elif ls .nsh/out/*.ipa >/dev/null 2>&1; then
+            cp .nsh/out/*.ipa "dist-ios/raag-ios.ipa"
+            ditto -c -k --sequesterRsrc "dist-ios/raag-ios.ipa" "dist-ios/raag-ios.zip"
+            rm -f "dist-ios/raag-ios.ipa"
+          else
+            echo "No .app or .ipa produced in .nsh/out" >&2
+            ls -la .nsh/out || true
+            exit 1
           fi
 
       - uses: actions/upload-artifact@v7
@@ -409,6 +288,7 @@ jobs:
   windows:
     name: Windows (.exe installer)
     runs-on: windows-latest
+    timeout-minutes: 40
     env:
       RUSTFLAGS: "-C link-arg=/FORCE:MULTIPLE"
     steps:
@@ -418,13 +298,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install NSH CLI (0.9.0)
-        shell: pwsh
-        run: |
-          $env:NSH_VERSION = "${{ env.NSH_VERSION }}"
-          try { irm https://nsh.dev/install.ps1 | iex } catch { Write-Warning "nsh install failed; will fallback to cargo" }
-          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Setup NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
 
       - name: Package & sign Windows app
         shell: pwsh
@@ -440,16 +317,8 @@ jobs:
             $appVersion = if ($cargoLine) { $cargoLine.Matches[0].Groups[1].Value } else { "0.1.0" }
           }
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
-          if (Get-Command nsh -ErrorAction SilentlyContinue) {
-            nsh package --target windows
-            $outDir = Resolve-Path ".nsh\out\${{ env.APP_NAME }}"
-          } else {
-            cargo build --release --bin resonance --features desktop-native
-            $fallbackDir = "dist-windows\staging"
-            New-Item -ItemType Directory -Force -Path $fallbackDir | Out-Null
-            Copy-Item "target\release\resonance.exe" "$fallbackDir\${{ env.APP_NAME }}.exe"
-            $outDir = Resolve-Path $fallbackDir
-          }
+          nsh package --target windows
+          $outDir = Resolve-Path ".nsh\out\${{ env.APP_NAME }}"
 
           $signTool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
           $pfxPath = Join-Path $env:RUNNER_TEMP "raag-win.pfx"
@@ -499,6 +368,7 @@ jobs:
   linux:
     name: Linux (.deb + .tar.gz)
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:
@@ -513,11 +383,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install NSH CLI (0.9.0)
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh -s || true
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Setup NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
 
       - name: Package Linux (.tar.gz + .deb)
         run: |
@@ -534,17 +403,9 @@ jobs:
           PKG_ROOT="pkg-deb"
           mkdir -p "$PKG_ROOT/DEBIAN" "$PKG_ROOT/opt/${{ env.APP_NAME }}" "$PKG_ROOT/usr/share/applications" "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps"
 
-          if command -v nsh >/dev/null 2>&1; then
-            nsh package --target linux
-            cp .nsh/out/*.tar.gz dist-linux/
-            cp -r .nsh/out/${{ env.APP_NAME }}/* "$PKG_ROOT/opt/${{ env.APP_NAME }}/"
-          else
-            cargo build --release --bin resonance --features desktop-native
-            mkdir -p "staging/${{ env.APP_NAME }}"
-            cp target/release/resonance "staging/${{ env.APP_NAME }}/${{ env.APP_NAME }}"
-            tar -czf "dist-linux/${{ env.APP_NAME }}-linux-amd64.tar.gz" -C staging "${{ env.APP_NAME }}"
-            cp -r "staging/${{ env.APP_NAME }}"/* "$PKG_ROOT/opt/${{ env.APP_NAME }}/"
-          fi
+          nsh package --target linux
+          cp .nsh/out/*.tar.gz dist-linux/
+          cp -r .nsh/out/${{ env.APP_NAME }}/* "$PKG_ROOT/opt/${{ env.APP_NAME }}/"
 
           cp assets/icon.png "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps/raag.png"
           cat > "$PKG_ROOT/usr/share/applications/raag.desktop" <<'DESKTOP'
@@ -579,11 +440,16 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [verify, android, macos, ios, windows, linux]
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/production' || github.event_name == 'workflow_dispatch'
+    if: >-
+      !cancelled() &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/production' || github.event_name == 'workflow_dispatch') &&
+      needs.verify.result == 'success' &&
+      (needs.android.result == 'success' || needs.macos.result == 'success' || needs.ios.result == 'success' || needs.windows.result == 'success' || needs.linux.result == 'success')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
-      HAS_UPDATER_HEX_KEY: ${{ secrets.RESONANCE_UPDATER_ED25519_PRIVKEY_HEX != '' }}
+      NEEDS_RUST_SIGNER: ${{ secrets.NSH_UPDATER_PRIVATE_KEY == '' && secrets.RESONANCE_UPDATER_ED25519_PRIVKEY_HEX != '' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -592,22 +458,21 @@ jobs:
           path: artifacts
 
       - name: Install Linux build deps for manifest signing
-        if: env.HAS_UPDATER_HEX_KEY == 'true'
+        if: env.NEEDS_RUST_SIGNER == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev libasound2-dev libgtk-4-dev libdbus-1-dev
 
       - uses: dtolnay/rust-toolchain@stable
-        if: env.HAS_UPDATER_HEX_KEY == 'true'
+        if: env.NEEDS_RUST_SIGNER == 'true'
 
       - uses: Swatinem/rust-cache@v2
-        if: env.HAS_UPDATER_HEX_KEY == 'true'
+        if: env.NEEDS_RUST_SIGNER == 'true'
 
-      - name: Install NSH CLI (0.9.0)
-        run: |
-          curl -fsSL https://nsh.dev/install.sh | sh -s || true
-          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Setup NSH
+        uses: native-shell/setup-nsh@v1
+        with:
+          version: ${{ env.NSH_VERSION }}
 
       - name: Determine release tag (beta-latest vs tag)
         id: reltag
@@ -641,14 +506,21 @@ jobs:
             umask 077
             KEY_FILE="$RUNNER_TEMP/update.secret"
             printf '%s' "$NSH_UPDATER_PRIVATE_KEY" > "$KEY_FILE"
-            nsh update-manifest \
-              artifacts/macos-bundle/*.zip \
-              artifacts/windows-installer/*.exe \
-              artifacts/linux-bundle/*.tar.gz \
-              artifacts/android-apk/*.apk \
-              --notes CHANGELOG.md \
-              --key "$KEY_FILE" \
-              -o artifacts/manifest/ || true
+            shopt -s nullglob
+            MANIFEST_FILES=(
+              artifacts/macos-bundle/*.zip
+              artifacts/windows-installer/*.exe
+              artifacts/linux-bundle/*.tar.gz
+              artifacts/android-apk/*.apk
+            )
+            shopt -u nullglob
+            if [ "${#MANIFEST_FILES[@]}" -gt 0 ]; then
+              nsh update-manifest \
+                "${MANIFEST_FILES[@]}" \
+                --notes CHANGELOG.md \
+                --key "$KEY_FILE" \
+                -o artifacts/manifest/ || true
+            fi
           elif [ -n "$RESONANCE_UPDATER_ED25519_PRIVKEY_HEX" ]; then
             python3 - <<'PY' > artifacts/manifest/latest.json
           import glob, hashlib, json, os, time

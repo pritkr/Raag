@@ -4,9 +4,11 @@
 //! - [`ring_buffer`]: Lock-free cache-line-aligned SPSC ring buffer (`SpscRingBuffer`)
 //! - [`loudness`]: ReplayGain / EBU R128 loudness normalization from YouTube `loudnessDb`
 //! - [`eq`]: 10-band parametric biquad EQ (ISO 31 Hz – 16 kHz)
+//! - [`boost`]: Transparent `>100%` volume pre-gain + true-peak look-ahead limiter
 //! - [`silence`]: RMS dBFS silence skipper
 //! - [`splice`]: Sample-accurate gapless splicing & equal-power crossfade
 
+pub mod boost;
 pub mod eq;
 pub mod loudness;
 pub mod ring_buffer;
@@ -14,6 +16,7 @@ pub mod silence;
 pub mod splice;
 pub mod time_stretch;
 
+pub use boost::{BoostLimiter, CEILING as BOOST_CEILING, LOOKAHEAD_MS as BOOST_LOOKAHEAD_MS};
 pub use eq::{EQ_BAND_FREQS_HZ, EqPreset, TenBandEq};
 pub use loudness::{DEFAULT_TARGET_OFFSET_DB, LoudnessNormalizer, db_to_linear};
 pub use ring_buffer::{SpscConsumer, SpscProducer, SpscRingBuffer};
@@ -49,7 +52,8 @@ pub struct DspPipeline {
     pub eq: TenBandEq,
     pub silence: SilenceSkipper,
     pub splicer: GaplessSplicer,
-    volume_boost: f32,
+    /// `100%..=160%` volume stage, always last so it protects the final output.
+    pub boost: BoostLimiter,
 }
 
 impl DspPipeline {
@@ -71,17 +75,22 @@ impl DspPipeline {
             eq,
             silence,
             splicer: GaplessSplicer::new(sample_rate, channels, config.crossfade_ms),
-            volume_boost: 1.0,
+            boost: BoostLimiter::new(sample_rate, channels),
         }
     }
 
-    /// Sets linear output gain boost (`1.0..=1.6`) for >100% volume amplification.
+    /// Sets the `>100%` volume pre-gain (`1.0..=MAX_VOLUME`, i.e. up to 160%).
     pub fn set_volume_boost(&mut self, volume: f32) {
-        self.volume_boost = volume.clamp(1.0, 1.6);
+        self.boost.set_boost(volume);
     }
 
     pub fn volume_boost(&self) -> f32 {
-        self.volume_boost
+        self.boost.boost()
+    }
+
+    /// Drops the boost stage's look-ahead audio (seek / track change).
+    pub fn reset_boost_tail(&mut self) {
+        self.boost.reset();
     }
 
     pub fn apply_config(&mut self, config: &DspConfig) {
@@ -111,12 +120,9 @@ impl DspPipeline {
             }
         }
         self.eq.process_interleaved(interleaved);
-        if self.volume_boost > 1.0 + 1e-6 || self.eq.enabled {
-            let boost = self.volume_boost;
-            for s in interleaved.iter_mut() {
-                *s = loudness::soft_limit(*s * boost);
-            }
-        }
+        // Boost last: it is the only stage that can push past full scale, and the
+        // limiter is what keeps that musical instead of clipped.
+        self.boost.process_interleaved(interleaved);
         true
     }
 }
@@ -201,14 +207,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn volume_boost_above_100_percent_amplifies_and_soft_limits() {
+    fn volume_boost_above_100_percent_amplifies_and_limits() {
         let mut dsp = DspPipeline::new(48_000, 2, &DspConfig::default());
         dsp.set_volume_boost(1.6);
-        let mut samples = [0.25_f32, -0.25_f32, 0.8_f32, -0.8_f32];
-        assert!(dsp.process_interleaved(&mut samples));
-        assert!((samples[0] - 0.4).abs() < 1e-5);
-        assert!((samples[1] + 0.4).abs() < 1e-5);
-        assert!(samples[2] > 0.8 && samples[2] < 1.0);
-        assert!(samples[3] < -0.8 && samples[3] > -1.0);
+        // Let the 30 ms boost ramp settle before measuring steady-state gain.
+        let mut warmup = vec![0.25_f32; 16_384 * 2];
+        dsp.process_interleaved(&mut warmup);
+        let mut samples = vec![0.25_f32; 4096 * 2];
+        dsp.process_interleaved(&mut samples);
+        for s in &samples[480..] {
+            assert!((s - 0.4).abs() < 1e-3, "expected 0.4, got {s}");
+        }
+
+        let mut hot = vec![0.9_f32; 4096 * 2];
+        dsp.process_interleaved(&mut hot);
+        let peak = hot[480..].iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(
+            peak <= boost::CEILING + 1e-3,
+            "peak {peak} exceeded ceiling"
+        );
+    }
+
+    #[test]
+    fn unity_volume_stays_bit_transparent_apart_from_lookahead() {
+        let mut dsp = DspPipeline::new(48_000, 2, &DspConfig::default());
+        dsp.loudness.enabled = false;
+        let input: Vec<f32> = (0..2048)
+            .flat_map(|n| {
+                let s = 0.6 * (std::f32::consts::TAU * 330.0 * n as f32 / 48_000.0).sin();
+                [s, s]
+            })
+            .collect();
+        let mut out = input.clone();
+        dsp.process_interleaved(&mut out);
+        let latency = dsp.boost.latency_frames() * 2;
+        for i in latency..out.len() {
+            assert!((out[i] - input[i - latency]).abs() < 1e-6);
+        }
     }
 }

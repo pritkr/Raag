@@ -488,18 +488,23 @@ pub fn svg_icon_button(
         .child(icon(kind, icon_px, color_fn))
 }
 
-/// Artwork tile with real image loading + rich editorial gradient & crisp monogram fallback.
+/// Artwork tile: editorial gradient + monogram underlay always rendered,
+/// so slow or failed loads degrade to the monogram instead of a blank box.
+/// Real art is requested at a size bucket for the slot, fades in over
+/// 160ms (0ms reduced-motion), and hides itself on error.
 pub fn artwork_box(
     artwork_url: Option<String>,
     monogram: String,
     size_px: f32,
     radius_px: f32,
 ) -> impl IntoElement {
-    let resolved_url = crate::store::resolve_artwork_url(artwork_url);
+    let resolved_url = crate::store::resolve_artwork_url_for_size(artwork_url, size_px);
     let has_url = resolved_url.is_some();
     let seed = format!("{monogram}-{}", resolved_url.as_deref().unwrap_or("mono"));
     let (grad_from, grad_to) = cover_gradient_pair(&seed);
     let large_mono = size_px >= 120.0;
+    let load_failed = signal(false);
+    let fade_ms = motion::transition_ms(160.0, crate::store::reduced_motion());
 
     view()
         .relative()
@@ -515,7 +520,7 @@ pub fn artwork_box(
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .when(!has_url && size_px >= 96.0, move |v| {
+        .when(size_px >= 96.0, move |v| {
             let outer = size_px * 0.78;
             let inner = size_px * 0.48;
             v.child(
@@ -542,23 +547,38 @@ pub fn artwork_box(
                     .pointer_events(PointerEvents::None),
             )
         })
-        .when(!has_url && !monogram.is_empty(), move |v| {
+        .when(!monogram.is_empty(), move |v| {
             v.child(
-                text(monogram)
-                    .when(large_mono, |t| t.text_4xl())
-                    .when(!large_mono && size_px >= 64.0, |t| t.text_xl())
-                    .when(size_px < 64.0, |t| t.text_sm())
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(color_on_cover),
+                view()
+                    .absolute()
+                    .inset_0()
+                    .items_center()
+                    .justify_center()
+                    .pointer_events(PointerEvents::None)
+                    .accessibility_elements_hidden(has_url)
+                    .child(
+                        text(monogram)
+                            .when(large_mono, |t| t.text_4xl())
+                            .when(!large_mono && size_px >= 64.0, |t| t.text_xl())
+                            .when(size_px < 64.0, |t| t.text_sm())
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(color_on_cover),
+                    ),
             )
         })
         .when_some(resolved_url, move |v, url| {
-            v.child(
-                image(url)
-                    .size(px(size_px))
-                    .object_fit(ResizeMode::Cover)
-                    .rounded(px(radius_px)),
-            )
+            let failed = load_failed;
+            v.child(when(
+                move || !failed.get(),
+                move || {
+                    image(url.clone())
+                        .size(px(size_px))
+                        .object_fit(ResizeMode::Cover)
+                        .rounded(px(radius_px))
+                        .fade_duration(fade_ms)
+                        .on_error(move |_: &str| failed.set(true))
+                },
+            ))
         })
 }
 

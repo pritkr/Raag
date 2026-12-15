@@ -84,7 +84,8 @@ pub(crate) fn parse_byte_range(header: &str, total: u64) -> Option<(u64, u64)> {
     let end: u64 = if end_s.is_empty() {
         total - 1
     } else {
-        end_s.parse::<u64>().ok()?.min(total - 1)
+        let parsed = end_s.parse::<u128>().ok()?;
+        parsed.min(u128::from(total - 1)) as u64
     };
     if start > end || start >= total {
         return None;

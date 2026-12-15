@@ -13,7 +13,7 @@ use crate::ui::controls::navigation::{
 use crate::ui::controls::primitives::{active_state_dot, svg_icon_button};
 use crate::ui::controls::sleep_timer_sheet::{open_sleep_timer_sheet, sleep_timer_badge_label};
 use crate::ui::controls::speed_sheet::{open_speed_sheet, speed_badge_label};
-use crate::ui::icons::{IconKind, icon, reactive_icon};
+use crate::ui::icons::{IconKind, icon, reactive_icon, volume_icon_kind};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, artwork_outline, color_control,
     color_control_fg, color_liked, color_on_cover, color_player_accent, cover_gradient_pair,
@@ -74,7 +74,10 @@ pub fn seek_slider(
         })
 }
 
-/// Interactive `nsh_base::slider` for volume control (0.0 ..= 1.0).
+/// Interactive `nsh_base::slider` for volume control (0.0 ..= 160%).
+///
+/// The ceiling follows `store::max_volume()`: 160% where the DSP limiter can
+/// render the boost, 100% on backends that only expose native player gain.
 pub fn volume_slider(
     volume: impl Fn() -> f64 + 'static,
     on_change: impl Fn(f32) + 'static,
@@ -82,7 +85,7 @@ pub fn volume_slider(
     slider()
         .value(move || Some(SliderValue::Single(volume())))
         .min(0.0)
-        .max(1.0)
+        .max(move || f64::from(store::max_volume()))
         .step(0.02)
         .accessibility_label("Volume")
         .track_class("w-16 h-6 justify-center")
@@ -259,13 +262,14 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                                             .current_track
                                                             .and_then(|t| t.artwork_url);
                                                         nsh_core::element::ImageSrc::from(
-                                                            store::resolve_artwork_url(raw)
+                                                            store::resolve_artwork_url_for_size(raw, 44.0)
                                                                 .unwrap_or_default(),
                                                         )
                                                     })
                                                     .size(px(44.0))
                                                     .object_fit(ResizeMode::Cover)
                                                     .rounded(px(6.0))
+                                                    .fade_duration(motion::transition_ms(160.0, store::reduced_motion()))
                                                 },
                                             )
                                             .otherwise(|| {
@@ -727,17 +731,13 @@ pub fn desktop_player_bar() -> impl IntoElement {
                                 })
                                 .on_press(store::toggle_volume_popover)
                                 .child(reactive_icon(
-                                    move || {
-                                        if store::player_snapshot().volume <= 0.01 {
-                                            IconKind::VolumeMute
-                                        } else {
-                                            IconKind::VolumeHigh
-                                        }
-                                    },
+                                    move || volume_icon_kind(store::player_snapshot().volume),
                                     16.0,
                                     move || {
                                         if store::volume_popover_open() {
                                             theme().foreground
+                                        } else if store::player_snapshot().volume > 1.0 {
+                                            color_player_accent()
                                         } else {
                                             theme().muted_foreground
                                         }
@@ -1014,13 +1014,17 @@ pub fn mini_player_bar(
                                                     .current_track
                                                     .and_then(|t| t.artwork_url);
                                                 nsh_core::element::ImageSrc::from(
-                                                    store::resolve_artwork_url(raw)
+                                                    store::resolve_artwork_url_for_size(raw, 42.0)
                                                         .unwrap_or_default(),
                                                 )
                                             })
                                             .size(px(42.0))
                                             .object_fit(ResizeMode::Cover)
                                             .rounded_md()
+                                            .fade_duration(motion::transition_ms(
+                                                160.0,
+                                                store::reduced_motion(),
+                                            ))
                                         },
                                     )
                                     .otherwise({

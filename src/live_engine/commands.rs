@@ -33,6 +33,7 @@ impl AppEngine {
             | EngineCommand::ClearUpNext
             | EngineCommand::ClearQueue
             | EngineCommand::TogglePlayPause
+            | EngineCommand::Pause
             | EngineCommand::SeekMs(_)
             | EngineCommand::SetVolume(_)
             | EngineCommand::SetShuffle(_)

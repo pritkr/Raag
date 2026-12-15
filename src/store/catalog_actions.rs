@@ -17,8 +17,8 @@ use super::catalog_slice::{EntityRoute, SearchFilter, SidebarPlaylist};
 use super::library_slice::LibraryFilter;
 use super::ui_slice::AppTab;
 use super::{
-    catalog_signal, is_fixture_mode, library_signal, mutations_signal, playback_signal, set_tab,
-    settings_signal, sync_android_back_state, ui_signal,
+    active_tab, catalog_signal, is_fixture_mode, library_signal, mutations_signal, playback_signal,
+    set_tab, settings_signal, sync_android_back_state, ui_signal,
 };
 
 // ── Catalog, Explore, Moods & Search ─────────────────────────────────────────
@@ -772,6 +772,14 @@ pub fn open_collection(
     artwork_url: Option<String>,
 ) {
     let fixture = is_fixture_mode();
+    // Record where the collection flow started. A nested collection (or a
+    // retry) is already on Home, so keep the original origin instead of
+    // overwriting it with the synthetic tab.
+    let already_open = catalog_signal().with(|c| c.selected_collection.is_some());
+    if !already_open {
+        let origin = active_tab();
+        ui_signal().update(|u| u.collection_origin = Some(origin));
+    }
     set_tab(AppTab::Home);
     let live_id = browse_id.clone();
     let mut generation = 0u64;
@@ -790,6 +798,7 @@ pub fn open_collection(
 
 pub fn close_collection() {
     catalog_signal().update(|c| c.close_collection());
+    ui_signal().update(|u| u.collection_origin = None);
     sync_android_back_state();
 }
 

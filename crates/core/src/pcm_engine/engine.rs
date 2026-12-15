@@ -82,6 +82,28 @@ impl PcmEngine {
         self.resampler.set_rates(in_rate, self.device_sample_rate);
     }
 
+    /// Drops the boost limiter's look-ahead audio on seek / track change.
+    pub fn reset_boost_tail(&mut self) {
+        self.dsp.reset_boost_tail();
+    }
+
+    /// Pushes the boost limiter's look-ahead tail at the end of a track, so its
+    /// final milliseconds reach the device instead of dying in the delay line.
+    ///
+    /// This runs the limiter directly rather than through the full chain: the held
+    /// audio is already EQ'd and loudness-normalized, and the silence skipper would
+    /// otherwise drop the all-zero flush block.
+    pub fn flush_boost_tail(&mut self) {
+        let frames = self.dsp.boost.latency_frames();
+        if frames == 0 {
+            return;
+        }
+        let mut tail = vec![0.0_f32; frames * self.channels];
+        self.dsp.boost.process_interleaved(&mut tail);
+        let resampled = self.resampler.process_interleaved(&tail);
+        let _ = self.producer.push_slice(&resampled);
+    }
+
     pub fn apply_command(&mut self, cmd: PcmEngineCommand) {
         match cmd {
             PcmEngineCommand::UpdateDsp(cfg) => {

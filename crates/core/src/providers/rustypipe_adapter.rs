@@ -18,6 +18,7 @@ use rustypipe::client::{ClientType, RustyPipe, RustyPipeQuery};
 use rustypipe::model::{AudioCodec as RpAudioCodec, AudioStream};
 use tokio::sync::RwLock;
 
+use crate::innertube::auth::DESKTOP_CHROME_UA;
 use crate::innertube::client::InnerTubeClient;
 use crate::innertube::formats::TargetPlatform;
 use crate::innertube::matrix::AccountTier;
@@ -42,8 +43,12 @@ pub struct SafeVisitorData {
 
 impl SafeVisitorData {
     pub fn new(inner: Option<Arc<InnerTubeClient>>) -> Self {
+        // YouTube Music serves a ~2 KB "unsupported browser" shell (with no
+        // `visitorData`) to requests without a User-Agent. A desktop browser UA
+        // keeps the consent cookie honoured and returns the real ytcfg payload.
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
+            .user_agent(DESKTOP_CHROME_UA)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {

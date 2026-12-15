@@ -14,6 +14,7 @@ pub mod coalesce;
 pub mod lan_relay;
 pub mod local_route;
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -33,7 +34,7 @@ use resonance_contract::{
 };
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Mutex as TokioMutex, mpsc, oneshot};
 
 use crate::cache::artwork::ArtworkCache;
 use crate::cache::chunks::{CHUNK_SIZE, ChunkCache};
@@ -118,6 +119,7 @@ struct ProxyState {
     slots: RwLock<DualBufferSlots>,
     coalescer: ChunkCoalescer,
     active_generation: AtomicU64,
+    artwork_inflight: TokioMutex<HashMap<String, Arc<TokioMutex<()>>>>,
 }
 
 impl LoopbackProxy {
@@ -164,6 +166,7 @@ impl LoopbackProxy {
             slots: RwLock::new(DualBufferSlots::default()),
             coalescer: ChunkCoalescer::new(),
             active_generation: AtomicU64::new(0),
+            artwork_inflight: TokioMutex::new(HashMap::new()),
         });
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
@@ -250,6 +253,18 @@ impl LoopbackProxy {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .set_next(stream);
+    }
+
+    /// Returns the resolved stream already registered for `video_id` (current,
+    /// next, or extra slot), if any. This lets playback promote a stream that
+    /// was pre-resolved at the 50%/75% progress thresholds without paying for a
+    /// second `resolve_stream` round-trip on the track-change critical path.
+    pub fn registered_stream(&self, video_id: &str) -> Option<StreamInfo> {
+        self.state
+            .slots
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(video_id)
     }
 
     /// Pre-warms the `next_track` slot by fetching up to `chunks_to_warm` aligned 256 KB
@@ -340,20 +355,32 @@ impl Drop for LoopbackProxy {
 }
 
 fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
+    if total_len == 0 {
+        return None;
+    }
     let spec = header.strip_prefix("bytes=")?;
     let (start_s, end_s) = spec.split_once('-')?;
-    let start: u64 = start_s.trim().parse().ok()?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
+    if start_s.is_empty() {
+        // RFC 9110 suffix range: bytes=-N means the final N bytes.
+        let suffix: u64 = end_s.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some((total_len.saturating_sub(suffix), total_len - 1));
+    }
+    let start: u64 = start_s.parse().ok()?;
     if start >= total_len {
         return None;
     }
-    let end = if end_s.trim().is_empty() {
-        total_len.saturating_sub(1)
+    let end = if end_s.is_empty() {
+        total_len - 1
     } else {
-        end_s
-            .trim()
-            .parse::<u64>()
-            .ok()?
-            .min(total_len.saturating_sub(1))
+        // A last-byte-pos beyond EOF is satisfiable and clamps to EOF; parse
+        // as u128 so an overflowing token clamps instead of rejecting.
+        let parsed = end_s.parse::<u128>().ok()?;
+        parsed.min(u128::from(total_len - 1)) as u64
     };
     if end < start {
         return None;
@@ -361,18 +388,94 @@ fn parse_byte_range(header: &str, total_len: u64) -> Option<(u64, u64)> {
     Some((start, end))
 }
 
-fn detect_image_mime(bytes: &[u8]) -> &'static str {
+/// Start offset of a `Content-Range: bytes <start>-<end>/<total>` header.
+fn parse_content_range_start(value: &str) -> Option<u64> {
+    let spec = value.trim().strip_prefix("bytes ")?;
+    let (range, _) = spec.split_once('/')?;
+    let (start, _) = range.split_once('-')?;
+    start.trim().parse().ok()
+}
+
+fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-        "image/png"
+        Some("image/png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        "image/jpeg"
+        Some("image/jpeg")
     } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        "image/webp"
+        Some("image/webp")
     } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
-        "image/gif"
+        Some("image/gif")
     } else {
-        "image/jpeg"
+        None
     }
+}
+
+const ARTWORK_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+/// Fetches one artwork URL; returns bytes only when the payload is a
+/// recognisable image. Unknown payloads (e.g. HTML error pages served
+/// with 200) are rejected instead of being cached as image/jpeg.
+async fn fetch_artwork_bytes(http: &reqwest::Client, url: &str) -> Option<(Vec<u8>, &'static str)> {
+    let resp = http
+        .get(url)
+        .header("Accept", "image/jpeg,image/png,image/webp,*/*;q=0.8")
+        .header("User-Agent", ARTWORK_USER_AGENT)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let vec = bytes.to_vec();
+    let mime = detect_image_mime(&vec)?;
+    Some((vec, mime))
+}
+
+/// Smaller-size variant of a Google CDN artwork URL, used when the
+/// primary size is rejected (403/404). Aspect ratio and trailing
+/// flags are preserved.
+fn artwork_fallback_url(url: &str) -> Option<String> {
+    let (prefix, suffix) = url.rsplit_once('=')?;
+    if let Some(rest) = suffix.strip_prefix('w') {
+        let w_digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let after_w = rest.strip_prefix(&w_digits)?;
+        let after_h = after_w.strip_prefix("-h")?;
+        let h_digits: String = after_h.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let w: u32 = w_digits.parse().ok()?;
+        let h: u32 = h_digits.parse().ok()?;
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let tail = &after_h[h_digits.len()..];
+        let scale = 226.0 / (w.max(h) as f32);
+        let new_w = ((w as f32 * scale).round() as u32).max(1);
+        let new_h = ((h as f32 * scale).round() as u32).max(1);
+        return Some(format!("{prefix}=w{new_w}-h{new_h}{tail}"));
+    }
+    if let Some(rest) = suffix.strip_prefix('s') {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return None;
+        }
+        return Some(format!("{prefix}=s226{}", &rest[digits.len()..]));
+    }
+    None
+}
+
+fn artwork_response(bytes: Vec<u8>, mime: &str) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, mime)
+        .header(CONTENT_LENGTH, bytes.len())
+        .header("Cache-Control", "public, max-age=86400")
+        .body(Full::new(Bytes::from(bytes)))
+        .unwrap_or_else(|_| {
+            simple_response(StatusCode::INTERNAL_SERVER_ERROR, "invalid artwork headers")
+        })
 }
 
 async fn handle_artwork_request(
@@ -412,102 +515,54 @@ async fn handle_artwork_request(
     if let Some(cache) = &state.artwork
         && let Some(bytes) = cache.get(&normalized, 0)
     {
-        let mime = detect_image_mime(&bytes);
-        return Response::builder()
-            .status(StatusCode::OK)
-            .header(CONTENT_TYPE, mime)
-            .header(CONTENT_LENGTH, bytes.len())
-            .header("Cache-Control", "public, max-age=86400")
-            .body(Full::new(Bytes::from(bytes)))
-            .unwrap_or_else(|_| {
-                simple_response(StatusCode::INTERNAL_SERVER_ERROR, "invalid artwork headers")
-            });
+        let mime = detect_image_mime(&bytes).unwrap_or("image/jpeg");
+        return artwork_response(bytes, mime);
     }
 
-    let mut last_status = StatusCode::BAD_GATEWAY;
+    // Single-flight: rows for the same track (shelves, queue, history)
+    // request identical art simultaneously; serialise per URL so only
+    // the first request goes upstream and the rest hit its cache entry.
+    let url_lock = {
+        let mut inflight = state.artwork_inflight.lock().await;
+        inflight
+            .entry(normalized.clone())
+            .or_insert_with(|| Arc::new(TokioMutex::new(())))
+            .clone()
+    };
+    let _flight_guard = url_lock.lock().await;
+    if let Some(cache) = &state.artwork
+        && let Some(bytes) = cache.get(&normalized, 0)
+    {
+        let mime = detect_image_mime(&bytes).unwrap_or("image/jpeg");
+        return artwork_response(bytes, mime);
+    }
+
     for attempt in 0..3u32 {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(120 * u64::from(attempt))).await;
         }
-        let resp = state
-            .http
-            .get(normalized.as_str())
-            .header("Accept", "image/jpeg,image/png,image/webp,*/*;q=0.8")
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
-            )
-            .send()
-            .await;
-
-        match resp {
-            Ok(r) if r.status().is_success() => {
-                if let Ok(bytes) = r.bytes().await
-                    && !bytes.is_empty()
-                {
-                    let vec = bytes.to_vec();
-                    let mime = detect_image_mime(&vec);
-                    if let Some(cache) = &state.artwork
-                        && let Err(err) = cache.put(&normalized, 0, vec.clone())
-                    {
-                        log::debug!("non-fatal error: {err}");
-                    }
-                    return Response::builder()
-                        .status(StatusCode::OK)
-                        .header(CONTENT_TYPE, mime)
-                        .header(CONTENT_LENGTH, vec.len())
-                        .header("Cache-Control", "public, max-age=86400")
-                        .body(Full::new(Bytes::from(vec)))
-                        .unwrap_or_else(|_| {
-                            simple_response(
-                                StatusCode::INTERNAL_SERVER_ERROR,
-                                "invalid artwork headers",
-                            )
-                        });
-                }
+        if let Some((vec, mime)) = fetch_artwork_bytes(&state.http, &normalized).await {
+            if let Some(cache) = &state.artwork
+                && let Err(err) = cache.put(&normalized, 0, vec.clone())
+            {
+                log::debug!("non-fatal error: {err}");
             }
-            Ok(r) => {
-                last_status =
-                    StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-                if r.status().is_client_error() && r.status().as_u16() != 429 {
-                    if let Some(fallback) = normalized.strip_suffix("=w544-h544-l90-rj") {
-                        let smaller = format!("{fallback}=w226-h226-l90-rj");
-                        if let Ok(fr) = state.http.get(&smaller).send().await
-                            && fr.status().is_success()
-                            && let Ok(bytes) = fr.bytes().await
-                            && !bytes.is_empty()
-                        {
-                            let vec = bytes.to_vec();
-                            let mime = detect_image_mime(&vec);
-                            if let Some(cache) = &state.artwork
-                                && let Err(err) = cache.put(&normalized, 0, vec.clone())
-                            {
-                                log::debug!("non-fatal error: {err}");
-                            }
-                            return Response::builder()
-                                .status(StatusCode::OK)
-                                .header(CONTENT_TYPE, mime)
-                                .header(CONTENT_LENGTH, vec.len())
-                                .header("Cache-Control", "public, max-age=86400")
-                                .body(Full::new(Bytes::from(vec)))
-                                .unwrap_or_else(|_| {
-                                    simple_response(
-                                        StatusCode::INTERNAL_SERVER_ERROR,
-                                        "invalid artwork headers",
-                                    )
-                                });
-                        }
-                    }
-                    break;
-                }
+            return artwork_response(vec, mime);
+        }
+        if attempt == 0
+            && let Some(smaller) = artwork_fallback_url(&normalized)
+            && let Some((vec, mime)) = fetch_artwork_bytes(&state.http, &smaller).await
+        {
+            if let Some(cache) = &state.artwork
+                && let Err(err) = cache.put(&normalized, 0, vec.clone())
+            {
+                log::debug!("non-fatal error: {err}");
             }
-            Err(_) => {
-                last_status = StatusCode::BAD_GATEWAY;
-            }
+            return artwork_response(vec, mime);
         }
     }
 
-    simple_response(last_status, "artwork fetch failed")
+    simple_response(StatusCode::BAD_GATEWAY, "artwork fetch failed")
 }
 
 async fn handle_request(
@@ -728,6 +783,23 @@ async fn handle_request(
         .iter()
         .map(|w| w.last_chunk - w.first_chunk + 1)
         .sum();
+
+    // A stream known only from cache metadata (no registered/current stream)
+    // cannot fill gaps from the network. Refuse before committing headers
+    // rather than advertise a full length and abort when a chunk is missing.
+    if stream_info.is_none()
+        && known_cached_len.is_some()
+        && windows.iter().any(|w| {
+            !state
+                .chunks
+                .has_chunk_range(video_id, itag, w.first_chunk, w.last_chunk)
+        })
+    {
+        return Ok(simple_proxy_response(
+            StatusCode::BAD_GATEWAY,
+            "cached stream is incomplete",
+        ));
+    }
 
     if let Some(g) = request_gen
         && g < state.active_generation.load(Ordering::SeqCst)
@@ -1021,18 +1093,47 @@ async fn fetch_window_with_403_recovery(
             ))));
         }
 
-        let detected_total = resp
+        let status = resp.status();
+        let content_range = resp
             .headers()
             .get(CONTENT_RANGE)
             .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let mut detected_total = content_range
+            .as_deref()
             .and_then(|s| s.rsplit_once('/'))
             .and_then(|(_, tot)| tot.parse::<u64>().ok())
             .unwrap_or(effective_total);
 
-        let body = resp
+        let mut body = resp
             .bytes()
             .await
             .map_err(|e| CoreError::Offline(format!("window body read failed: {e}")))?;
+
+        if body.is_empty() {
+            return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                "upstream returned an empty window {first_chunk}..={last_chunk}"
+            ))));
+        }
+        if status == reqwest::StatusCode::OK {
+            // Upstream ignored Range and sent the whole entity. Slice out the
+            // window we asked for instead of caching offset-0 bytes as a later
+            // chunk.
+            let full_len = body.len() as u64;
+            if range_start >= full_len {
+                return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                    "upstream window {first_chunk}..={last_chunk} starts past the {full_len}-byte entity"
+                ))));
+            }
+            body = body.slice(range_start as usize..);
+            detected_total = full_len;
+        } else if let Some(start) = content_range.as_deref().and_then(parse_content_range_start)
+            && start != range_start
+        {
+            return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                "upstream window Content-Range starts at {start}, expected {range_start}"
+            ))));
+        }
 
         let final_total = if detected_total > 0 {
             detected_total
@@ -1177,19 +1278,57 @@ async fn fetch_chunk_with_403_recovery(
                     ))));
                 }
 
-                let detected_total = resp
+                let status = resp.status();
+                let content_range = resp
                     .headers()
                     .get(CONTENT_RANGE)
                     .and_then(|v| v.to_str().ok())
+                    .map(str::to_owned);
+                let mut detected_total = content_range
+                    .as_deref()
                     .and_then(|s| s.rsplit_once('/'))
                     .and_then(|(_, tot)| tot.parse::<u64>().ok())
                     .unwrap_or(info.content_length);
 
-                let bytes = resp
+                let mut bytes = resp
                     .bytes()
                     .await
                     .map_err(|e| CoreError::Offline(format!("body read failed: {e}")))?
                     .to_vec();
+
+                if status == reqwest::StatusCode::OK {
+                    // Upstream ignored Range and sent the whole entity. Slice
+                    // out the requested window; never cache offset-0 bytes as
+                    // a later chunk.
+                    let full_len = bytes.len() as u64;
+                    if range_start >= full_len {
+                        return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                            "upstream chunk {chunk_index} starts past the {full_len}-byte entity"
+                        ))));
+                    }
+                    let slice_end = (range_end + 1).min(full_len) as usize;
+                    bytes = bytes[range_start as usize..slice_end].to_vec();
+                    detected_total = full_len;
+                } else if let Some(start) =
+                    content_range.as_deref().and_then(parse_content_range_start)
+                    && start != range_start
+                {
+                    return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                        "upstream Content-Range starts at {start}, expected {range_start}"
+                    ))));
+                }
+
+                let expected_len = if detected_total > range_start {
+                    CHUNK_SIZE.min(detected_total - range_start) as usize
+                } else {
+                    (range_end - range_start + 1) as usize
+                };
+                if bytes.is_empty() || bytes.len() != expected_len {
+                    return Err(CoreError::Playback(PlaybackError::StreamExpired(format!(
+                        "upstream chunk {chunk_index} returned {} bytes, expected {expected_len}",
+                        bytes.len()
+                    ))));
+                }
 
                 let final_total = if detected_total > 0 {
                     detected_total
@@ -1289,6 +1428,50 @@ async fn try_serve_offline_file(
         },
         None => (0, file_len.saturating_sub(1), false),
     };
+
+    // A same-size corruption must not reach the decoder: verify the vault
+    // file against the hash recorded when the download completed. Only do it
+    // for the first window (requests from byte 0): hashing the whole file on
+    // every chunk range would make offline playback O(file) per request.
+    if req_start == 0
+        && !is_head
+        && let Some(expected_sha) = rec.sha256_hex.as_deref()
+    {
+        use sha2::{Digest, Sha256};
+        let mut hasher = Sha256::new();
+        let mut verify_buf = vec![0u8; CHUNK_SIZE as usize];
+        let mut verified = 0u64;
+        let mut read_failed = false;
+        loop {
+            match file.read(&mut verify_buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    hasher.update(&verify_buf[..n]);
+                    verified += n as u64;
+                }
+                Err(_) => {
+                    read_failed = true;
+                    break;
+                }
+            }
+        }
+        let actual_sha = hex::encode(hasher.finalize());
+        if read_failed || verified != file_len || actual_sha != expected_sha {
+            log::warn!("offline file failed integrity check for {video_id}; self-healing");
+            if let Err(err) = offline.mark_download_failed(
+                video_id,
+                DownloadStatus::Failed,
+                Some("offline file failed integrity check"),
+                unix_secs(),
+            ) {
+                log::debug!("non-fatal error: {err}");
+            }
+            return None;
+        }
+        if file.seek(std::io::SeekFrom::Start(0)).await.is_err() {
+            return None;
+        }
+    }
 
     let total_to_read = req_end - req_start + 1;
 

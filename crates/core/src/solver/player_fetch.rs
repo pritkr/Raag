@@ -42,6 +42,9 @@ impl PlayerScriptFetcher {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
             .gzip(true)
+            // `iframe_api` only returns the player loader (with the `/s/player/…/base.js`
+            // path) to requests that look like a desktop browser.
+            .user_agent(crate::innertube::auth::DESKTOP_CHROME_UA)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {

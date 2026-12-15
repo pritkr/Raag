@@ -8,13 +8,26 @@ use resonance_core::palette::{
     AmbientPalette, cache_extracted_palette, has_extracted_palette, palette_for_track_with_artwork,
 };
 
-use crate::live_engine::{self, EngineCommand};
+use crate::live_engine::{self, EngineCommand, VideoPlayerCmd};
 
 use super::playback_slice::{AudioDriverSnapshot, ShortcutAction, map_shortcut_key};
 use super::{
     is_fixture_mode, library_signal, persist_settings_now, playback_signal, proxy_stream_url,
-    toggle_like_current, ui_signal,
+    toggle_like_current, ui_signal, video_signal,
 };
+
+/// Pauses an active native video surface before music starts so the two
+/// playback engines never output audio over each other.
+fn pause_active_video_for_music() {
+    let mut was_playing = false;
+    video_signal().update(|v| {
+        was_playing = v.player.is_playing;
+        v.player.is_playing = false;
+    });
+    if was_playing && !is_fixture_mode() {
+        live_engine::dispatch(EngineCommand::VideoPlayer(VideoPlayerCmd::Pause));
+    }
+}
 
 fn last_active_palette() -> &'static RwLock<AmbientPalette> {
     static LAST: OnceLock<RwLock<AmbientPalette>> = OnceLock::new();
@@ -150,6 +163,7 @@ pub fn set_related_tracks(video_id: String, tracks: Vec<Track>) {
 }
 
 pub fn play_track(track: Track) {
+    pause_active_video_for_music();
     let live = !is_fixture_mode();
     let track_for_live = track.clone();
     let url = proxy_stream_url(&track.id);
@@ -174,6 +188,7 @@ pub fn play_queue(tracks: Vec<Track>, start_index: usize) {
     if tracks.is_empty() {
         return;
     }
+    pause_active_video_for_music();
     let live = !is_fixture_mode();
     let clamped = start_index.min(tracks.len().saturating_sub(1));
     let tracks_for_live = tracks.clone();
@@ -206,6 +221,7 @@ pub fn play_all_shuffled(tracks: Vec<Track>) {
     if tracks.is_empty() {
         return;
     }
+    pause_active_video_for_music();
     let live = !is_fixture_mode();
     let tracks_for_live = tracks.clone();
     let mut started = None;
@@ -252,10 +268,15 @@ pub fn play_last(track: Track) {
 
 pub fn toggle_play_pause() {
     let mut has_track = false;
+    let mut was_playing = false;
     playback_signal().update(|p| {
         has_track = p.player.current_track.is_some();
+        was_playing = p.player.state.is_playing();
         p.toggle_play_pause();
     });
+    if has_track && !was_playing {
+        pause_active_video_for_music();
+    }
     if !is_fixture_mode() && has_track {
         live_engine::dispatch(EngineCommand::TogglePlayPause);
     }
@@ -276,9 +297,14 @@ pub fn seek_ms(target_ms: u64) {
 
 pub fn next_track() {
     let live = !is_fixture_mode();
+    let mut activated = false;
     playback_signal().update(|p| {
-        let _ = p.next_track(live, proxy_stream_url);
+        activated = p.next_track(live, proxy_stream_url).is_some();
     });
+    // A track change starts music, so a playing video must yield the audio device first.
+    if live || activated {
+        pause_active_video_for_music();
+    }
     if live {
         live_engine::dispatch(EngineCommand::NextTrack);
     }
@@ -293,6 +319,10 @@ pub fn previous_track() {
         moved = p.previous_track(live, proxy_stream_url);
         sought_to_start = moved.is_none() && was_past_threshold && p.player.current_track.is_some();
     });
+    // Restarting an earlier track starts music again; a seek back keeps it paused.
+    if moved.is_some() {
+        pause_active_video_for_music();
+    }
     if live {
         if moved.is_some() {
             live_engine::dispatch(EngineCommand::PreviousTrack);
@@ -308,6 +338,9 @@ pub fn jump_queue(index: usize) {
     playback_signal().update(|p| {
         jumped = p.jump_queue(index, live, proxy_stream_url);
     });
+    if jumped.is_some() {
+        pause_active_video_for_music();
+    }
     if live && jumped.is_some() {
         live_engine::dispatch(EngineCommand::JumpQueue(index));
     }

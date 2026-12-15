@@ -653,6 +653,58 @@ impl NshAudioBackend {
     }
 }
 
+/// Track id from a loopback `/stream/<id>?…` URL.
+#[cfg(target_os = "android")]
+fn proxy_track_key(proxy_url: &str) -> String {
+    proxy_url
+        .split("/stream/")
+        .nth(1)
+        .and_then(|rest| rest.split(['?', '&']).next())
+        .filter(|segment| !segment.is_empty())
+        .unwrap_or("android-audio")
+        .to_owned()
+}
+
+/// Container extension for a proxied `itag`, so `MediaPlayer` sniffs the file.
+#[cfg(target_os = "android")]
+fn proxy_track_extension(proxy_url: &str) -> String {
+    let itag = proxy_url
+        .split("itag=")
+        .nth(1)
+        .and_then(|rest| rest.split(['&', '#']).next())
+        .unwrap_or_default();
+    match itag {
+        "249" | "250" | "251" => "webm",
+        _ => "m4a",
+    }
+    .to_owned()
+}
+
+/// Android's NSH audio element opens URLs with
+/// `MediaPlayer.setDataSource(Context, Uri)`, which only accepts `content:` and
+/// `file:` — every http(s) source fails with `No content provider`. Stage the
+/// proxied track on disk and play the file instead; the rest of the backend
+/// (transport, telemetry, DSP) is unchanged.
+#[cfg(target_os = "android")]
+async fn stage_android_audio(proxy_url: &str) -> Option<String> {
+    use resonance_core::media_stage::{MAX_AUDIO_BYTES, stage_media};
+
+    let paths = resonance_core::storage::resolve_app_paths().ok()?;
+    let dir = paths.cache_dir.join("nsh_audio");
+    let key = proxy_track_key(proxy_url);
+    let extension = proxy_track_extension(proxy_url);
+    match stage_media(&dir, &key, proxy_url, &extension, MAX_AUDIO_BYTES, None).await {
+        Ok(path) => {
+            log::info!("staged Android audio {key} at {}", path.display());
+            Some(format!("file://{}", path.display()))
+        }
+        Err(err) => {
+            log::warn!("Android audio staging failed for {key}: {err}");
+            None
+        }
+    }
+}
+
 impl Default for NshAudioBackend {
     fn default() -> Self {
         Self::new()
@@ -666,14 +718,21 @@ impl AudioBackend for NshAudioBackend {
     }
 
     async fn load_and_play(&self, proxy_url: &str, meta: NowPlayingMetadata) -> CoreResult<()> {
-        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = Some(proxy_url.to_owned());
+        #[cfg(target_os = "android")]
+        let play_url = match stage_android_audio(proxy_url).await {
+            Some(file_url) => file_url,
+            None => proxy_url.to_owned(),
+        };
+        #[cfg(not(target_os = "android"))]
+        let play_url = proxy_url.to_owned();
+        *self.active_url.lock().unwrap_or_else(|e| e.into_inner()) = Some(play_url.clone());
         *self.last_meta.lock().unwrap_or_else(|e| e.into_inner()) = Some(meta.clone());
         self.position_ms.store(0, Ordering::SeqCst);
         self.playing.store(true, Ordering::SeqCst);
         self.media_controls.sync_metadata(&meta);
         self.media_controls.sync_playback(true, 0, true);
         self.emit_control(NshAudioControl::LoadAndPlay {
-            proxy_url: proxy_url.to_owned(),
+            proxy_url: play_url,
             meta,
         });
         log::info!(
@@ -754,10 +813,13 @@ impl AudioBackend for NshAudioBackend {
     }
 
     async fn set_volume(&self, volume: f32) -> CoreResult<()> {
-        let clamped = volume.clamp(0.0, 1.0);
+        // `nsh/audio` owns its own decoder, so it can only deliver the native
+        // player half of the volume; the DSP boost half is reported by
+        // `AudioDspCapability` as unavailable on this path.
+        let (player_gain, _boost) = resonance_contract::split_volume(volume);
         self.volume_bits
-            .store(clamped.to_bits() as u64, Ordering::SeqCst);
-        self.emit_control(NshAudioControl::SetVolume(clamped));
+            .store(player_gain.to_bits() as u64, Ordering::SeqCst);
+        self.emit_control(NshAudioControl::SetVolume(player_gain));
         Ok(())
     }
 

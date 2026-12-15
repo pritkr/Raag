@@ -40,7 +40,7 @@ fn channel_monogram(name: &str) -> String {
 
 /// Circular channel avatar with remote artwork or deterministic editorial gradient monogram.
 pub fn channel_avatar(name: String, avatar_url: Option<String>, size_px: f32) -> impl IntoElement {
-    let resolved = store::resolve_artwork_url(avatar_url);
+    let resolved = store::resolve_artwork_url_for_size(avatar_url, size_px);
     let seed = name.clone();
     let mono = channel_monogram(&name);
 
@@ -55,18 +55,31 @@ pub fn channel_avatar(name: String, avatar_url: Option<String>, size_px: f32) ->
         .border_color(glass_hairline)
         .items_center()
         .justify_center()
-        .child(if let Some(url) = resolved {
-            image(ImageSrc::from(url))
-                .size(px(size_px))
-                .object_fit(ResizeMode::Cover)
-                .rounded_full()
-                .into_element()
-        } else {
-            text(mono)
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(color_on_cover)
-                .into_element()
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .items_center()
+                .justify_center()
+                .pointer_events(PointerEvents::None)
+                .child(
+                    text(mono)
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(color_on_cover),
+                ),
+        )
+        .when_some(resolved, move |v, url| {
+            v.child(
+                image(ImageSrc::from(url))
+                    .size(px(size_px))
+                    .object_fit(ResizeMode::Cover)
+                    .rounded_full()
+                    .fade_duration(crate::ui::tokens::motion::transition_ms(
+                        160.0,
+                        store::reduced_motion(),
+                    )),
+            )
         })
 }
 
@@ -76,7 +89,8 @@ pub fn video_thumbnail_frame(
     height_px: f32,
     rounded_radius: f32,
 ) -> impl IntoElement {
-    let resolved = store::resolve_artwork_url(video.thumbnail_url.clone());
+    let resolved =
+        store::resolve_artwork_url_for_size(video.thumbnail_url.clone(), height_px * (16.0 / 9.0));
     let seed_from = video.id.clone();
     let seed_to = video.id.clone();
     let duration_label = video.duration_label();
@@ -99,16 +113,10 @@ pub fn video_thumbnail_frame(
         .border_color(glass_hairline)
         .items_center()
         .justify_center()
-        .child(if let Some(url) = resolved {
-            image(ImageSrc::from(url))
-                .w_full()
-                .h_full()
-                .object_fit(ResizeMode::Cover)
-                .into_element()
-        } else {
+        .child(
             view()
-                .w_full()
-                .h_full()
+                .absolute()
+                .inset_0()
                 .items_center()
                 .justify_center()
                 .gap_1p5()
@@ -134,8 +142,19 @@ pub fn video_thumbnail_frame(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color_on_cover)
                     .opacity(0.68),
-                )
-                .into_element()
+                ),
+        )
+        .when_some(resolved, move |v, url| {
+            v.child(
+                image(ImageSrc::from(url))
+                    .w_full()
+                    .h_full()
+                    .object_fit(ResizeMode::Cover)
+                    .fade_duration(crate::ui::tokens::motion::transition_ms(
+                        160.0,
+                        store::reduced_motion(),
+                    )),
+            )
         })
         // Bottom-right duration / LIVE badge over measured dark scrim
         .child(
@@ -330,7 +349,20 @@ pub fn video_player_stage(detail: VideoDetail) -> impl IntoElement {
         }
     };
 
-    let thumb_url = store::resolve_artwork_url(detail.summary.thumbnail_url.clone());
+    let thumb_url =
+        store::resolve_artwork_url_for_size(detail.summary.thumbnail_url.clone(), 400.0);
+    let poster_url = thumb_url.clone().unwrap_or_default();
+    let detail_for_source = detail.clone();
+    // The detail request is asynchronous: the Watch screen first renders a
+    // placeholder with no stream URLs. Mounting the native <video> element
+    // with an empty source makes MediaPlayer/AVPlayer fail with ENOENT and the
+    // error handler replaces the whole stage. Gate the element on a real URL
+    // so it mounts only once the detail (and its HLS manifest) has arrived.
+    let has_native_source = detail
+        .native_video_url(&store::video_player_snapshot().active_quality)
+        .is_some();
+    let video_surface = element_ref();
+    store::register_native_video_surface(video_surface);
     let seed_from = detail.summary.id.clone();
     let seed_to = detail.summary.id.clone();
     let title_for_stage = detail.summary.title.clone();
@@ -381,11 +413,63 @@ pub fn video_player_stage(detail: VideoDetail) -> impl IntoElement {
                         .w_full()
                         .h_full()
                         .object_fit(ResizeMode::Cover)
+                        .fade_duration(crate::ui::tokens::motion::transition_ms(
+                            160.0,
+                            store::reduced_motion(),
+                        ))
                         .into_element()
                 } else {
                     view().flex_1().into_element()
                 }),
         )
+        // Native NSH <video> surface (AVPlayerLayer / MediaPlayer / GStreamer).
+        // The logical backend mirrors transport state; this element is the player.
+        .child(if has_native_source {
+            video(move || {
+                let quality = store::video_player_snapshot().active_quality;
+                detail_for_source
+                    .native_video_url(&quality)
+                    .unwrap_or_default()
+            })
+            .poster(poster_url)
+            .paused(move || !store::video_player_snapshot().is_playing)
+            .muted(move || store::video_player_snapshot().muted)
+            .volume(move || {
+                let p = store::video_player_snapshot();
+                if p.muted { 0.0 } else { p.volume }
+            })
+            .rate(move || store::video_player_snapshot().effective_rate())
+            .controls(false)
+            .progress_interval(250.0)
+            .on_load(move |info: &nsh_core::element::VideoInfo| {
+                store::video_native_loaded(info.duration);
+                let target_ms = store::video_player_snapshot().position_ms;
+                if target_ms > 1_500 {
+                    video_surface.seek(target_ms as f64 / 1000.0);
+                }
+            })
+            .on_progress(move |p: &nsh_core::element::VideoProgress| {
+                store::video_native_progress(p.current_time, p.duration);
+            })
+            .on_buffer(|buffering: &bool| store::video_native_buffer(*buffering))
+            .on_end(|| store::video_native_ended())
+            .on_error(|message: &str| store::video_native_error(message))
+            .absolute()
+            .inset_0()
+            .w_full()
+            .h_full()
+            .opacity(move || {
+                if store::video_player_snapshot().audio_only {
+                    0.0_f32
+                } else {
+                    1.0_f32
+                }
+            })
+            .element_ref(&video_surface)
+            .into_element()
+        } else {
+            view().absolute().inset_0().into_element()
+        })
         // Center cinema vignette & tap/hold surface
         .child(
             button()
@@ -1286,17 +1370,19 @@ pub fn video_player_stage(detail: VideoDetail) -> impl IntoElement {
                     .child(
                         view()
                             .flex_row()
+                            .flex_wrap()
                             .items_center()
                             .justify_between()
                             .gap_2()
-                            // Left transport cluster
+                            // Left transport cluster. It is not flex_1 so that at
+                            // phone widths the utility cluster can wrap to its
+                            // own row instead of overlapping (and covering) the
+                            // transport buttons.
                             .child(
                                 view()
                                     .flex_row()
                                     .items_center()
                                     .gap_1()
-                                    .flex_1()
-                                    .min_w(px(0.0))
                                     .child(
                                         button()
                                             .test_id("video-play-pause-btn")
@@ -1562,12 +1648,24 @@ pub fn video_player_stage(detail: VideoDetail) -> impl IntoElement {
                                                 .text_color(color_on_cover),
                                             ),
                                     )
-                                    .child(when(is_desktop_layout, || {
+                                    .child(
                                         button()
                                             .test_id("video-pip-btn")
                                             .accessibility_label("Picture-in-Picture (i)")
-                                            .w(px(32.0))
-                                            .h(px(32.0))
+                                            .min_w(move || {
+                                                px(if is_desktop_layout() {
+                                                    32.0
+                                                } else {
+                                                    MOBILE_MIN_TOUCH_TARGET
+                                                })
+                                            })
+                                            .min_h(move || {
+                                                px(if is_desktop_layout() {
+                                                    32.0
+                                                } else {
+                                                    MOBILE_MIN_TOUCH_TARGET
+                                                })
+                                            })
                                             .items_center()
                                             .justify_center()
                                             .rounded(radius_inset)
@@ -1579,8 +1677,8 @@ pub fn video_player_stage(detail: VideoDetail) -> impl IntoElement {
                                                 } else {
                                                     color_on_cover()
                                                 }
-                                            }))
-                                    }))
+                                            })),
+                                    )
                                     .child(
                                         button()
                                             .test_id("video-fullscreen-btn")

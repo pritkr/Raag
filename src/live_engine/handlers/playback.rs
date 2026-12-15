@@ -134,6 +134,11 @@ pub(in crate::live_engine) async fn run_playback_actor(
                     surface_error(&tx, "Clear queue failed", &e);
                 }
             }
+            EngineCommand::Pause => {
+                if let Err(e) = controller.pause().await {
+                    surface_error(&tx, "Pause failed", &e);
+                }
+            }
             EngineCommand::TogglePlayPause => {
                 if let CastSessionState::Connected { playing, .. } = cast.state().await {
                     let res = if playing {
@@ -171,7 +176,8 @@ pub(in crate::live_engine) async fn run_playback_actor(
                 }
             }
             EngineCommand::SetVolume(volume) => {
-                if let Err(e) = controller.set_volume(volume.clamp(0.0, 1.0)).await {
+                let level = volume.clamp(0.0, resonance_contract::MAX_VOLUME);
+                if let Err(e) = controller.set_volume(level).await {
                     log::warn!("set_volume failed: {e}");
                 }
             }
@@ -209,11 +215,18 @@ pub(in crate::live_engine) async fn run_playback_actor(
                 }
                 #[cfg(target_os = "android")]
                 {
-                    if let Err(e) = android_bridge
-                        .set_playback_speed(clamped, preserve_pitch)
-                        .await
-                    {
-                        surface_error(&tx, "Playback speed update failed", &e);
+                    if crate::platform::android::android_jni_host_available() {
+                        if let Err(e) = android_bridge
+                            .set_playback_speed(clamped, preserve_pitch)
+                            .await
+                        {
+                            surface_error(&tx, "Playback speed update failed", &e);
+                        }
+                    } else {
+                        let _ = preserve_pitch;
+                        crate::platform::nsh_audio::nsh_audio_bus().send_control(
+                            crate::platform::nsh_audio::NshAudioControl::SetPlaybackSpeed(clamped),
+                        );
                     }
                 }
             }

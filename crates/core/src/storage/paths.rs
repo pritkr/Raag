@@ -18,6 +18,16 @@ pub fn set_android_app_paths(files_dir: PathBuf, cache_dir: PathBuf) {
         data_dir: files_dir,
         cache_dir,
     };
+    adopt_android_app_paths(paths);
+}
+
+/// Registers already-resolved paths.
+///
+/// A packaged NSH app is started by NSH's own activity, which never runs the
+/// JNI `nativeInitPaths` call; the engine adopts `${dataDir}`/`${cacheDir}`
+/// itself and registers them here so every later `resolve_app_paths` (audio
+/// staging, downloads, diagnostics) lands under the same roots.
+pub fn adopt_android_app_paths(paths: AppPaths) {
     if ANDROID_APP_PATHS.set(paths).is_err() {
         log::debug!("Android app paths already initialized");
     }

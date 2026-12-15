@@ -24,7 +24,7 @@ use crate::ui::controls::{
     speed_badge_label, status_card, svg_icon_button, ui_palette_fade_ms, ui_press_ms,
     ui_press_scale, volume_slider,
 };
-use crate::ui::icons::{IconKind, icon, reactive_icon};
+use crate::ui::icons::{IconKind, icon, reactive_icon, volume_icon_kind};
 use crate::ui::text_format::quote_term;
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, ambient_accent_color, artwork_outline, color_control,
@@ -124,7 +124,6 @@ fn top_header_bar(desktop: bool) -> impl IntoElement {
         .justify_between()
         .gap_3()
         .px_3()
-        .when(cfg!(target_os = "macos"), |v| v.pl(px(76.0)))
         .py_2()
         .rounded(radius_card)
         .backdrop_blur(px(motion::GLASS_BLUR_SIDEBAR))
@@ -332,18 +331,42 @@ fn focal_artwork(size_px: f32) -> impl IntoElement {
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
+                .child(when(has_art_url, || {
+                    view()
+                        .absolute()
+                        .inset_0()
+                        .items_center()
+                        .justify_center()
+                        .pointer_events(PointerEvents::None)
+                        .accessibility_elements_hidden(true)
+                        .child(
+                            text(move || {
+                                SharedString::from(
+                                    store::player_snapshot()
+                                        .current_track
+                                        .map(|t| t.fallback_monogram())
+                                        .unwrap_or_else(|| "♪".into()),
+                                )
+                            })
+                            .text_4xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(color_on_cover),
+                        )
+                }))
                 .child(
                     when(has_art_url, move || {
                         image(move || {
                             let raw = store::player_snapshot()
                                 .current_track
                                 .and_then(|t| t.artwork_url);
-                            let url = store::resolve_artwork_url(raw).unwrap_or_default();
+                            let url = store::resolve_artwork_url_for_size(raw, size_px)
+                                .unwrap_or_default();
                             ImageSrc::from(url)
                         })
                         .size(px(size_px))
                         .object_fit(ResizeMode::Cover)
                         .rounded(radius_card)
+                        .fade_duration(motion::transition_ms(160.0, store::reduced_motion()))
                     })
                     .otherwise(|| {
                         text(move || {
@@ -987,15 +1010,15 @@ fn volume_strip(desktop: bool) -> impl IntoElement {
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                         .on_press(store::toggle_mute)
                         .child(reactive_icon(
+                            move || volume_icon_kind(store::player_snapshot().volume),
+                            16.0,
                             move || {
-                                if is_muted() {
-                                    IconKind::VolumeMute
+                                if store::player_snapshot().volume > 1.0 {
+                                    color_player_accent()
                                 } else {
-                                    IconKind::VolumeHigh
+                                    theme().foreground
                                 }
                             },
-                            16.0,
-                            move || theme().foreground,
                         )),
                 )
                 .when(desktop, |v| {
@@ -1013,7 +1036,13 @@ fn volume_strip(desktop: bool) -> impl IntoElement {
                     .text_xs()
                     .tabular_nums()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || theme().foreground),
+                    .text_color(move || {
+                        if store::player_snapshot().volume > 1.0 {
+                            color_player_accent()
+                        } else {
+                            theme().foreground
+                        }
+                    }),
                 )
                 .child(
                     view()

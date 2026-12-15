@@ -16,6 +16,36 @@ use resonance_core::video::fixture::{
     fixture_trending_videos, fixture_video_detail, pending_video_detail,
 };
 
+use std::cell::{Cell, RefCell};
+
+// The `<video>` element currently mounted by `video_player_stage`.
+//
+// Store seeks are shared by the progress slider, keyboard skips, chapters,
+// SponsorBlock and resume, so routing them through one handle keeps the
+// native element in sync with the FSM without adding a second player.
+thread_local! {
+    static NATIVE_VIDEO_SURFACE: RefCell<Option<nsh_core::element::ElementRef>> =
+        const { RefCell::new(None) };
+    static LAST_NATIVE_PROGRESS_SAVE_SECS: Cell<u64> = const { Cell::new(0) };
+    // Press-down timestamp for tap-vs-hold detection. Kept off the reactive
+    // video signal on purpose: writing that on pointer-down re-renders the
+    // surface between down and up, and the release (the actual tap) is lost.
+    static HOLD_2X_PRESS_START_MS: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Registers the native video element rendered by the watch screen.
+pub fn register_native_video_surface(node: nsh_core::element::ElementRef) {
+    NATIVE_VIDEO_SURFACE.with(|slot| *slot.borrow_mut() = Some(node));
+}
+
+fn seek_native_video_surface(position_ms: u64) {
+    NATIVE_VIDEO_SURFACE.with(|slot| {
+        if let Some(node) = *slot.borrow() {
+            node.seek(position_ms as f64 / 1000.0);
+        }
+    });
+}
+
 use super::ui_slice::{AppTab, VideoTab};
 use super::video_slice::{VideoLibrarySubTab, VideoSlice, WatchSidebarTab};
 use super::{
@@ -43,6 +73,12 @@ pub fn video_player_snapshot() -> VideoPlayerFsm {
 
 pub fn active_video_detail() -> Option<VideoDetail> {
     video_signal().with(|v| v.active_video.clone())
+}
+
+/// True once a video watch session was actually opened (fixture previews do
+/// not count), so transport keys only drive a real video player.
+pub fn video_watch_opened() -> bool {
+    video_signal().with(|v| v.watch_opened)
 }
 
 pub fn active_channel_detail() -> Option<ChannelDetail> {
@@ -391,7 +427,23 @@ pub fn toggle_shorts_comments() {
     video_signal().update(|v| v.shorts_comments_open = !v.shorts_comments_open);
 }
 
+/// Pauses music when a video starts so the two playback engines never overlap.
+fn pause_music_for_video() {
+    let mut was_playing = false;
+    super::playback_signal().update(|p| {
+        let active = p.player.state.is_playing() || p.player.state.is_busy();
+        was_playing = active && p.player.current_track.is_some();
+        if was_playing {
+            p.player.state = resonance_contract::PlayerState::Paused;
+        }
+    });
+    if was_playing && !is_fixture_mode() {
+        live_engine::dispatch(EngineCommand::Pause);
+    }
+}
+
 pub fn open_video(video_id: impl Into<String>) {
+    pause_music_for_video();
     let id = video_id.into();
     let now_ms = current_epoch_ms();
     let saved_secs = video_signal().with(|v| v.resume_secs_for(&id));
@@ -424,6 +476,7 @@ pub fn open_video(video_id: impl Into<String>) {
             let is_liked = v.liked_video_ids.iter().any(|x| x == &id);
             let is_disliked = v.disliked_video_ids.iter().any(|x| x == &id);
             v.active_video = Some(detail);
+            v.watch_opened = true;
             v.loading_watch = false;
             v.video_error = None;
             v.watch_error = None;
@@ -475,6 +528,7 @@ pub fn open_video(video_id: impl Into<String>) {
         v.player.active_caption_lang = auto_caption;
         v.player.set_buffering(true, now_ms);
         v.active_video = Some(placeholder);
+        v.watch_opened = true;
     });
     live_engine::dispatch(EngineCommand::OpenVideo {
         video_id: id,
@@ -819,6 +873,9 @@ pub fn import_subscriptions_json(raw: &str) -> Result<usize, String> {
 // ── 9-Feature Video Player Actions ───────────────────────────────────────────
 
 fn dispatch_player_action(action: PlayerFsmAction) {
+    if let PlayerFsmAction::SeekMs(ms) = &action {
+        seek_native_video_surface(*ms);
+    }
     if is_fixture_mode() {
         return;
     }
@@ -852,11 +909,21 @@ fn dispatch_player_action(action: PlayerFsmAction) {
 }
 
 pub fn video_toggle_play_pause() {
+    // Space on Video home/library with nothing open must not flip a phantom
+    // "video" and pause the music that is actually playing.
+    // Space on Video home/library before any video was opened must not flip a
+    // phantom "video" and pause the music that is actually playing.
+    if !video_signal().with(|v| v.watch_opened) {
+        return;
+    }
     let mut playing = false;
     video_signal().update(|v| {
         v.player.is_playing = !v.player.is_playing;
         playing = v.player.is_playing;
     });
+    if playing {
+        pause_music_for_video();
+    }
     dispatch_player_action(PlayerFsmAction::TogglePlayPause(playing));
 }
 
@@ -876,22 +943,31 @@ pub fn video_toggle_mute() {
 }
 
 pub fn video_hold_2x_start(now_ms: u64) {
-    video_signal().update(|v| v.player.on_hold_press_start(now_ms));
+    HOLD_2X_PRESS_START_MS.with(|c| c.set(Some(now_ms)));
 }
 
 pub fn video_hold_2x_check(now_ms: u64) {
+    let started = HOLD_2X_PRESS_START_MS.with(Cell::get);
     let mut action = PlayerFsmAction::None;
     video_signal().update(|v| {
+        v.player.hold_2x_pressed_at_ms = started;
         action = v.player.check_hold_2x_engage(now_ms);
     });
     dispatch_player_action(action);
 }
 
 pub fn video_hold_2x_end(now_ms: u64, toggle_short_tap: bool) {
+    let started = HOLD_2X_PRESS_START_MS.with(Cell::take);
     let mut action = PlayerFsmAction::None;
     video_signal().update(|v| {
+        v.player.hold_2x_pressed_at_ms = started;
         action = v.player.on_hold_press_end(now_ms, toggle_short_tap);
     });
+    // Tapping the surface to resume is the same user intent as pressing Play;
+    // it must take the audio session away from music like the button does.
+    if matches!(&action, PlayerFsmAction::TogglePlayPause(true)) {
+        pause_music_for_video();
+    }
     dispatch_player_action(action);
 }
 
@@ -981,6 +1057,131 @@ pub fn video_set_buffering(buffering: bool, now_ms: u64) {
     video_signal().update(|v| v.player.set_buffering(buffering, now_ms));
 }
 
+/// Applies `on_load` metadata from the native `<video>` element.
+pub fn video_native_loaded(duration_secs: f32) {
+    log::info!("Native video element loaded ({duration_secs:.1}s)");
+    let duration_ms = (duration_secs.max(0.0) * 1000.0).round() as u64;
+    video_signal().update(|v| {
+        if v.player.video_id.is_none() {
+            return;
+        }
+        if duration_ms > 0 {
+            v.player.duration_ms = duration_ms;
+        }
+        v.player.loading_started_at_ms = None;
+    });
+}
+
+/// Applies `on_progress` from the native `<video>` element (real decoder clock).
+pub fn video_native_progress(position_secs: f32, duration_secs: f32) {
+    let position_ms = (position_secs.max(0.0) * 1000.0).round() as u64;
+    let duration_ms = (duration_secs.max(0.0) * 1000.0).round() as u64;
+    let now_ms = current_epoch_ms();
+    let sponsor_enabled = super::player_snapshot().sponsorblock_enabled;
+    let enabled_categories = sponsorblock_categories();
+    let is_mobile = std::panic::catch_unwind(crate::ui::tokens::is_desktop_layout)
+        .map(|desktop| !desktop)
+        .unwrap_or(false);
+    let mut save_secs = None;
+    let mut sponsor_seek_ms = None;
+    video_signal().update(|v| {
+        if v.player.video_id.is_none() {
+            return;
+        }
+        v.player.tick_ui_timers(now_ms, is_mobile);
+        v.player.position_ms = position_ms;
+        v.player.buffered_ms = v.player.buffered_ms.max(position_ms);
+        if duration_ms > 0 {
+            v.player.duration_ms = duration_ms;
+        }
+        v.player.loading_started_at_ms = None;
+
+        if sponsor_enabled && let Some(detail) = v.active_video.as_ref() {
+            let pos_secs = f64::from(position_secs);
+            if let Some(seg) = detail.sponsor_segments.iter().find(|seg| {
+                enabled_categories
+                    .iter()
+                    .any(|cat| cat == seg.category.api_name())
+                    && seg.contains_secs(pos_secs)
+            }) {
+                let target_ms = (seg.end_secs * 1000.0).round() as u64;
+                v.skipped_sponsor_undo_secs = Some(seg.start_secs.floor() as u64);
+                v.player.skipped_sponsor_label = Some(format!("Skipped {}", seg.category.label()));
+                v.player.position_ms = target_ms.min(v.player.duration_ms);
+                sponsor_seek_ms = Some(v.player.position_ms);
+            }
+        }
+
+        let pos_secs = position_ms / 1000;
+        let due = LAST_NATIVE_PROGRESS_SAVE_SECS.with(|cell| {
+            let last = cell.get();
+            if pos_secs >= last.saturating_add(10) || pos_secs.saturating_add(3) < last {
+                cell.set(pos_secs);
+                true
+            } else {
+                false
+            }
+        });
+        if due && let Some(detail) = v.active_video.as_ref() {
+            save_secs = Some(detail.summary.clone());
+        }
+    });
+    if let Some(summary) = save_secs {
+        let secs = position_ms / 1000;
+        video_signal().update(|v| v.record_local_watch_progress(&summary, secs));
+        if !is_fixture_mode() {
+            live_engine::dispatch(EngineCommand::SaveVideoProgress {
+                video: summary,
+                position_secs: secs,
+            });
+        }
+    }
+    if let Some(ms) = sponsor_seek_ms {
+        dispatch_player_action(PlayerFsmAction::SeekMs(ms));
+    }
+}
+
+/// Mirrors native `<video>` buffering into the spinner state.
+pub fn video_native_buffer(buffering: bool) {
+    video_set_buffering(buffering, current_epoch_ms());
+}
+
+/// The native element reached the end: rewind so Play starts over.
+pub fn video_native_ended() {
+    let mut ended = false;
+    video_signal().update(|v| {
+        if v.player.video_id.is_none() {
+            return;
+        }
+        v.player.is_playing = false;
+        v.player.position_ms = 0;
+        v.player.buffered_ms = 0;
+        v.player.loading_started_at_ms = None;
+        ended = true;
+    });
+    if ended {
+        // Clear the engine's remembered play intent so a later quality reload
+        // cannot autoplay the finished video over music.
+        dispatch_player_action(PlayerFsmAction::TogglePlayPause(false));
+    }
+}
+
+/// Surfaces a native `<video>` decode/network failure without killing the screen.
+pub fn video_native_error(message: impl Into<String>) {
+    let message = resonance_core::innertube::auth::redact_secrets(&message.into());
+    log::warn!("Native video element error: {message}");
+    let still_open = video_signal().with(|v| v.player.video_id.is_some());
+    if still_open {
+        video_signal().update(|v| {
+            v.loading_watch = false;
+            v.watch_error = Some(message.clone());
+            v.player.is_playing = false;
+            v.player.loading_started_at_ms = None;
+        });
+        ui_signal().update(|u| u.set_status_banner(message));
+    }
+}
+
 pub fn video_set_rate(rate: f32) {
     let clamped = rate.clamp(0.25, 2.5);
     video_signal().update(|v| {
@@ -1061,6 +1262,10 @@ pub fn video_stop_background_playback() {
     video_signal().update(|v| {
         v.player.is_playing = false;
         v.player.is_pip = false;
+        // Stop means stopped-and-dismissed: the background bar is shown while
+        // position > 0, so leaving the position behind keeps it mounted.
+        v.player.position_ms = 0;
+        v.player.buffered_ms = 0;
     });
     dispatch_player_action(PlayerFsmAction::TogglePlayPause(false));
     dispatch_player_action(PlayerFsmAction::SetPip(false));

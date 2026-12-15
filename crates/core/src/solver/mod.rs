@@ -31,6 +31,11 @@ pub use player_fetch::{FetchedPlayerScript, PlayerScriptFetcher, evict_old_bundl
 pub use runtime::DenoSidecarRuntime;
 pub use runtime::{JsRuntime, QuickJsRuntime};
 
+/// Pinned `yt-dlp-ejs` bundle shipped in-tree (Unlicense). The remote-config
+/// updater may replace it atomically in `<data_dir>/ejs/`, but cipher solving
+/// must never depend on a successful network update on first launch.
+const EMBEDDED_EJS_BUNDLE: &str = include_str!("../../../../assets/ejs/yt.solver.raag.js");
+
 #[derive(Debug, Clone)]
 pub struct ChallengeInput {
     pub player_hash: String,
@@ -313,21 +318,28 @@ impl QuickJsSolver {
                 return Some(src);
             }
         }
-        let entries = fs::read_dir(&self.ejs_dir).ok()?;
-        let mut candidates: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|name| name.starts_with("yt.solver.") && name.ends_with(".js"))
+        let mut candidates: Vec<PathBuf> = fs::read_dir(&self.ejs_dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                            name.starts_with("yt.solver.") && name.ends_with(".js")
+                        })
+                    })
+                    .collect()
             })
-            .collect();
+            .unwrap_or_default();
         candidates.sort();
         candidates
             .pop()
             .and_then(|p| fs::read_to_string(p).ok())
             .filter(|src| !src.trim().is_empty())
+            .or_else(|| {
+                let embedded = EMBEDDED_EJS_BUNDLE.trim();
+                (!embedded.is_empty()).then(|| embedded.to_owned())
+            })
     }
 
     /// Extracts a `signatureCipher` query string and applies solved `sig` + `n` parameters.

@@ -207,7 +207,8 @@ pub fn video_shorts_screen() -> impl IntoElement {
                 subscriber_text: "Short Creator".to_owned(),
                 subscribed_at_unix_secs: resonance_core::unix_secs(),
             };
-            let thumb_url = store::resolve_artwork_url(active.thumbnail_url.clone());
+            let thumb_url =
+                store::resolve_artwork_url_for_size(active.thumbnail_url.clone(), 320.0);
             let seed_from = active.id.clone();
             let seed_to = active.id.clone();
             let comments_open = store::shorts_comments_open();
@@ -245,7 +246,13 @@ pub fn video_shorts_screen() -> impl IntoElement {
                                         image(ImageSrc::from(url))
                                             .w_full()
                                             .h_full()
-                                            .object_fit(ResizeMode::Cover),
+                                            .object_fit(ResizeMode::Cover)
+                                            .fade_duration(
+                                                crate::ui::tokens::motion::transition_ms(
+                                                    160.0,
+                                                    store::reduced_motion(),
+                                                ),
+                                            ),
                                     )
                                 })
                                 // Tap-to-pause / play Short surface

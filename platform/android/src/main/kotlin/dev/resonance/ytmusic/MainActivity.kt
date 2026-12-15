@@ -316,6 +316,10 @@ class MainActivity : Activity() {
         private const val REQ_POST_NOTIFICATIONS = 1001
 
         init {
+            // NSH-packaged builds put the app's Rust + JNI exports in `libnsh.so`;
+            // standalone Gradle builds use `libresonance.so`. Load both when present
+            // so `nativeInitHost` resolves before the NSH view mounts.
+            runCatching { System.loadLibrary("nsh") }
             runCatching { System.loadLibrary("resonance") }
         }
     }

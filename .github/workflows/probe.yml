@@ -10,10 +10,15 @@ permissions:
   contents: write
   issues: write
 
+concurrency:
+  group: client-probe
+  cancel-in-progress: true
+
 jobs:
   client-probe:
     name: Probe InnerTube Client Matrix & Publish Signed Config (Every 12h)
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     env:
       RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
     steps:

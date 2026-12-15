@@ -14,6 +14,10 @@ use crate::innertube::clients::ClientConfig;
 /// Standard mobile Chrome User-Agent fallback for Android WebView Google Sign-In.
 pub const MOBILE_CHROME_UA: &str = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 
+/// Desktop Chrome UA for HTML discovery (`iframe_api`, consent pages) that serve a
+/// degraded shell with no player/`visitorData` payload to UA-less clients.
+pub const DESKTOP_CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 /// Strips the `; wv` WebView marker and `Version/X.Y` token from an Android WebView
 /// User-Agent to prevent Google's `403: disallowed_useragent` rejection during Sign-In.
 pub fn sanitize_android_webview_ua(raw_ua: &str) -> String {

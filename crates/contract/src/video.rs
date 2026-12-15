@@ -336,6 +336,13 @@ pub struct VideoDetail {
     pub storyboards: Vec<StoryboardSpec>,
     pub video_streams: Vec<VideoStreamFormat>,
     pub audio_streams: Vec<VideoStreamFormat>,
+    /// Adaptive HLS master playlist (video variants + separate audio rendition).
+    ///
+    /// This is the single URL the native video element can hand to
+    /// AVPlayer / MediaPlayer / GStreamer: each of them muxes the audio
+    /// rendition itself, so in-app video works without a JS signature solver.
+    #[serde(default)]
+    pub native_hls_url: Option<String>,
     pub captions: Vec<CaptionTrack>,
     pub related_videos: Vec<VideoSummary>,
     pub sponsor_segments: Vec<VideoSponsorSegment>,
@@ -380,6 +387,55 @@ impl VideoDetail {
             .filter(|s| !s.is_audio_only && s.height <= target_height)
             .max_by_key(|s| (s.height, s.fps, s.bitrate_bps))
             .or_else(|| self.video_streams.first())
+    }
+
+    /// Resolves the best *muxed* stream (video and audio in one file) for the native
+    /// NSH `<video>` element, which plays a single URL on every platform.
+    ///
+    /// YouTube's muxed ladder stops at 720p; adaptive video-only streams are skipped
+    /// here because a native video element cannot merge a separate audio track.
+    pub fn native_muxed_stream(&self, quality_label: &str) -> Option<&VideoStreamFormat> {
+        if quality_label.eq_ignore_ascii_case("Audio Only") {
+            return None;
+        }
+        let target_height: u32 = match quality_label {
+            "2160p" | "4K" => 2160,
+            "1440p" => 1440,
+            "1080p" => 1080,
+            "720p" => 720,
+            "480p" => 480,
+            "360p" => 360,
+            _ => u32::MAX,
+        };
+        self.video_streams
+            .iter()
+            .filter(|s| !s.is_audio_only && s.has_audio && s.height > 0)
+            .filter(|s| s.height <= target_height)
+            .max_by_key(|s| (s.height, s.fps, s.bitrate_bps))
+            .or_else(|| {
+                self.video_streams
+                    .iter()
+                    .filter(|s| !s.is_audio_only && s.has_audio)
+                    .max_by_key(|s| (s.height, s.fps, s.bitrate_bps))
+            })
+    }
+
+    /// URL the native video element should load.
+    ///
+    /// Prefers the adaptive HLS master playlist (it carries its own audio
+    /// rendition); falls back to a progressive muxed format for servers that
+    /// only expose one.
+    pub fn native_video_url(&self, quality_label: &str) -> Option<String> {
+        if quality_label.eq_ignore_ascii_case("Audio Only") {
+            return None;
+        }
+        self.native_hls_url
+            .clone()
+            .filter(|url| !url.is_empty())
+            .or_else(|| {
+                self.native_muxed_stream(quality_label)
+                    .map(|s| s.url.clone())
+            })
     }
 
     /// Resolves the best audio stream to pair with adaptive video or Audio-Only playback.
@@ -1124,6 +1180,132 @@ pub fn format_compact_count(count: u64, unit: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_stream(itag: u32, height: u32, has_audio: bool, audio_only: bool) -> VideoStreamFormat {
+        VideoStreamFormat {
+            itag,
+            url: format!("https://example.invalid/{itag}"),
+            mime_type: if audio_only {
+                "audio/mp4".to_owned()
+            } else {
+                "video/mp4".to_owned()
+            },
+            codec: "avc1".to_owned(),
+            quality_label: if audio_only {
+                "Audio Only".to_owned()
+            } else {
+                format!("{height}p")
+            },
+            width: height.saturating_mul(16) / 9,
+            height,
+            fps: 30,
+            bitrate_bps: 1_000_000,
+            content_length: 1,
+            is_audio_only: audio_only,
+            has_audio,
+        }
+    }
+
+    fn test_detail(streams: Vec<VideoStreamFormat>) -> VideoDetail {
+        VideoDetail {
+            summary: VideoSummary {
+                id: "vid".to_owned(),
+                title: "Video".to_owned(),
+                channel_id: "chan".to_owned(),
+                channel_name: "Channel".to_owned(),
+                channel_avatar_url: None,
+                thumbnail_url: None,
+                duration_secs: 60,
+                view_count: 0,
+                published_text: String::new(),
+                is_short: false,
+                is_live: false,
+                watch_progress_secs: 0,
+            },
+            description: String::new(),
+            likes: 0,
+            dislikes: None,
+            subscriber_count_text: String::new(),
+            chapters: Vec::new(),
+            storyboards: Vec::new(),
+            video_streams: streams,
+            audio_streams: Vec::new(),
+            native_hls_url: None,
+            captions: Vec::new(),
+            related_videos: Vec::new(),
+            sponsor_segments: Vec::new(),
+            comments: Vec::new(),
+            comment_count_text: String::new(),
+        }
+    }
+
+    #[test]
+    fn native_muxed_stream_never_selects_video_only_or_audio_formats() {
+        let detail = test_detail(vec![
+            test_stream(137, 1080, false, false),
+            test_stream(22, 720, true, false),
+            test_stream(18, 360, true, false),
+            test_stream(140, 0, true, true),
+        ]);
+
+        // Auto picks the best muxed rung, not adaptive 1080p.
+        let auto = detail.native_muxed_stream("Auto").expect("muxed stream");
+        assert_eq!(auto.itag, 22);
+        assert!(auto.has_audio);
+
+        // Explicit 1080p cannot use adaptive-only video: it degrades to 720p.
+        let hd = detail.native_muxed_stream("1080p").expect("muxed stream");
+        assert_eq!(hd.itag, 22);
+
+        // Lower demand picks the 360p muxed rung.
+        let sd = detail.native_muxed_stream("360p").expect("muxed stream");
+        assert_eq!(sd.itag, 18);
+
+        // Audio-Only never hands a URL to the video element.
+        assert!(detail.native_muxed_stream("Audio Only").is_none());
+    }
+
+    #[test]
+    fn native_muxed_stream_returns_none_when_every_format_is_adaptive() {
+        let detail = test_detail(vec![test_stream(137, 1080, false, false)]);
+        assert!(detail.native_muxed_stream("Auto").is_none());
+    }
+
+    #[test]
+    fn native_video_url_prefers_adaptive_hls_manifest() {
+        let mut detail = test_detail(vec![test_stream(22, 720, true, false)]);
+        detail.native_hls_url = Some("https://manifest.invalid/hls_variant".to_owned());
+
+        assert_eq!(
+            detail.native_video_url("Auto").as_deref(),
+            Some("https://manifest.invalid/hls_variant")
+        );
+        // The master playlist adapts itself, so every quality uses it.
+        assert_eq!(
+            detail.native_video_url("1080p").as_deref(),
+            Some("https://manifest.invalid/hls_variant")
+        );
+        assert!(detail.native_video_url("Audio Only").is_none());
+    }
+
+    #[test]
+    fn native_video_url_falls_back_to_progressive_muxed_stream() {
+        let detail = test_detail(vec![
+            test_stream(137, 1080, false, false),
+            test_stream(22, 720, true, false),
+            test_stream(18, 360, true, false),
+        ]);
+
+        assert_eq!(
+            detail.native_video_url("Auto").as_deref(),
+            Some("https://example.invalid/22")
+        );
+        assert_eq!(
+            detail.native_video_url("360p").as_deref(),
+            Some("https://example.invalid/18")
+        );
+        assert!(detail.native_video_url("Audio Only").is_none());
+    }
 
     #[test]
     fn hold_for_2x_engages_after_220ms_and_restores_previous_speed() {

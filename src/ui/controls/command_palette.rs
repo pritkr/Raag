@@ -32,7 +32,7 @@ fn switch_to_music_tab(tab: AppTab) {
     if store::app_mode() != AppMode::Music {
         store::set_app_mode(AppMode::Music);
     }
-    store::set_tab(tab);
+    store::select_tab(tab);
 }
 
 fn palette_actions() -> &'static [PaletteAction] {
@@ -57,7 +57,13 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Playback",
             shortcut: "N",
             icon_kind: IconKind::SkipForward,
-            run: store::next_track,
+            run: || {
+                // Music queue commands stay out of Video mode so they never
+                // silently change background music while watching.
+                if store::app_mode() != AppMode::Video {
+                    store::next_track();
+                }
+            },
         },
         PaletteAction {
             id: "prev-track",
@@ -65,7 +71,11 @@ fn palette_actions() -> &'static [PaletteAction] {
             category: "Playback",
             shortcut: "P",
             icon_kind: IconKind::SkipBack,
-            run: store::previous_track,
+            run: || {
+                if store::app_mode() != AppMode::Video {
+                    store::previous_track();
+                }
+            },
         },
         PaletteAction {
             id: "toggle-shuffle",
@@ -262,6 +272,8 @@ pub fn command_palette_sheet() -> impl IntoElement {
     let query = signal(String::new());
 
     when(store::command_palette_open, move || {
+        // Every open starts with an empty query, whichever path closed it.
+        query.set(String::new());
         modal_sheet_backdrop(
             "command-palette-overlay",
             move || {

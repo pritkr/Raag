@@ -48,6 +48,20 @@ impl ChunkCache {
         self.db.transient().known_total_len(video_id, itag)
     }
 
+    /// True when every chunk in the inclusive range has cache metadata.
+    /// Used to refuse a full-length response that cannot be fully delivered.
+    pub fn has_chunk_range(&self, video_id: &str, itag: u32, first: u64, last: u64) -> bool {
+        let now = unix_secs();
+        (first..=last).all(|idx| {
+            self.db
+                .transient()
+                .get_chunk_meta(video_id, itag, idx, now)
+                .ok()
+                .flatten()
+                .is_some()
+        })
+    }
+
     /// Reads a cached 256 KB chunk if present and intact.
     /// If the file on disk is truncated or fails SHA-256 verification, it self-heals by
     /// removing the corrupt file + DB row and returning `Ok(None)` so the proxy refetches it.

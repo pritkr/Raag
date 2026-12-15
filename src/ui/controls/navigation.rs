@@ -330,6 +330,9 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
         return false;
     }
     let in_video = store::app_mode() == AppMode::Video && store::active_tab() != AppTab::Settings;
+    // A real watch session, not just Video mode: Space/seek must never drive a
+    // phantom player and steal the audio session from background music.
+    let in_video_player = in_video && store::video_watch_opened();
     let video_tab = store::active_video_tab();
 
     match key {
@@ -359,6 +362,10 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
                 }
                 if vs.player.is_fullscreen {
                     store::video_toggle_fullscreen();
+                    return true;
+                }
+                if store::active_video_tab() == VideoTab::Watch {
+                    store::go_back();
                     return true;
                 }
             }
@@ -398,22 +405,26 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
                 store::set_miniplayer_open(false);
                 return true;
             }
-            if store::active_tab() == AppTab::NowPlaying {
+            if matches!(store::active_tab(), AppTab::NowPlaying | AppTab::Lyrics) {
                 store::go_back();
             }
             true
         }
         _ if input_focused => false,
         "space" => {
-            if in_video {
+            if in_video_player {
                 store::video_toggle_play_pause();
+            } else if in_video {
+                // Video mode without an opened video: no phantom player, and
+                // do not steal the audio session from background music.
+                return false;
             } else {
                 store::toggle_play_pause();
             }
             true
         }
         "left" => {
-            if in_video {
+            if in_video_player {
                 store::video_arrow_skip(false, shortcut_now_ms());
             } else {
                 let pos = store::player_snapshot().position_ms;
@@ -422,7 +433,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             true
         }
         "right" => {
-            if in_video {
+            if in_video_player {
                 store::video_arrow_skip(true, shortcut_now_ms());
             } else {
                 let pos = store::player_snapshot().position_ms;
@@ -431,7 +442,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             true
         }
         "shift+left" => {
-            if in_video {
+            if in_video_player {
                 let pos = store::video_player_snapshot().position_ms;
                 store::video_seek_ms(pos.saturating_sub(15_000));
             } else {
@@ -441,7 +452,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             true
         }
         "shift+right" => {
-            if in_video {
+            if in_video_player {
                 let pos = store::video_player_snapshot().position_ms;
                 store::video_seek_ms(pos.saturating_add(15_000));
             } else {
@@ -451,7 +462,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             true
         }
         "f" => {
-            if in_video {
+            if in_video_player {
                 store::video_toggle_fullscreen();
                 true
             } else {
@@ -459,7 +470,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             }
         }
         "i" => {
-            if in_video {
+            if in_video_player {
                 store::video_toggle_pip();
                 true
             } else {
@@ -501,7 +512,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             }
         }
         "l" => {
-            if in_video {
+            if in_video_player {
                 store::video_toggle_like();
             } else {
                 store::toggle_like_current();
@@ -509,7 +520,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
             true
         }
         "m" => {
-            if in_video {
+            if in_video_player {
                 store::video_toggle_mute();
             } else {
                 store::toggle_mute();
@@ -535,7 +546,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
         "up" => {
             if in_video && video_tab == VideoTab::Shorts {
                 store::step_short(-1);
-            } else if in_video {
+            } else if in_video_player {
                 store::video_volume_arrow(true, shortcut_now_ms());
             } else {
                 store::adjust_volume(0.05);
@@ -545,7 +556,7 @@ pub fn dispatch_global_shortcut(key: &str, input_focused: bool) -> bool {
         "down" => {
             if in_video && video_tab == VideoTab::Shorts {
                 store::step_short(1);
-            } else if in_video {
+            } else if in_video_player {
                 store::video_volume_arrow(false, shortcut_now_ms());
             } else {
                 store::adjust_volume(-0.05);
@@ -607,8 +618,17 @@ pub fn register_global_shortcuts() {
         mark_keyboard_interaction();
         dispatch_global_shortcut("mod+shift+p", is_text_input_focused());
     });
-    on_key("escape", |_| {
-        mark_keyboard_interaction();
-        dispatch_global_shortcut("escape", is_text_input_focused());
-    });
+    // Escape must work while a text input is focused: the palette advertises
+    // "Esc to close", and the shortcut chain already handles that case.
+    on_key_with(
+        "escape",
+        KeyOptions {
+            when: When::Always,
+            ..Default::default()
+        },
+        |_| {
+            mark_keyboard_interaction();
+            dispatch_global_shortcut("escape", is_text_input_focused());
+        },
+    );
 }

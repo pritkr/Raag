@@ -171,7 +171,7 @@ pub fn artist_screen_with_detail(
         .subscribers
         .clone()
         .unwrap_or_else(|| "Artist".to_owned());
-    let banner_art = store::resolve_artwork_url(artist.artwork_url.clone());
+    let banner_art = store::resolve_artwork_url_for_size(artist.artwork_url.clone(), 400.0);
 
     let top_songs = artist.top_songs.clone();
     let albums = artist.albums.clone();
@@ -221,7 +221,11 @@ pub fn artist_screen_with_detail(
                                 .absolute()
                                 .inset_0()
                                 .size_full()
-                                .object_fit(ResizeMode::Cover),
+                                .object_fit(ResizeMode::Cover)
+                                .fade_duration(crate::ui::tokens::motion::transition_ms(
+                                    160.0,
+                                    store::reduced_motion(),
+                                )),
                         )
                     })
                     // Subtle scrim for guaranteed white-text readability over hero imagery

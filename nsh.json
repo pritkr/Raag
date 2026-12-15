@@ -1,8 +1,8 @@
 {
   "name": "Raag",
   "id": "dev.resonance.ytmusic",
-  "version": "0.1.0",
-  "build": 1,
+  "version": "0.2.0",
+  "build": 2,
   "icon": "assets/icon.png",
   "appearance": "system",
   "theme": "theme.json",
@@ -66,6 +66,16 @@
       "input": true
     },
     "audio": true,
+    "fs": {
+      "read": [
+        "${dataDir}/hls",
+        "${dataDir}/videos",
+        "${dataDir}/downloads",
+        "${cacheDir}/hls",
+        "${cacheDir}/videos",
+        "${cacheDir}/nsh_audio"
+      ]
+    },
     "windows": true,
     "application": true,
     "statusBar": true,

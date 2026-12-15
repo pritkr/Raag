@@ -9,8 +9,8 @@ use resonance::platform::android::{
 };
 use resonance_contract::{
     AudioBackend, AudioTelemetry, AuthError, AuthSession, AuthStore, CredentialBackendKind,
-    MediaCommand, NowPlayingMetadata, PoTokenError, PoTokenHealthStatus, PoTokenProvider,
-    PoTokenRequest, PoTokenScope,
+    MAX_VOLUME, MediaCommand, NowPlayingMetadata, PoTokenError, PoTokenHealthStatus,
+    PoTokenProvider, PoTokenRequest, PoTokenScope,
 };
 use resonance_core::innertube::FileAuthStore;
 use tempfile::tempdir;
@@ -65,6 +65,9 @@ async fn android_media_bridge_invokes_outbound_load_play_pause_seek_and_rejects_
     bridge.pause().await.unwrap();
     bridge.seek_ms(42_500).await.unwrap();
     bridge.set_volume(0.85).await.unwrap();
+    // The boost half of the range crosses JNI intact; anything higher is clamped.
+    bridge.set_volume(1.5).await.unwrap();
+    bridge.set_volume(9.0).await.unwrap();
     bridge.update_now_playing(meta.clone(), true, 43_000).await;
     bridge.stop().await.unwrap();
 
@@ -83,6 +86,8 @@ async fn android_media_bridge_invokes_outbound_load_play_pause_seek_and_rejects_
             BridgeCall::Pause,
             BridgeCall::SeekMs(42_500),
             BridgeCall::SetVolume(0.85),
+            BridgeCall::SetVolume(1.5),
+            BridgeCall::SetVolume(MAX_VOLUME),
             BridgeCall::UpdateMetadata {
                 title: "Raag Yaman".to_owned(),
                 playing: true,

@@ -59,6 +59,13 @@ class PlaybackForegroundService : MediaLibraryService() {
 
     private var lastAppliedMetadataKey: String? = null
 
+    /** Music volume in 0..=1.6; re-applied whenever music replaces video. */
+    private var musicVolume: Float = 1.0f
+
+    /** Video volume in 0..=1.0; video audio never uses the music boost. */
+    private var videoVolume: Float = 1.0f
+    private var videoActive: Boolean = false
+
     private val progressHandler = Handler(Looper.getMainLooper())
     private val progressTicker = object : Runnable {
         override fun run() {
@@ -347,6 +354,8 @@ class PlaybackForegroundService : MediaLibraryService() {
             .setUri(uri)
             .setMediaMetadata(metadata)
             .build()
+        videoActive = false
+        applyMusicVolume()
         player?.apply {
             trackSelectionParameters = trackSelectionParameters
                 .buildUpon()
@@ -386,12 +395,16 @@ class PlaybackForegroundService : MediaLibraryService() {
             }
         }
         val clampedRate = rate.coerceIn(0.25f, 3.0f)
+        // A video carries its own volume and must not inherit the music boost.
+        videoActive = true
+        videoVolume = volume.coerceIn(0f, 1f)
+        dspProcessor.setVolumeBoost(1.0f)
         player?.apply {
             trackSelectionParameters = trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly)
                 .build()
-            this.volume = volume.coerceIn(0f, 1f)
+            this.volume = videoVolume
             playbackParameters = PlaybackParameters(clampedRate, 1.0f)
             setMediaItem(itemBuilder.build(), startPositionMs.coerceAtLeast(0L))
             prepare()
@@ -451,6 +464,7 @@ class PlaybackForegroundService : MediaLibraryService() {
     fun stopPlayback() {
         stopProgressTicker()
         lastAppliedMetadataKey = null
+        videoActive = false
         player?.stop()
         player?.clearMediaItems()
     }
@@ -460,7 +474,27 @@ class PlaybackForegroundService : MediaLibraryService() {
     }
 
     fun setVolume(volume: Float) {
-        player?.volume = volume.coerceIn(0f, 1f)
+        // Up to 100% is the player's own gain; 100–160% is pre-gain inside
+        // ResonanceDspAudioProcessor's Rust limiter, so nothing clips.
+        musicVolume = volume.coerceIn(0f, MAX_VOLUME)
+        // While a video owns the player, remember the music level instead of
+        // applying a boost the video should not inherit.
+        if (!videoActive) {
+            applyMusicVolume()
+        }
+    }
+
+    /** Video volume is plain 0..=1 gain; its audio is never boosted. */
+    fun setVideoVolume(volume: Float) {
+        videoVolume = volume.coerceIn(0f, 1f)
+        if (videoActive) {
+            player?.volume = videoVolume
+        }
+    }
+
+    private fun applyMusicVolume() {
+        player?.volume = musicVolume.coerceAtMost(1f)
+        dspProcessor.setVolumeBoost(musicVolume.coerceAtLeast(1f))
     }
 
     fun setPlaybackSpeed(speed: Float, preservePitch: Boolean) {
@@ -594,7 +628,11 @@ class PlaybackForegroundService : MediaLibraryService() {
     companion object {
         private const val PROGRESS_INTERVAL_MS = 250L
 
+        /** Mirrors `resonance_contract::MAX_VOLUME`: 160% (+4.1 dB over unity). */
+        private const val MAX_VOLUME = 1.6f
+
         init {
+            runCatching { System.loadLibrary("nsh") }
             runCatching { System.loadLibrary("resonance") }
         }
 

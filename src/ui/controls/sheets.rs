@@ -415,6 +415,9 @@ pub fn add_to_playlist_sheet() -> impl IntoElement {
             let Some(track) = target_track.get() else {
                 return view().into_element();
             };
+            // Cancelling or backing out keeps the draft in the local signal;
+            // clear it so a reopened sheet starts with an empty name.
+            new_title.set(String::new());
             let (signed_in, _) = store::auth_info();
             let playlists = store::library_playlists();
             let t_create = track.clone();

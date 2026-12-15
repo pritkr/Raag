@@ -71,6 +71,10 @@ pub struct VideoSlice {
     pub library_subtab: VideoLibrarySubTab,
     pub exported_subs_json: Option<String>,
     pub active_video: Option<VideoDetail>,
+    /// True once the user has actually opened a video. Fixture defaults preload
+    /// an `active_video`/player for previews, so this is the only reliable
+    /// "watch session exists" signal for transport routing.
+    pub watch_opened: bool,
     pub active_channel: Option<ChannelDetail>,
     pub channel_tab: ChannelTab,
     pub comment_sort: CommentSort,
@@ -164,6 +168,7 @@ impl Default for VideoSlice {
             library_subtab: VideoLibrarySubTab::History,
             exported_subs_json: None,
             active_video: Some(detail),
+            watch_opened: false,
             active_channel,
             channel_tab: ChannelTab::Videos,
             comment_sort: CommentSort::Top,
@@ -179,7 +184,7 @@ impl Default for VideoSlice {
             caption_menu_open: false,
             skipped_sponsor_undo_secs: None,
             player,
-            backend_status: "libmpv (embedded)".to_owned(),
+            backend_status: "NSH native video".to_owned(),
             hwdec_active: false,
             loading_feed: false,
             loading_watch: false,

@@ -3840,7 +3840,7 @@ dependencies = [
 
 [[package]]
 name = "resonance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3879,7 +3879,7 @@ dependencies = [
 
 [[package]]
 name = "resonance-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -3889,7 +3889,7 @@ dependencies = [
 
 [[package]]
 name = "resonance-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3930,7 +3930,7 @@ dependencies = [
 
 [[package]]
 name = "resonance-room-relay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "env_logger",

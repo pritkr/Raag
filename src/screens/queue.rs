@@ -579,11 +579,17 @@ fn queue_row_artwork(
             when(has_art, move || {
                 image(move || {
                     let raw = track.with(|t| t.as_ref().and_then(|x| x.artwork_url.clone()));
-                    ImageSrc::from(store::resolve_artwork_url(raw).unwrap_or_default())
+                    ImageSrc::from(
+                        store::resolve_artwork_url_for_size(raw, 44.0).unwrap_or_default(),
+                    )
                 })
                 .size(px(44.0))
                 .object_fit(ResizeMode::Cover)
                 .rounded(px(6.0))
+                .fade_duration(crate::ui::tokens::motion::transition_ms(
+                    160.0,
+                    store::reduced_motion(),
+                ))
             })
             .otherwise(move || {
                 text(move || {

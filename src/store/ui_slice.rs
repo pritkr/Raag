@@ -292,6 +292,9 @@ pub struct UiSlice {
     pub active_tab: AppTab,
     pub nav_history: Vec<AppTab>,
     pub nav_pos: usize,
+    /// Tab a collection was opened from, so Back can restore it even when
+    /// Home was already on the history stack.
+    pub collection_origin: Option<AppTab>,
     pub sidebar_collapsed: bool,
     pub desktop_side_panel_open: bool,
     pub desktop_side_panel: DesktopSidePanel,
@@ -327,6 +330,7 @@ impl Default for UiSlice {
             active_tab: AppTab::Home,
             nav_history: vec![AppTab::Home],
             nav_pos: 0,
+            collection_origin: None,
             sidebar_collapsed: false,
             desktop_side_panel_open: false,
             desktop_side_panel: DesktopSidePanel::Queue,

@@ -67,7 +67,8 @@ pub fn video_channel_screen() -> impl IntoElement {
             };
 
             let desktop = is_desktop_layout();
-            let banner_url = store::resolve_artwork_url(channel.banner_url.clone());
+            let banner_url =
+                store::resolve_artwork_url_for_size(channel.banner_url.clone(), 400.0);
             let fallback_video_id = channel.videos.first().map(|v| v.id.clone());
             let seed_from = channel.id.clone();
             let seed_to = channel.id.clone();
@@ -109,7 +110,8 @@ pub fn video_channel_screen() -> impl IntoElement {
                                 image(ImageSrc::from(url))
                                     .w_full()
                                     .h_full()
-                                    .object_fit(ResizeMode::Cover),
+                                    .object_fit(ResizeMode::Cover)
+                                    .fade_duration(crate::ui::tokens::motion::transition_ms(160.0, store::reduced_motion())),
                             )
                         }),
                 )

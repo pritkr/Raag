@@ -4,9 +4,11 @@ All notable changes to **Raag (Resonance)** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-15
 
 ### Added
+- **On-Device YouTube Video Mode**: a video-first workspace (Home, Subscriptions, Shorts, Trending, Watch, Channel, Search, Video Library) on anonymous `rustypipe` extraction, with HLS media staging, storyboard scrub previews, chapters, comments, SponsorBlock categories, Return YouTube Dislike, hold-for-2× / PiP / fullscreen gestures, resume, and resumable offline downloads. Android renders through Media3; desktop playback is opt-in via `desktop-mpv`.
+- **160% Volume Boost with True-Peak Limiting**: volume above 100% is a smoothed pre-gain into a stereo-linked look-ahead true-peak limiter (5 ms delay, −0.5 dBFS ceiling, 150 ms release) in the final DSP stage, so 150–160% stays loud and clear instead of clipping; the slider, accent readout, and boost icon follow the backend's DSP capability.
 - **Desktop Native PCM + DSP Engine (`desktop-pcm`)**: Pure-Rust multi-codec decoding (`symphonia`: AAC/M4A, FLAC, MP3, Vorbis/OGG, WAV, MKV) wired to live OS audio output via `cpal` (CoreAudio, WASAPI, PipeWire/ALSA) with lock-free SPSC ring buffer rendering, sample-accurate gapless transitions, equal-power crossfade, 10-band parametric EQ, ReplayGain, loudness normalization, and silence skipping.
 - **Native iOS Host & FFI Bridge (`platform/ios/`)**: Swift/Obj-C host integrating `AVAudioSession` background audio, `MPRemoteCommandCenter` / `MPNowPlayingInfoCenter`, Keychain Services persistence, `DCAppAttestService` attestation hook, and optional CarPlay browsing.
 - **Native macOS AirPlay 2 Routing**: Objective-C / `AVRoutePickerView` bridge wired into `AirPlayTransport` on macOS.
@@ -29,6 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Fixed Linux `.deb` ALSA dependency (`libasound2t64 | libasound2`) for Debian 12 / Ubuntu 22.04 compatibility.
 - Separated the default remote-config Ed25519 verifying key from the release-updater Ed25519 verifying key.
 - Hardened `.github/workflows/probe.yml` to verify fetched `yt-dlp-ejs` bundles inside `rquickjs` before publishing and attach player-JS / client failure diagnostics to protocol-drift issues.
+- Queue edge cases: Next on the last track and Previous on the first no longer restart playback, selecting the current row no longer resets position, and end-of-track transitions are claimed once so a duplicate event cannot skip a track.
+- Playback recovery, pause/resume races, and the sleep-timer fade now restore the exact pre-fade volume, including boosted levels above 100%.
 
 ## [0.1.0-beta.1] - 2026-12-09
 

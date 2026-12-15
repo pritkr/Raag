@@ -20,6 +20,7 @@ pub mod integrations;
 pub mod local_media;
 pub mod lyrics;
 pub mod lyrics_enrich;
+pub mod media_stage;
 pub mod offline;
 pub mod palette;
 pub mod pcm_engine;

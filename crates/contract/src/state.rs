@@ -90,6 +90,59 @@ impl PlayerState {
     }
 }
 
+/// Highest user-facing playback volume: 160% (about +4.1 dB over unity).
+///
+/// The part up to 1.0 is applied by the native player's own gain; the part above
+/// 1.0 is rendered by the DSP boost limiter in `resonance_core::audio_dsp`, so
+/// splitting is lossless and the two halves multiply back to the requested level.
+pub const MAX_VOLUME: f32 = 1.6;
+
+/// Splits a user volume into `(native player gain, DSP boost)`.
+///
+/// `player * boost == volume.clamp(0.0, MAX_VOLUME)`; both halves are 1.0 at
+/// exactly 100%, which keeps normal listening bit-identical to unity gain.
+pub fn split_volume(volume: f32) -> (f32, f32) {
+    let v = volume.clamp(0.0, MAX_VOLUME);
+    (v.min(1.0), v.max(1.0))
+}
+
+#[cfg(test)]
+mod volume_split_tests {
+    use super::*;
+
+    #[test]
+    fn split_volume_reconstructs_the_requested_level() {
+        for volume in [0.0, 0.37, 0.999, 1.0, 1.25, 1.6, MAX_VOLUME, 9.0] {
+            let (player, boost) = split_volume(volume);
+            assert!((0.0..=1.0).contains(&player));
+            assert!((1.0..=MAX_VOLUME).contains(&boost));
+            let product = player * boost;
+            assert!(
+                (product - volume.clamp(0.0, MAX_VOLUME)).abs() < 1e-6,
+                "split({volume}) = {player} * {boost} = {product}"
+            );
+        }
+    }
+
+    #[test]
+    fn split_volume_is_exactly_unity_at_and_below_100_percent() {
+        for volume in [0.0, 0.5, 1.0] {
+            let (player, boost) = split_volume(volume);
+            assert_eq!(player, volume);
+            assert_eq!(boost, 1.0);
+        }
+    }
+
+    #[test]
+    fn split_volume_handles_non_finite_and_out_of_range_input() {
+        assert_eq!(split_volume(-3.0), (0.0, 1.0));
+        assert_eq!(split_volume(f32::MAX), (1.0, MAX_VOLUME));
+        // NaN comparisons fall through to unity, never a NaN gain.
+        let (player, boost) = split_volume(f32::NAN);
+        assert!(player.is_finite() && boost.is_finite());
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerSnapshot {
     pub state: PlayerState,
@@ -97,6 +150,7 @@ pub struct PlayerSnapshot {
     pub position_ms: u64,
     pub duration_ms: u64,
     pub buffered_ms: u64,
+    /// User volume in `0.0..=MAX_VOLUME`; above `1.0` needs a DSP boost stage.
     pub volume: f32,
     pub queue: QueueState,
     pub active_proxy_url: Option<String>,

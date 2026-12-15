@@ -36,14 +36,17 @@ use crate::ui::controls::{
     search_shortcut_badge, setting_switch, sleep_timer_sheet, speed_sheet, svg_icon_button,
     track_action_sheet, ui_palette_fade_ms, ui_press_ms, ui_press_scale, volume_slider,
 };
-use crate::ui::icons::{IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon};
+use crate::ui::icons::{
+    IconKind, icon, liked_music_tile_svg, raag_brand_icon, reactive_icon, volume_icon_kind,
+};
 use crate::ui::tokens::{
     MOBILE_MIN_TOUCH_TARGET, ambient_progress_color, app_canvas_bg, color_control,
-    color_control_fg, color_lyric_inactive, color_on_cover, cover_gradient_pair, eyebrow_label,
-    frosted_bar_surface, frosted_card_surface, frosted_drawer_surface, frosted_header_surface,
-    frosted_sidebar_surface, glass_hairline, glass_specular_hairline, is_desktop_layout,
-    is_desktop_panel_visible, motion, pill_glass_hover, pill_glass_surface, radius_card,
-    radius_inset, radius_panel, radius_pill, radius_tab_inner, sidebar_active_surface,
+    color_control_fg, color_lyric_inactive, color_on_cover, color_player_accent,
+    cover_gradient_pair, eyebrow_label, frosted_bar_surface, frosted_card_surface,
+    frosted_drawer_surface, frosted_header_surface, frosted_sidebar_surface, glass_hairline,
+    glass_specular_hairline, is_desktop_layout, is_desktop_panel_visible, motion, pill_glass_hover,
+    pill_glass_surface, radius_card, radius_inset, radius_panel, radius_pill, radius_tab_inner,
+    sidebar_active_surface,
 };
 
 fn shell_transition_ms() -> f32 {
@@ -105,11 +108,14 @@ fn side_panel_queue_artwork(
             when(has_art, move || {
                 image(move || {
                     let raw = track.with(|t| t.as_ref().and_then(|x| x.artwork_url.clone()));
-                    ImageSrc::from(store::resolve_artwork_url(raw).unwrap_or_default())
+                    ImageSrc::from(
+                        store::resolve_artwork_url_for_size(raw, 38.0).unwrap_or_default(),
+                    )
                 })
                 .size(px(38.0))
                 .object_fit(ResizeMode::Cover)
                 .rounded(px(6.0))
+                .fade_duration(motion::transition_ms(160.0, store::reduced_motion()))
             })
             .otherwise(move || {
                 text(move || {
@@ -167,7 +173,7 @@ fn desktop_nav_item(
         .test_id(nav_test_id(tab_kind))
         .selected(selected)
         .accessibility_label(label)
-        .on_press(move || store::set_tab(tab_kind))
+        .on_press(move || store::select_tab(tab_kind))
         .w_full()
         .h(px(40.0))
         .flex_row()
@@ -217,7 +223,7 @@ fn mobile_nav_item(tab_kind: AppTab, label: &'static str, icon_kind: IconKind) -
         .test_id(nav_test_id(tab_kind))
         .selected(selected)
         .accessibility_label(label)
-        .on_press(move || store::set_tab(tab_kind))
+        .on_press(move || store::select_tab(tab_kind))
         .flex_1()
         .min_h(px(MOBILE_MIN_TOUCH_TARGET))
         .min_w(px(MOBILE_MIN_TOUCH_TARGET))
@@ -3067,15 +3073,15 @@ fn desktop_volume_popover() -> impl IntoElement {
                     .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                     .on_press(store::toggle_mute)
                     .child(reactive_icon(
+                        move || volume_icon_kind(store::player_snapshot().volume),
+                        15.0,
                         move || {
-                            if is_muted() {
-                                IconKind::VolumeMute
+                            if store::player_snapshot().volume > 1.0 {
+                                color_player_accent()
                             } else {
-                                IconKind::VolumeHigh
+                                theme().foreground
                             }
                         },
-                        15.0,
-                        move || theme().foreground,
                     )),
             )
             .child(view().flex_1().child(volume_slider(
@@ -3090,7 +3096,13 @@ fn desktop_volume_popover() -> impl IntoElement {
                 .text_xs()
                 .tabular_nums()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground),
+                .text_color(move || {
+                    if store::player_snapshot().volume > 1.0 {
+                        color_player_accent()
+                    } else {
+                        theme().foreground
+                    }
+                }),
             )
     })
 }

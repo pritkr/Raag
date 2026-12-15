@@ -476,6 +476,55 @@ function AmbientBackdropView({
   );
 }
 
+interface PreviewImageProps {
+  node: NshNode;
+  baseStyle: React.CSSProperties;
+  microFeedbackIcon: boolean;
+}
+
+/**
+ * Thumbnail img hardening: lazy + async decode, 160ms fade-in on load,
+ * and self-hide on error so the gradient/monogram underlay painted by
+ * sibling nodes shows through instead of a broken-image box. Icons keep
+ * their class-driven morph behaviour untouched.
+ */
+function PreviewImage({ node, baseStyle, microFeedbackIcon }: PreviewImageProps) {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+    setLoaded(false);
+  }, [node.imageUri]);
+
+  if (failed || !node.imageUri) {
+    return null;
+  }
+
+  return (
+    <img
+      key={node.imageUri}
+      src={node.imageUri}
+      alt={node.a11yLabel ?? ''}
+      data-testid={node.testId ?? undefined}
+      className={microFeedbackIcon ? 'nsh-icon-morph' : undefined}
+      loading="lazy"
+      decoding="async"
+      onLoad={() => setLoaded(true)}
+      onError={() => setFailed(true)}
+      style={{
+        ...baseStyle,
+        objectFit: 'cover',
+        display: 'block',
+        opacity: microFeedbackIcon || loaded ? 1 : 0,
+        transition: microFeedbackIcon
+          ? undefined
+          : 'opacity 160ms cubic-bezier(0.23, 1, 0.32, 1)',
+      }}
+    />
+  );
+}
+
 interface NodeViewProps {
   node: NshNode;
   ambient?: NshAmbientPayload;
@@ -620,13 +669,10 @@ function NshNodeView({
 
   if (node.kind === 'image' && node.imageUri) {
     return (
-      <img
-        key={microFeedbackIcon ? node.imageUri : undefined}
-        src={node.imageUri}
-        alt={node.a11yLabel ?? ''}
-        data-testid={node.testId ?? undefined}
-        className={microFeedbackIcon ? 'nsh-icon-morph' : undefined}
-        style={{ ...baseStyle, objectFit: 'cover', display: 'block' }}
+      <PreviewImage
+        node={node}
+        baseStyle={baseStyle}
+        microFeedbackIcon={microFeedbackIcon}
       />
     );
   }

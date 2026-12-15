@@ -40,6 +40,14 @@ pub fn set_tab(tab: AppTab) {
     sync_android_back_state();
 }
 
+/// Bottom-nav / sidebar selection: an explicit tab press always lands on that
+/// tab's root, never on a collection that was forced onto Home earlier.
+pub fn select_tab(tab: AppTab) {
+    catalog_signal().update(|c| c.selected_collection = None);
+    ui_signal().update(|u| u.collection_origin = None);
+    set_tab(tab);
+}
+
 pub fn can_go_back() -> bool {
     let has_entity_or_col =
         catalog_signal().with(|c| c.can_go_back_entity() || c.selected_collection.is_some());
@@ -62,6 +70,19 @@ pub fn go_back() {
     let has_col = catalog_signal().with(|c| c.selected_collection.is_some());
     if at_home && has_col {
         catalog_signal().update(|c| c.selected_collection = None);
+        let mut origin = AppTab::Home;
+        ui_signal().update(|u| {
+            origin = u.collection_origin.take().unwrap_or(AppTab::Home);
+        });
+        // Opening a collection from another tab pushed a synthetic Home
+        // entry. Pop it so one Back returns to the origin tab.
+        if origin != AppTab::Home {
+            ui_signal().update(|u| {
+                if u.nav_pos > 0 {
+                    u.go_back();
+                }
+            });
+        }
         sync_android_back_state();
         return;
     }
@@ -733,6 +754,12 @@ pub fn dsp_config() -> DspConfig {
 
 pub fn dsp_capability() -> AudioDspCapability {
     settings_signal().with(|s| s.dsp_capability())
+}
+
+/// Highest volume the active audio backend can render: 1.6 with the Rust DSP
+/// limiter (desktop PCM / Android AudioProcessor), 1.0 otherwise.
+pub fn max_volume() -> f32 {
+    playback_signal().with(|p| p.max_volume)
 }
 
 pub fn account_profile() -> Option<AccountProfile> {

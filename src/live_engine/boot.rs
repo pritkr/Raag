@@ -1,6 +1,6 @@
 //! Background engine bootstrap, service wiring, and event/telemetry pumps.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -36,10 +36,9 @@ use resonance_core::updater::UpdaterService;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-#[cfg(target_os = "android")]
-use super::EngineCommand;
 use super::handlers;
 use super::{AppEngine, LiveUpdate};
+use super::{EngineCommand, VideoPlayerCmd};
 use crate::platform::{
     create_platform_auth_store, create_platform_po_token_provider, create_platform_video_backend,
     create_platform_webview_botguard_runner, platform_auth_status,
@@ -86,9 +85,45 @@ fn load_persisted_tv_oauth(data_dir: &Path) -> Option<Arc<TvOAuthTokenManager>> 
     Some(Arc::new(TvOAuthTokenManager::new(client, tokens)))
 }
 
+/// Moves the app onto the directories NSH grants a packaged Android app.
+///
+/// NSH's own activity (not this app's JNI host) starts a packaged build, so
+/// `resolve_app_paths` never sees `Context.filesDir`/`cacheDir` and falls
+/// back to `ProjectDirs` under a cache location. Staged media written there
+/// is refused by the native video element: its capability roots are
+/// `${dataDir}` and `${cacheDir}`, which NSH resolves to its per-app
+/// directories. Those are also the right place for the database and
+/// downloads: they survive the OS clearing caches.
+#[cfg(target_os = "android")]
+fn adopt_nsh_dirs(
+    paths: &mut resonance_contract::AppPaths,
+    (data_dir, cache_dir): (PathBuf, PathBuf),
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    paths.data_dir = data_dir;
+    paths.cache_dir = cache_dir;
+    paths.config_dir = paths.data_dir.join("config");
+    paths.downloads_dir = paths.data_dir.join("downloads");
+    for dir in [
+        &paths.data_dir,
+        &paths.cache_dir,
+        &paths.config_dir,
+        &paths.downloads_dir,
+    ] {
+        if let Err(err) = std::fs::create_dir_all(dir) {
+            log::debug!("could not create {}: {err}", dir.display());
+            continue;
+        }
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+    let _ = std::fs::write(paths.downloads_dir.join(".nomedia"), b"");
+    let _ = std::fs::write(paths.cache_dir.join(".nomedia"), b"");
+}
+
 impl AppEngine {
     /// Boots the production background engine on a dedicated Tokio runtime.
-    pub fn boot() -> Result<Self, String> {
+    pub fn boot(nsh_dirs: Option<(PathBuf, PathBuf)>) -> Result<Self, String> {
         let worker_threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(4, 8))
             .unwrap_or(4);
@@ -99,8 +134,29 @@ impl AppEngine {
             .build()
             .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
 
-        let paths = resolve_app_paths().map_err(|e| format!("failed to resolve app paths: {e}"))?;
+        #[allow(unused_mut)]
+        let mut paths =
+            resolve_app_paths().map_err(|e| format!("failed to resolve app paths: {e}"))?;
+        #[cfg(target_os = "android")]
+        if let Some(dirs) = nsh_dirs.clone() {
+            adopt_nsh_dirs(&mut paths, dirs);
+            // Register the adopted roots process-wide so audio staging and every
+            // other later `resolve_app_paths` lands where NSH granted file access.
+            resonance_core::storage::adopt_android_app_paths(paths.clone());
+        }
+        #[cfg(not(any(target_os = "android", target_os = "linux")))]
+        let _ = nsh_dirs;
         let dir = paths.data_dir.clone();
+        // Android reads its staged MP4 under `${dataDir}`; Linux under
+        // `${cacheDir}`, which is NSH's cache directory for the app. Both are
+        // roots `nsh.json` grants `capabilities.fs.read`.
+        #[cfg(target_os = "android")]
+        let native_stage_dir = dir.clone();
+        #[cfg(target_os = "linux")]
+        let native_stage_dir = nsh_dirs
+            .as_ref()
+            .map(|(_, cache_dir)| cache_dir.clone())
+            .unwrap_or_else(|| paths.cache_dir.clone());
         #[cfg(target_os = "android")]
         if let Err(err) = crate::platform::android::ensure_downloads_dir(&dir) {
             log::debug!("non-fatal error: {err}");
@@ -174,10 +230,24 @@ impl AppEngine {
         }
 
         #[cfg(target_os = "android")]
-        let (audio, android_bridge, android_auth_rx) = {
+        let (audio, android_bridge, android_auth_rx, android_dsp_capability) = {
             let bridge = Arc::new(crate::platform::android::AndroidMediaBridge::new());
             let auth_rx = bridge.take_auth_cookie_receiver();
-            (bridge.clone() as Arc<dyn AudioBackend>, bridge, auth_rx)
+            let host_available = crate::platform::android::android_jni_host_available();
+            let audio: Arc<dyn AudioBackend> = if host_available {
+                bridge.clone()
+            } else {
+                log::info!("Android Kotlin host not installed; using NSH native audio player");
+                Arc::new(crate::platform::nsh_audio::NshAudioBackend::new())
+            };
+            // The Media3 processor is the only Android path that renders the boost;
+            // the NSH fallback cannot, so the UI must not offer it there either.
+            let capability = if host_available {
+                AudioDspCapability::AndroidAudioProcessorJni
+            } else {
+                AudioDspCapability::ExternalUrlStreamOnly
+            };
+            (audio, bridge, auth_rx, capability)
         };
         #[cfg(target_os = "ios")]
         let (audio, pcm_backend, desktop_dsp_capability): (
@@ -361,7 +431,7 @@ impl AppEngine {
         let proxy_base = format!("http://{}", proxy.addr());
         crate::store::set_proxy_base_url(&proxy_base);
         #[cfg(target_os = "android")]
-        let dsp_capability = AudioDspCapability::AndroidAudioProcessorJni;
+        let dsp_capability = android_dsp_capability;
         #[cfg(not(target_os = "android"))]
         let dsp_capability = desktop_dsp_capability;
 
@@ -477,6 +547,8 @@ impl AppEngine {
         Ok(Self {
             rt,
             data_dir: dir,
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            native_stage_dir,
             provider,
             player_fetcher: st1.player_fetcher,
             remote_config: st1.remote_config,
@@ -506,6 +578,9 @@ impl AppEngine {
             settings_tx,
             video_extractor,
             video_backend,
+            video_desired_playing: Arc::new(AtomicBool::new(false)),
+            video_open_generation: Arc::new(AtomicU64::new(0)),
+            video_load_lock: Arc::new(tokio::sync::Mutex::new(())),
             tx,
             rx,
         })
@@ -547,6 +622,28 @@ fn spawn_audio_pumps(
         let ui_tx = tx.clone();
         rt.spawn(async move {
             while let Some(cmd) = cmd_rx.recv().await {
+                // Keychain/AVRCP/MPRIS/Media3 commands bypass the UI store, so
+                // stop the video engine here before any command that starts music
+                // or gives the audio session away (noisy output, focus loss).
+                let starts_music = match &cmd {
+                    MediaCommand::Play => ctrl.snapshot().await.current_track.is_some(),
+                    MediaCommand::Next | MediaCommand::Previous => {
+                        !ctrl.snapshot().await.queue.items.is_empty()
+                    }
+                    MediaCommand::TogglePlayPause => {
+                        let snap = ctrl.snapshot().await;
+                        !snap.state.is_playing() && snap.current_track.is_some()
+                    }
+                    MediaCommand::AudioFocusGained => ctrl.will_resume_on_audio_focus_gain().await,
+                    MediaCommand::BecomingNoisy
+                    | MediaCommand::AudioFocusLostTransient
+                    | MediaCommand::Stop => true,
+                    _ => false,
+                };
+                if starts_music {
+                    super::dispatch(EngineCommand::VideoPlayer(VideoPlayerCmd::Pause));
+                    let _ignored = ui_tx.send(LiveUpdate::VideoPausedForMusic).is_ok();
+                }
                 if let Err(e) = ctrl.handle_media_command(cmd).await {
                     handlers::surface_error(&ui_tx, "Media command failed", &e);
                 }

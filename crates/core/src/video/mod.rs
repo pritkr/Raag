@@ -7,6 +7,13 @@
 pub mod enrich;
 pub mod fixture;
 
+/// User agent the anonymous ANDROID_VR client presents.
+///
+/// Googlevideo's redirect targets answer 403 when the player URL is fetched
+/// without it, so the staging download for the muxed MP4 must send it too.
+#[cfg(any(target_os = "android", target_os = "linux"))]
+pub const ANDROID_VR_USER_AGENT: &str = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip";
+
 #[cfg(feature = "provider-rustypipe")]
 use std::sync::Arc;
 
@@ -38,6 +45,14 @@ use rustypipe::{
 use crate::providers::rustypipe_adapter::SafeVisitorData;
 #[cfg(feature = "provider-rustypipe")]
 use crate::unix_secs;
+
+/// visionOS InnerTube client. It is the only anonymous client that still
+/// returns an adaptive HLS master (`hlsManifestUrl`) for videos whose iOS
+/// payload is DASH-only, and it needs no JS signature solve.
+#[cfg(feature = "provider-rustypipe")]
+const VISIONOS_CLIENT_VERSION: &str = "1.02";
+#[cfg(feature = "provider-rustypipe")]
+const VISIONOS_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 #[cfg(feature = "provider-rustypipe")]
 use crate::video::enrich::parse_chapters_from_description;
 use crate::video::enrich::{ReturnYouTubeDislikeClient, VideoSponsorBlockClient};
@@ -99,7 +114,20 @@ impl OnDeviceYouTubeExtractor {
         {
             if let Ok(q) = self.query().await {
                 let res = match category {
-                    TrendingCategory::Now => q.trending().await,
+                    // `FEtrending`/Desktop browse is intermittently rejected with
+                    // `BadRequest` by YouTube. Fall back to a search-backed feed so
+                    // Home never silently drops to the deterministic fixtures.
+                    TrendingCategory::Now => match q.trending().await {
+                        Ok(items) => Ok(items),
+                        Err(err) => {
+                            log::warn!(
+                                "rustypipe trending browse failed ({err}); using search fallback"
+                            );
+                            q.search::<RpVideoItem, _>("trending videos today")
+                                .await
+                                .map(|r| r.items.items)
+                        }
+                    },
                     TrendingCategory::Music => q
                         .search::<RpVideoItem, _>("official music video 4k")
                         .await
@@ -231,6 +259,204 @@ impl OnDeviceYouTubeExtractor {
             .collect()
     }
 
+    /// Requests the visionOS player payload for its adaptive HLS master.
+    ///
+    /// The native `<video>` element on every target can play HLS with a
+    /// separate audio rendition, while DASH-only iOS payloads leave the player
+    /// with video-only streams. visionOS needs the same visitor identity as a
+    /// normal browse request or YouTube answers `LOGIN_REQUIRED`.
+    #[cfg(feature = "provider-rustypipe")]
+    async fn fetch_visionos_hls(&self, video_id: &str) -> Option<String> {
+        let visitor_data = self.visitor_data.get().await.ok()?;
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+            .ok()?;
+        let body = serde_json::json!({
+            "videoId": video_id,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+            "context": {
+                "client": {
+                    "clientName": "VISIONOS",
+                    "clientVersion": VISIONOS_CLIENT_VERSION,
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "osName": "visionOS",
+                    "osVersion": "26.5.23O471",
+                    "platform": "MOBILE",
+                    "hl": "en",
+                    "gl": "US",
+                    "visitorData": visitor_data,
+                }
+            }
+        });
+        let response = client
+            .post("https://www.youtube.com/youtubei/v1/player")
+            .header(reqwest::header::USER_AGENT, VISIONOS_USER_AGENT)
+            .header("X-Youtube-Client-Name", "101")
+            .header("X-Youtube-Client-Version", VISIONOS_CLIENT_VERSION)
+            .header("X-Goog-Visitor-Id", &visitor_data)
+            .json(&body)
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            log::debug!(
+                "visionOS HLS request for {video_id} returned {}",
+                response.status()
+            );
+            return None;
+        }
+        let payload: serde_json::Value = response.json().await.ok()?;
+        payload
+            .pointer("/streamingData/hlsManifestUrl")
+            .and_then(|value| value.as_str())
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Fetches the progressive (muxed) MP4 rungs ANDROID_VR still serves.
+    ///
+    /// Android's NSH host hands the video URL to `MediaPlayer.setDataSource`
+    /// and Linux's GTK element has no streams-aware adaptive demuxer; both play
+    /// a local file but cannot open the staged HLS master. iOS, Android, and
+    /// visionOS player payloads here expose adaptive-only formats, while the
+    /// anonymous ANDROID_VR client returns a muxed 360p MP4 that the platform
+    /// decoder plays from disk. The request carries no cookies and no PO token,
+    /// as `ANDROID_VR` must stay anonymous.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    async fn fetch_android_vr_muxed(&self, video_id: &str) -> Vec<VideoStreamFormat> {
+        const VR_CLIENT_VERSION: &str = "1.65.10";
+
+        let Ok(visitor_data) = self.visitor_data.get().await else {
+            return Vec::new();
+        };
+        let client = match reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(12))
+            .build()
+        {
+            Ok(client) => client,
+            Err(err) => {
+                log::debug!("ANDROID_VR client build failed for {video_id}: {err}");
+                return Vec::new();
+            }
+        };
+        let body = serde_json::json!({
+            "videoId": video_id,
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+            "context": {
+                "client": {
+                    "clientName": "ANDROID_VR",
+                    "clientVersion": VR_CLIENT_VERSION,
+                    "deviceMake": "Oculus",
+                    "deviceModel": "Quest 3",
+                    "osName": "Android",
+                    "osVersion": "12",
+                    "androidSdkVersion": 32,
+                    "platform": "MOBILE",
+                    "hl": "en",
+                    "gl": "US",
+                    "visitorData": visitor_data,
+                }
+            }
+        });
+        let response = client
+            .post("https://www.youtube.com/youtubei/v1/player")
+            .header(reqwest::header::USER_AGENT, ANDROID_VR_USER_AGENT)
+            .header("X-Youtube-Client-Name", "28")
+            .header("X-Youtube-Client-Version", VR_CLIENT_VERSION)
+            .header("X-Goog-Visitor-Id", &visitor_data)
+            .json(&body)
+            .send()
+            .await;
+        let payload: serde_json::Value = match response {
+            Ok(response) if response.status().is_success() => match response.json().await {
+                Ok(payload) => payload,
+                Err(err) => {
+                    log::debug!("ANDROID_VR payload for {video_id} was not JSON: {err}");
+                    return Vec::new();
+                }
+            },
+            Ok(response) => {
+                log::debug!(
+                    "ANDROID_VR player for {video_id} returned {}",
+                    response.status()
+                );
+                return Vec::new();
+            }
+            Err(err) => {
+                log::debug!("ANDROID_VR player for {video_id} failed: {err}");
+                return Vec::new();
+            }
+        };
+
+        let Some(formats) = payload
+            .pointer("/streamingData/formats")
+            .and_then(|value| value.as_array())
+        else {
+            return Vec::new();
+        };
+        formats
+            .iter()
+            .filter_map(|format| {
+                let url = format.get("url")?.as_str().filter(|url| !url.is_empty())?;
+                let mime_type = format
+                    .get("mimeType")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                if !mime_type.starts_with("video/") {
+                    return None;
+                }
+                let codec = mime_type
+                    .split_once("codecs=\"")
+                    .map(|(_, rest)| rest.trim_end_matches('"'))
+                    .unwrap_or(mime_type)
+                    .to_owned();
+                let height = format
+                    .get("height")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                Some(VideoStreamFormat {
+                    itag: format
+                        .get("itag")
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0) as u32,
+                    url: url.to_owned(),
+                    mime_type: mime_type.to_owned(),
+                    codec,
+                    quality_label: format
+                        .get("qualityLabel")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                        .filter(|label| !label.is_empty())
+                        .unwrap_or_else(|| format!("{height}p")),
+                    width: format
+                        .get("width")
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0) as u32,
+                    height: height as u32,
+                    fps: format
+                        .get("fps")
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0) as u32,
+                    bitrate_bps: format
+                        .get("bitrate")
+                        .and_then(|value| value.as_u64())
+                        .unwrap_or(0) as u32,
+                    content_length: format
+                        .get("contentLength")
+                        .and_then(|value| value.as_str())
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0),
+                    is_audio_only: false,
+                    has_audio: true,
+                })
+            })
+            .collect()
+    }
+
     /// Fetches full Watch page payload: streams, audio tracks, storyboards, captions,
     /// chapters, related videos, comments, SponsorBlock segments, and Return YouTube Dislike.
     pub async fn fetch_video_detail(
@@ -247,11 +473,26 @@ impl OnDeviceYouTubeExtractor {
         #[cfg(feature = "provider-rustypipe")]
         {
             let q = self.query().await?;
-            let (player_res, details_res, sb_segs, ryd_votes) = tokio::join!(
-                q.player_from_clients(
-                    video_id,
-                    &[ClientType::Android, ClientType::Desktop, ClientType::Tv],
-                ),
+            let (player_res, details_res, sb_segs, ryd_votes, visionos_hls) = tokio::join!(
+                async {
+                    // The IOS player returns pre-signed, byte-rangeable DASH
+                    // streams without a JS signature solve. Some videos are
+                    // DASH-only there, so a visionOS HLS master is requested
+                    // alongside it below.
+                    match q.player_from_clients(video_id, &[ClientType::Ios]).await {
+                        Ok(player) => Ok(player),
+                        Err(ios_err) => {
+                            log::warn!(
+                                "IOS player failed for {video_id} ({ios_err}); trying adaptive clients"
+                            );
+                            q.player_from_clients(
+                                video_id,
+                                &[ClientType::Android, ClientType::Desktop, ClientType::Tv],
+                            )
+                            .await
+                        }
+                    }
+                },
                 q.video_details(video_id),
                 async {
                     if sponsorblock_enabled {
@@ -266,11 +507,17 @@ impl OnDeviceYouTubeExtractor {
                     } else {
                         None
                     }
-                }
+                },
+                self.fetch_visionos_hls(video_id)
             );
 
             let player = player_res
                 .map_err(|e| CoreError::Provider(ProviderError::Network(e.to_string())))?;
+            let native_hls_url = player
+                .hls_manifest_url
+                .clone()
+                .filter(|url| !url.is_empty())
+                .or(visionos_hls);
             let details = details_res.ok();
 
             let title = details
@@ -366,18 +613,35 @@ impl OnDeviceYouTubeExtractor {
                 .map(|s| map_video_stream(s, true))
                 .collect();
 
-            // Muxed formats stop at 720p. Desktop backends pair these adaptive
-            // video-only streams with `best_audio_stream()`; Android's Media3
-            // path does not merge a separate audio source yet, so keep it on the
-            // muxed ladder rather than playing silent video.
-            if !cfg!(target_os = "android") {
-                video_streams.extend(
-                    player
-                        .video_only_streams
-                        .into_iter()
-                        .filter(|s| !s.url.is_empty() && s.drm_track_type.is_none())
-                        .map(|s| map_video_stream(s, false)),
-                );
+            // Adaptive video rungs feed the quality picker and diagnostics on
+            // every platform. Playback itself goes through `native_hls_url`
+            // (single muxed-capable URL), never a bare video-only stream.
+            video_streams.extend(
+                player
+                    .video_only_streams
+                    .into_iter()
+                    .filter(|s| !s.url.is_empty() && s.drm_track_type.is_none())
+                    .map(|s| map_video_stream(s, false)),
+            );
+
+            // Android and Linux play a local file, so they need a muxed rung:
+            // the iOS player payload above is adaptive-only and neither native
+            // backend can open the staged HLS master. Merge ANDROID_VR's
+            // progressive MP4 formats when no muxed stream is present.
+            #[cfg(any(target_os = "android", target_os = "linux"))]
+            if !video_streams
+                .iter()
+                .any(|stream| stream.has_audio && !stream.is_audio_only)
+            {
+                let muxed = self.fetch_android_vr_muxed(video_id).await;
+                if muxed.is_empty() {
+                    log::warn!("no muxed MP4 available for {video_id}");
+                }
+                for stream in muxed {
+                    if !video_streams.iter().any(|known| known.itag == stream.itag) {
+                        video_streams.push(stream);
+                    }
+                }
             }
 
             let audio_streams: Vec<VideoStreamFormat> = player
@@ -479,6 +743,7 @@ impl OnDeviceYouTubeExtractor {
                 storyboards,
                 video_streams,
                 audio_streams,
+                native_hls_url,
                 captions,
                 related_videos,
                 sponsor_segments: sb_segs,

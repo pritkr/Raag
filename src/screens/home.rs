@@ -101,7 +101,7 @@ fn collection_detail_view() -> impl IntoElement {
                     let stats_line = if loading && song_count == 0 {
                         "Loading tracks…".to_owned()
                     } else {
-                        format!("{songs_label} • {total_mins} min")
+                        format!("{total_mins} min")
                     };
 
                     let tracks_for_play_all = playlist.tracks.clone();
@@ -128,7 +128,7 @@ fn collection_detail_view() -> impl IntoElement {
                                 .items_center()
                                 .justify_between()
                                 .gap_3()
-                                .child(back_button(store::close_collection)),
+                                .child(back_button(store::go_back)),
                         )
                         // Playlist Hero Header matching 04_playlist_detail_1.png
                         .child(

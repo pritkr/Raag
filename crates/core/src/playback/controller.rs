@@ -2,7 +2,7 @@
 //! [`QueueManager`], [`PrefetchCoordinator`], [`LoopbackProxy`], and platform audio backends.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use resonance_contract::{
     AppEvent, AudioBackend, AudioCodec, CacheStore, CodecBadgeInfo, CoreError, CoreResult,
@@ -32,8 +32,20 @@ pub struct PlaybackController {
     bus: EventBus,
     play_generation: Arc<AtomicU64>,
     pause_epoch: AtomicU64,
+    /// Latest user intent: true when playback should be running. Unlike
+    /// `pause_epoch`, this follows a Play issued after a Pause, so an in-flight
+    /// load is not re-paused by a pause the user already undid.
+    desired_playing: AtomicBool,
     last_now_playing_sync_ms: AtomicU64,
     last_resume_persist_ms: AtomicU64,
+    /// Last track generation whose end-of-track transition was consumed.
+    end_transition_generation: AtomicU64,
+    /// Consecutive native failures recovered without playback progress.
+    failed_recoveries: AtomicU64,
+    /// Position of the last native failure. The recovery budget only resets
+    /// when playback actually moves away from that position, never on a
+    /// Progress tick that repeats it.
+    failed_at_position_ms: AtomicU64,
     load_lock: Mutex<()>,
     fsm: Arc<Mutex<PlaybackFsm>>,
 }
@@ -61,8 +73,12 @@ impl PlaybackController {
             bus,
             play_generation: Arc::new(AtomicU64::new(0)),
             pause_epoch: AtomicU64::new(0),
+            desired_playing: AtomicBool::new(true),
             last_now_playing_sync_ms: AtomicU64::new(0),
             last_resume_persist_ms: AtomicU64::new(0),
+            end_transition_generation: AtomicU64::new(0),
+            failed_recoveries: AtomicU64::new(0),
+            failed_at_position_ms: AtomicU64::new(u64::MAX),
             load_lock: Mutex::new(()),
             fsm: Arc::new(Mutex::new(PlaybackFsm::from_restored_queue(restored_queue))),
         }
@@ -70,6 +86,33 @@ impl PlaybackController {
 
     pub fn current_generation(&self) -> u64 {
         self.play_generation.load(Ordering::SeqCst)
+    }
+
+    /// Claims the single end-of-track transition for `generation`.
+    ///
+    /// `Ended` telemetry and the position watchdog can both observe the same track
+    /// completion. Only the first caller may advance the queue, so a duplicate
+    /// event cannot silently skip the following track. A new load bumps the
+    /// generation, which re-arms the guard for the next track.
+    fn claim_end_transition(&self, generation: u64) -> bool {
+        if generation == 0 {
+            return true;
+        }
+        let mut observed = self.end_transition_generation.load(Ordering::SeqCst);
+        loop {
+            if observed == generation {
+                return false;
+            }
+            match self.end_transition_generation.compare_exchange(
+                observed,
+                generation,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => observed = actual,
+            }
+        }
     }
 
     pub fn with_offline_store(mut self, offline: Arc<dyn OfflineStore>) -> Self {
@@ -104,8 +147,22 @@ impl PlaybackController {
     }
 
     pub async fn set_sleep_timer(&self, state: SleepTimerState) {
-        let mut fsm = self.fsm.lock().await;
-        fsm.set_sleep_timer(state);
+        let restore_volume = {
+            let mut fsm = self.fsm.lock().await;
+            let restore = if matches!(state, SleepTimerState::Off) {
+                fsm.saved_volume_before_fade
+            } else {
+                None
+            };
+            fsm.set_sleep_timer(state);
+            restore
+        };
+        // Canceling during the final fade must not leave playback quieter.
+        if let Some(volume) = restore_volume
+            && let Err(err) = self.audio.set_volume(volume).await
+        {
+            log::debug!("non-fatal error: {err}");
+        }
     }
 
     pub async fn sleep_timer(&self) -> SleepTimerState {
@@ -214,8 +271,12 @@ impl PlaybackController {
             return self.load_and_play_current(0).await;
         }
         if should_stop_audio {
-            let _load_guard = self.load_lock.lock().await;
-            if let Err(err) = self.audio.stop().await {
+            // Stop only when no load is in flight. A blocked load holds the
+            // lock and stops its own superseded stream when it returns, so
+            // waiting here would freeze the UI for the whole network load.
+            if let Ok(_load_guard) = self.load_lock.try_lock()
+                && let Err(err) = self.audio.stop().await
+            {
                 log::debug!("non-fatal error: {err}");
             }
         }
@@ -227,14 +288,19 @@ impl PlaybackController {
         self.audio.set_active_generation(new_gen);
         self.proxy.advance_generation();
         {
-            let _load_guard = self.load_lock.lock().await;
-            if let Err(err) = self.audio.stop().await {
-                log::debug!("non-fatal error: {err}");
-            }
+            let mut fsm = self.fsm.lock().await;
+            fsm.clear_to_idle();
+            self.publish_and_persist(&fsm);
         }
-        let mut fsm = self.fsm.lock().await;
-        fsm.clear_to_idle();
-        self.publish_and_persist(&fsm);
+        // Stop only when no load is in flight. The generation bump fences the
+        // old load, which stops itself when it returns; waiting on the lock
+        // would block the UI for the whole network load. Holding it here means
+        // a newer play loads only after this stop has landed.
+        if let Ok(_load_guard) = self.load_lock.try_lock()
+            && let Err(err) = self.audio.stop().await
+        {
+            log::debug!("non-fatal error: {err}");
+        }
         Ok(())
     }
 
@@ -285,7 +351,7 @@ impl PlaybackController {
     }
 
     pub async fn set_volume(&self, volume: f32) -> CoreResult<()> {
-        let clamped = volume.clamp(0.0, 1.0);
+        let clamped = volume.clamp(0.0, resonance_contract::MAX_VOLUME);
         self.audio.set_volume(clamped).await?;
         let mut fsm = self.fsm.lock().await;
         fsm.snapshot.volume = clamped;
@@ -297,7 +363,12 @@ impl PlaybackController {
         let target = if muted {
             0.0
         } else {
-            self.fsm.lock().await.snapshot.volume.clamp(0.0, 1.0)
+            self.fsm
+                .lock()
+                .await
+                .snapshot
+                .volume
+                .clamp(0.0, resonance_contract::MAX_VOLUME)
         };
         self.audio.set_volume(target).await?;
         Ok(())
@@ -401,7 +472,19 @@ impl PlaybackController {
                 }),
             )
         } else {
-            let stream_res = self.provider.resolve_stream(&track.id).await;
+            // Promote the stream already resolved by the 50%/75% prefetch instead of
+            // paying for a second provider round-trip on the track-change critical path.
+            let cached = self
+                .proxy
+                .registered_stream(&track.id)
+                .filter(|s| !s.url.is_empty())
+                .filter(|s| {
+                    s.expires_at_unix_secs == 0 || s.expires_at_unix_secs > unix_secs() + 30
+                });
+            let stream_res = match cached {
+                Some(info) => Ok(info),
+                None => self.provider.resolve_stream(&track.id).await,
+            };
 
             // If a rapid track skip happened while resolving, cleanly abort without clobbering state.
             if self.play_generation.load(Ordering::SeqCst) != my_gen {
@@ -471,13 +554,15 @@ impl PlaybackController {
                 return Ok(());
             }
 
-            if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
+            if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch
+                && !self.desired_playing.load(Ordering::SeqCst)
+            {
                 let mut fsm = self.fsm.lock().await;
                 if self.play_generation.load(Ordering::SeqCst) == my_gen {
                     fsm.codec_badge = codec_badge;
                     fsm.snapshot.duration_ms = duration_ms;
                     fsm.snapshot.active_proxy_url = None;
-                    fsm.enter_paused();
+                    fsm.reassert_paused();
                     self.publish_and_persist(&fsm);
                 }
                 return Ok(());
@@ -500,8 +585,30 @@ impl PlaybackController {
             };
 
             self.audio.set_active_generation(my_gen);
-            if let Err(e) = self.audio.load_and_play(&proxy_url, meta.clone()).await {
+            let mut load_result = self.audio.load_and_play(&proxy_url, meta.clone()).await;
+            if load_result.is_err()
+                && self.play_generation.load(Ordering::SeqCst) == my_gen
+                && self.pause_epoch.load(Ordering::SeqCst) == start_pause_epoch
+            {
+                // A transient native failure (surface re-creation, device switch,
+                // expired segment) should not strand playback in an error state.
+                log::warn!("audio load failed for {}; retrying once", track.id);
+                load_result = self.audio.load_and_play(&proxy_url, meta.clone()).await;
+            }
+            if let Err(e) = load_result {
                 if self.play_generation.load(Ordering::SeqCst) != my_gen {
+                    return Ok(());
+                }
+                // The user paused while the load was in flight: honor the pause
+                // instead of surfacing a failure they no longer care about.
+                if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch
+                    && !self.desired_playing.load(Ordering::SeqCst)
+                {
+                    let mut fsm = self.fsm.lock().await;
+                    if self.play_generation.load(Ordering::SeqCst) == my_gen {
+                        fsm.reassert_paused();
+                        self.publish_and_persist(&fsm);
+                    }
                     return Ok(());
                 }
                 let mut fsm = self.fsm.lock().await;
@@ -511,20 +618,32 @@ impl PlaybackController {
             }
 
             if self.play_generation.load(Ordering::SeqCst) != my_gen {
-                let queue_empty = self.fsm.lock().await.snapshot.current_track.is_none();
-                if queue_empty && let Err(err) = self.audio.stop().await {
+                // This load was superseded by a clear/remove/skip. Stop it
+                // unless the current queue still points at this same track; the
+                // next load runs only after this one releases `load_lock`, so
+                // stopping here can never cut off newer playback.
+                let superseded = {
+                    let fsm = self.fsm.lock().await;
+                    !fsm.snapshot
+                        .current_track
+                        .as_ref()
+                        .is_some_and(|t| t.id == track.id)
+                };
+                if superseded && let Err(err) = self.audio.stop().await {
                     log::debug!("non-fatal error: {err}");
                 }
                 return Ok(());
             }
 
-            if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
+            if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch
+                && !self.desired_playing.load(Ordering::SeqCst)
+            {
                 if let Err(err) = self.audio.pause().await {
                     log::debug!("non-fatal error: {err}");
                 }
                 let mut fsm = self.fsm.lock().await;
                 if self.play_generation.load(Ordering::SeqCst) == my_gen {
-                    fsm.enter_paused();
+                    fsm.reassert_paused();
                     self.publish_and_persist(&fsm);
                 }
                 return Ok(());
@@ -550,8 +669,10 @@ impl PlaybackController {
                 if self.play_generation.load(Ordering::SeqCst) != my_gen {
                     return Ok(());
                 }
-                if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch {
-                    fsm.enter_paused();
+                if self.pause_epoch.load(Ordering::SeqCst) != start_pause_epoch
+                    && !self.desired_playing.load(Ordering::SeqCst)
+                {
+                    fsm.reassert_paused();
                     self.publish_and_persist(&fsm);
                     return Ok(());
                 }
@@ -650,6 +771,7 @@ impl PlaybackController {
     }
 
     pub async fn pause(&self) -> CoreResult<()> {
+        self.desired_playing.store(false, Ordering::SeqCst);
         self.pause_epoch.fetch_add(1, Ordering::SeqCst);
         self.audio.pause().await?;
         let mut fsm = self.fsm.lock().await;
@@ -675,10 +797,26 @@ impl PlaybackController {
     }
 
     pub async fn resume(&self) -> CoreResult<()> {
-        let needs_load = {
+        self.desired_playing.store(true, Ordering::SeqCst);
+        let (has_track, needs_load) = {
             let fsm = self.fsm.lock().await;
-            fsm.snapshot.active_proxy_url.is_none() && fsm.snapshot.current_track.is_some()
+            let errored = matches!(fsm.snapshot.state, PlayerState::Error(_));
+            (
+                fsm.snapshot.current_track.is_some(),
+                fsm.snapshot.active_proxy_url.is_none() || errored,
+            )
         };
+        if !has_track {
+            // A queue built by Play Next / Add to Queue on an idle player has a
+            // cursor but no loaded track; Play must start that item.
+            let queued = self.fsm.lock().await.snapshot.queue.current_index.is_some();
+            if !queued {
+                return Ok(());
+            }
+            return self.load_and_play_current(0).await;
+        }
+        // A failed stream is gone: playing after an error reloads it instead of
+        // resuming a dead native surface into a silent Playing state.
         if needs_load {
             let resume_pos = self.fsm.lock().await.snapshot.position_ms;
             return self.load_and_play_current(resume_pos).await;
@@ -700,9 +838,25 @@ impl PlaybackController {
     }
 
     pub async fn seek_ms(&self, position_ms: u64) -> CoreResult<()> {
-        let clamped = self.fsm.lock().await.clamp_seek(position_ms);
+        let generation = self.current_generation();
+        let clamped = {
+            let fsm = self.fsm.lock().await;
+            // Seek is meaningless with nothing loaded; never invent a position.
+            if fsm.snapshot.current_track.is_none() {
+                return Ok(());
+            }
+            fsm.clamp_seek(position_ms)
+        };
         self.audio.seek_ms(clamped).await?;
         let mut fsm = self.fsm.lock().await;
+        if self.current_generation() != generation {
+            // The track changed while the seek was in flight. The new track
+            // owns the native surface; do not move or persist its position.
+            let active_pos = fsm.snapshot.position_ms;
+            drop(fsm);
+            let _ = self.audio.seek_ms(active_pos).await;
+            return Ok(());
+        }
         fsm.apply_seek(clamped);
         self.last_resume_persist_ms.store(clamped, Ordering::SeqCst);
         self.publish_and_persist(&fsm);
@@ -839,6 +993,19 @@ impl PlaybackController {
     /// SponsorBlock (`music_offtopic`) auto-skip, pre-resolves the next queued track at >= 50%,
     /// and pre-warms Proxy v2 `next_track` chunks at >= 75%.
     pub async fn tick_position(&self, position_ms: u64) -> CoreResult<()> {
+        let generation = self.current_generation();
+        self.tick_position_for_generation(position_ms, generation)
+            .await
+    }
+
+    /// Progress tick attributed to the driver `generation` that produced it, so a
+    /// completion observed by the watchdog cannot advance the queue after that
+    /// generation already ended.
+    async fn tick_position_for_generation(
+        &self,
+        position_ms: u64,
+        generation: u64,
+    ) -> CoreResult<()> {
         let effects = {
             let mut fsm = self.fsm.lock().await;
             fsm.tick_position(position_ms)
@@ -852,7 +1019,7 @@ impl PlaybackController {
         );
 
         if effects.reached_end {
-            return self.on_track_ended().await;
+            return self.on_track_ended_for_generation(generation).await;
         }
 
         if let Some((video_id, target_ms)) = effects.sponsor_skip {
@@ -892,6 +1059,36 @@ impl PlaybackController {
     /// Handles track completion from the native audio driver (`SleepTimerState::EndOfTrack`,
     /// `RepeatMode::One`, queue advance, or `autoplay_next` radio expansion).
     pub async fn on_track_ended(&self) -> CoreResult<()> {
+        let generation = self.current_generation();
+        self.on_track_ended_for_generation(generation).await
+    }
+
+    /// Handles completion of the track belonging to `generation`.
+    pub async fn on_track_ended_for_generation(&self, generation: u64) -> CoreResult<()> {
+        // A completion that raced a manual skip or a fresh load belongs to a
+        // track that is no longer active; advancing now would skip the new one.
+        let active = self.current_generation();
+        if generation != 0 && active != 0 && generation != active {
+            log::debug!(
+                "ignoring stale end-of-track for generation {generation} (active {active})"
+            );
+            return Ok(());
+        }
+        // Only a track that is actually playing may complete. A completion
+        // that lands while paused (user pause) or before playback started
+        // (still loading/buffering) must not advance the queue behind their back.
+        let playing = {
+            let fsm = self.fsm.lock().await;
+            fsm.snapshot.state == PlayerState::Playing
+        };
+        if !playing {
+            log::debug!("ignoring end-of-track unless the track is playing");
+            return Ok(());
+        }
+        if !self.claim_end_transition(generation) {
+            log::debug!("ignoring duplicate end-of-track for generation {generation}");
+            return Ok(());
+        }
         let (end_of_track_sleep, repeat) = {
             let mut fsm = self.fsm.lock().await;
             let eot = matches!(fsm.sleep_timer, SleepTimerState::EndOfTrack);
@@ -900,13 +1097,25 @@ impl PlaybackController {
             }
             (eot, fsm.snapshot.queue.repeat)
         };
-        if end_of_track_sleep {
-            return self.pause().await;
+        let result = if end_of_track_sleep {
+            self.pause().await
+        } else if repeat == RepeatMode::One {
+            self.load_and_play_current(0).await
+        } else {
+            self.next().await
+        };
+        // Pausing at end of track/queue keeps the same generation but must not
+        // permanently consume the end signal: a later resume of this track can
+        // legitimately reach the end again.
+        if self.current_generation() == generation {
+            let _ = self.end_transition_generation.compare_exchange(
+                generation,
+                0,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
         }
-        if repeat == RepeatMode::One {
-            return self.load_and_play_current(0).await;
-        }
-        self.next().await
+        result
     }
 
     /// Processes unified telemetry from the native audio executor (`nsh/audio` or platform bridge).
@@ -934,10 +1143,16 @@ impl PlaybackController {
             AudioTelemetry::StateChanged { state, .. } => {
                 let mut fsm = self.fsm.lock().await;
                 if fsm.snapshot.current_track.is_some() {
-                    if let Err(err) = fsm.snapshot.state.transition(state) {
-                        log::debug!("non-fatal error: {err}");
+                    // Late "Playing" telemetry from before a user pause must not
+                    // restart playback state while the backend is paused.
+                    let stale_playing =
+                        state == PlayerState::Playing && fsm.snapshot.state == PlayerState::Paused;
+                    if !stale_playing {
+                        if let Err(err) = fsm.snapshot.state.transition(state) {
+                            log::debug!("non-fatal error: {err}");
+                        }
+                        self.publish_and_persist(&fsm);
                     }
-                    self.publish_and_persist(&fsm);
                 }
                 Ok(())
             }
@@ -962,13 +1177,23 @@ impl PlaybackController {
                 duration_ms,
                 ..
             } => {
+                // Real playback progress proves the backend recovered, but a
+                // Progress tick that repeats the failed position does not. A
+                // restart from a different position (new track or from 0) also
+                // counts as recovery.
+                let failed_pos = self.failed_at_position_ms.load(Ordering::SeqCst);
+                if failed_pos != u64::MAX && position_ms.abs_diff(failed_pos) >= 1_000 {
+                    self.failed_recoveries.store(0, Ordering::SeqCst);
+                    self.failed_at_position_ms.store(u64::MAX, Ordering::SeqCst);
+                }
                 if let Some(dur) = duration_ms.filter(|d| *d > 0) {
                     let mut fsm = self.fsm.lock().await;
                     if fsm.snapshot.duration_ms != dur {
                         fsm.snapshot.duration_ms = dur;
                     }
                 }
-                self.tick_position(position_ms).await?;
+                self.tick_position_for_generation(position_ms, active_gen)
+                    .await?;
 
                 let last_sync = self.last_now_playing_sync_ms.load(Ordering::SeqCst);
                 if position_ms.abs_diff(last_sync) >= 1_000 {
@@ -998,8 +1223,36 @@ impl PlaybackController {
                 }
                 Ok(())
             }
-            AudioTelemetry::Ended { .. } => self.on_track_ended().await,
+            AudioTelemetry::Ended { .. } => self.on_track_ended_for_generation(active_gen).await,
             AudioTelemetry::Failed { message, .. } => {
+                let (state, position_ms) = {
+                    let fsm = self.fsm.lock().await;
+                    (fsm.snapshot.state.clone(), fsm.snapshot.position_ms)
+                };
+                // A native stall reported while the user paused or stopped is not
+                // a reason to restart audio behind their back.
+                if !state.is_playing() && !state.is_busy() {
+                    log::debug!(
+                        "ignoring native playback failure while state is {}",
+                        state.name()
+                    );
+                    return Ok(());
+                }
+                // Recover a stalled native decoder once or twice at the current
+                // position before surfacing an error; a recovered Progress resets
+                // the budget. Persistent failures still end in `PlayerState::Error`.
+                self.failed_at_position_ms
+                    .store(position_ms, Ordering::SeqCst);
+                let attempt = self.failed_recoveries.fetch_add(1, Ordering::SeqCst);
+                if attempt < 2 {
+                    log::warn!(
+                        "native playback failed ({}); reloading at {} ms (recovery {})",
+                        redact_secrets(&message),
+                        position_ms,
+                        attempt + 1
+                    );
+                    return self.load_and_play_current(position_ms).await;
+                }
                 let safe = redact_secrets(&message);
                 let mut fsm = self.fsm.lock().await;
                 fsm.enter_error(safe.clone());
@@ -1014,6 +1267,12 @@ impl PlaybackController {
     }
 
     /// Handles external system commands from Android MediaSession / BecomingNoisy / Desktop MPRIS.
+    /// Whether an os/media-key audio-focus gain will actually resume music.
+    /// Video must only yield the audio session when this is true.
+    pub async fn will_resume_on_audio_focus_gain(&self) -> bool {
+        self.fsm.lock().await.paused_by_focus
+    }
+
     pub async fn handle_media_command(&self, cmd: MediaCommand) -> CoreResult<()> {
         match cmd {
             MediaCommand::Play => self.resume().await,
@@ -1025,8 +1284,14 @@ impl PlaybackController {
             MediaCommand::Stop => self.pause().await,
             MediaCommand::BecomingNoisy => self.pause().await,
             MediaCommand::AudioFocusLostTransient => {
-                let was_playing = self.fsm.lock().await.snapshot.state.is_playing();
-                if was_playing {
+                // A load that is still in flight also loses focus: without the
+                // busy check it completes a moment later and plays over the
+                // app that took audio focus.
+                let active = {
+                    let fsm = self.fsm.lock().await;
+                    fsm.snapshot.state.is_playing() || fsm.snapshot.state.is_busy()
+                };
+                if active {
                     self.pause().await?;
                     self.fsm.lock().await.paused_by_focus = true;
                 }

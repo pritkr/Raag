@@ -66,7 +66,7 @@ pub(super) enum RoomTaskCmd {
     SetQueuePermission(QueuePermission),
 }
 
-/// Embedded video playback command sent to `MpvVideoBackend` or `AndroidMedia3VideoBackend`.
+/// Transport command mirrored to the native NSH `<video>` element.
 #[derive(Debug, Clone)]
 pub enum VideoPlayerCmd {
     Load(VideoLoadRequest),
@@ -147,6 +147,7 @@ pub enum EngineCommand {
     ClearUpNext,
     ClearQueue,
     TogglePlayPause,
+    Pause,
     SeekMs(u64),
     SetVolume(f32),
     SetShuffle(bool),
@@ -446,6 +447,9 @@ pub enum LiveUpdate {
     VideoWatchHistoryLoaded(Vec<WatchHistoryItem>),
     VideoDownloadsLoaded(Vec<VideoDownloadRecord>),
     VideoBackendUpdated(VideoBackendSnapshot),
+    /// Video was paused by the engine because a media key is starting music.
+    /// Keeps the UI's video FSM in sync with the backend it did not drive.
+    VideoPausedForMusic,
     /// Failure loading the video open on the Watch screen (scoped, unlike `VideoError`).
     VideoWatchError {
         video_id: String,
@@ -459,6 +463,10 @@ pub enum LiveUpdate {
 pub struct AppEngine {
     pub(super) rt: Runtime,
     pub(super) data_dir: PathBuf,
+    /// Where native-video muxed downloads are staged for a `file://` player:
+    /// NSH's data directory on Android, its cache directory on Linux.
+    #[cfg(any(target_os = "android", target_os = "linux"))]
+    pub(super) native_stage_dir: PathBuf,
     pub(super) provider: Arc<HybridMusicProvider>,
     #[allow(dead_code)]
     pub(super) player_fetcher: Arc<PlayerScriptFetcher>,
@@ -489,6 +497,14 @@ pub struct AppEngine {
     pub(super) settings_tx: tokio::sync::mpsc::UnboundedSender<(SettingsV1, bool)>,
     pub(super) video_extractor: Arc<OnDeviceYouTubeExtractor>,
     pub(super) video_backend: Arc<dyn VideoBackend>,
+    /// Last user intent for video playback (true = play). A load can take
+    /// seconds, so the intent is applied again when the load completes.
+    pub(super) video_desired_playing: Arc<AtomicBool>,
+    /// Monotonic id of the newest video the user opened. Older, slower opens
+    /// must not clobber the newer video when their extraction finishes.
+    pub(super) video_open_generation: Arc<AtomicU64>,
+    /// Serializes backend loads so the newest open is the one that loads last.
+    pub(super) video_load_lock: Arc<tokio::sync::Mutex<()>>,
     pub(super) tx: Sender<LiveUpdate>,
     pub(super) rx: Receiver<LiveUpdate>,
 }
@@ -525,6 +541,26 @@ impl AppEngine {
     }
 }
 
+/// The app's NSH data and cache directories, read on the engine thread.
+///
+/// A packaged Android app is started by NSH's own activity, which never runs
+/// the JNI host that would set these paths, so the engine must adopt the
+/// directories NSH itself grants (`${dataDir}` and `${cacheDir}`) instead
+/// of falling back to `ProjectDirs` under a cache directory the OS may clear.
+/// On Linux the cache directory is where staged native-video playlists live:
+/// NSH's GTK media element opens a `file://` source, not a remote HLS URL.
+fn nsh_app_dirs() -> Option<(PathBuf, PathBuf)> {
+    static DIRS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
+    if let Some(dirs) = DIRS.get() {
+        return Some(dirs.clone());
+    }
+    let data_dir = nsh_core::data_dir()?;
+    let cache_dir = nsh_core::cache_dir()?;
+    let dirs = (data_dir, cache_dir);
+    let _ = DIRS.set(dirs.clone());
+    Some(dirs)
+}
+
 /// Spawns non-blocking background initialization of [`AppEngine`] if not already booting/ready.
 /// If a previous boot failed, calling `ensure_booting()` retries initialization cleanly.
 fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
@@ -558,10 +594,12 @@ fn ensure_booting_with_cmd(mut cmd: Option<EngineCommand>) {
         return;
     }
 
+    let nsh_dirs = nsh_app_dirs();
+
     if should_spawn
         && let Err(err) = std::thread::Builder::new()
             .name("raag-engine-boot".into())
-            .spawn(|| match AppEngine::boot() {
+            .spawn(move || match AppEngine::boot(nsh_dirs) {
                 Ok(engine) => {
                     let eng = Arc::new(engine);
                     let pending = {

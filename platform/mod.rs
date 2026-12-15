@@ -12,6 +12,7 @@ pub mod desktop;
 pub mod desktop_potoken;
 pub mod ios;
 pub mod mpv_video;
+pub mod native_video;
 pub mod nsh_audio;
 pub mod pcm_backend;
 
@@ -27,7 +28,11 @@ use std::sync::Arc;
 pub fn create_platform_audio_backend() -> Arc<dyn AudioBackend> {
     #[cfg(target_os = "android")]
     {
-        Arc::new(android::AndroidMediaBridge::new())
+        if android::android_jni_host_available() {
+            Arc::new(android::AndroidMediaBridge::new())
+        } else {
+            Arc::new(nsh_audio::NshAudioBackend::new())
+        }
     }
     #[cfg(target_os = "ios")]
     {
@@ -39,18 +44,13 @@ pub fn create_platform_audio_backend() -> Arc<dyn AudioBackend> {
     }
 }
 
-/// Creates the appropriate platform `VideoBackend` for the compiled target:
-/// - Desktop: Embedded `libmpv` (`MpvVideoBackend`)
-/// - Android: Media3 ExoPlayer bridge (`AndroidMedia3VideoBackend`)
+/// Creates the appropriate platform `VideoBackend` for the compiled target.
+///
+/// Every supported platform now renders in-app video through NSH's native
+/// `<video>` element (AVPlayerLayer, MediaPlayer/SurfaceView, GStreamer), so the
+/// backend only mirrors transport state and never opens a second player window.
 pub fn create_platform_video_backend() -> Arc<dyn VideoBackend> {
-    #[cfg(target_os = "android")]
-    {
-        Arc::new(mpv_video::AndroidMedia3VideoBackend::new())
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        Arc::new(mpv_video::MpvVideoBackend::new())
-    }
+    Arc::new(native_video::NativeVideoBackend::new())
 }
 
 /// Creates the zero-setup platform `PoTokenProvider` when available on the target OS:

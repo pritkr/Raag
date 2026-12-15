@@ -30,6 +30,25 @@ fn desktop_window_attributes() -> WindowAttributes {
     attrs
 }
 
+/// QA smoke hook: `--open-video <id>` opens the Watch screen shortly after boot.
+///
+/// Packaging smoke tests pass this flag to exercise real decode/playback without
+/// driving the UI (locked screens, headless runners). A normal launch never sees it.
+fn qa_open_video_from_args() {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--open-video" {
+            if let Some(video_id) = args.next().filter(|id| !id.is_empty()) {
+                spawn(async move {
+                    timer(std::time::Duration::from_millis(2_500)).await;
+                    store::open_video(video_id);
+                });
+            }
+            return;
+        }
+    }
+}
+
 /// Root Pure Rust NSH component referenced by `nsh.json` (`"root": "App"`).
 ///
 /// On Desktop (NSH window model v2), the host window is invisible and the app
@@ -39,6 +58,10 @@ fn desktop_window_attributes() -> WindowAttributes {
 pub fn App() -> impl IntoElement {
     platform::nsh_audio::mount_nsh_audio_driver();
     store::mount_live_engine_bridge();
+    static QA_LAUNCH_HOOK: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    if QA_LAUNCH_HOOK.set(()).is_ok() {
+        qa_open_video_from_args();
+    }
 
     app_window()
         .id("main")

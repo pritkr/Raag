@@ -243,8 +243,11 @@ impl AudioBackend for IosMediaBridge {
     }
 
     async fn set_volume(&self, volume: f32) -> CoreResult<()> {
+        // AVPlayer volume is 0.0..=1.0; the boost half needs an AVAudioEngine
+        // graph, which `AudioDspCapability` reports as unavailable here.
+        let (player_gain, _boost) = resonance_contract::split_volume(volume);
         if let Some(f) = current_callbacks().set_volume {
-            let _ok = f(volume.clamp(0.0, 1.0));
+            let _ok = f(player_gain);
         }
         Ok(())
     }

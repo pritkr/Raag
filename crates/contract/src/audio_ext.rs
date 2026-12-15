@@ -33,7 +33,7 @@ impl AudioDspCapability {
     pub fn detail_text(self) -> &'static str {
         match self {
             Self::NativePcmPipeline | Self::AndroidAudioProcessorJni => {
-                "32-bit float PCM pipeline active for ReplayGain, 10-band EQ, silence skip, and crossfade."
+                "32-bit float PCM pipeline active for ReplayGain, 10-band EQ, silence skip, crossfade, and 160% volume boost."
             }
             Self::ExternalUrlStreamOnly => {
                 "nsh/audio streams directly to the OS decoder. Full PCM DSP (EQ, ReplayGain, silence skip, crossfade) is gated until the custom Rust PCM sink lands."

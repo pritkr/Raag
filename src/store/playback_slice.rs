@@ -6,8 +6,8 @@
 
 use nsh_core::prelude::SharedString;
 use resonance_contract::{
-    CodecBadgeInfo, LyricsDocument, PlayerSnapshot, PlayerState, QueueState, RepeatMode,
-    ShuffleDeck, SleepTimerState, Track,
+    CodecBadgeInfo, LyricsDocument, MAX_VOLUME, PlayerSnapshot, PlayerState, QueueState,
+    RepeatMode, ShuffleDeck, SleepTimerState, Track,
 };
 use resonance_core::fixture::fixture_lyrics;
 use resonance_core::playback::QueueManager;
@@ -64,6 +64,11 @@ pub struct PlaybackSlice {
     pub codec_badge: Option<CodecBadgeInfo>,
     pub sleep_timer: SleepTimerState,
     pub palette_revision: u64,
+    /// Last non-zero volume, so unmute restores the level the user chose.
+    pub last_volume: f32,
+    /// Highest volume this audio path can render (160% with the DSP limiter,
+    /// 100% on backends that only expose native player gain).
+    pub max_volume: f32,
 }
 
 impl Default for PlaybackSlice {
@@ -130,6 +135,19 @@ impl PlaybackSlice {
             codec_badge: None,
             sleep_timer: SleepTimerState::Off,
             palette_revision: 0,
+            last_volume: 1.0,
+            max_volume: MAX_VOLUME,
+        }
+    }
+
+    /// Sets the ceiling the current audio backend can honour, clamping the level.
+    pub fn set_max_volume(&mut self, max: f32) {
+        self.max_volume = max.clamp(1.0, MAX_VOLUME);
+        if self.player.volume > self.max_volume {
+            self.player.volume = self.max_volume;
+        }
+        if self.last_volume > self.max_volume {
+            self.last_volume = self.max_volume;
         }
     }
 
@@ -301,10 +319,11 @@ impl PlaybackSlice {
                 false,
             )?
         } else {
+            // No next track (last item, repeat off) is a no-op. Restarting
+            // the last track here used to resurrect playback while paused.
             QueueManager::resolve_next_index(&self.player.queue)
                 .ok()
-                .flatten()
-                .unwrap_or_else(|| len.saturating_sub(1))
+                .flatten()?
         };
         self.activate_queue_index(next_idx, live, proxy_url_for)
     }
@@ -328,6 +347,11 @@ impl PlaybackSlice {
         } else {
             QueueManager::resolve_previous_index(&self.player.queue).ok()?
         };
+        // Already at the first track (repeat not All): Previous is a no-op,
+        // not a restart that resumes playback.
+        if Some(prev) == self.player.queue.current_index {
+            return None;
+        }
         self.activate_queue_index(prev, live, proxy_url_for)
     }
 
@@ -337,6 +361,11 @@ impl PlaybackSlice {
         live: bool,
         proxy_url_for: impl Fn(&str) -> String,
     ) -> Option<Track> {
+        // Tapping the row that is already current is not a track change; keep
+        // the position and the paused state.
+        if self.player.queue.current_index == Some(index) {
+            return None;
+        }
         if !live && self.player.queue.shuffle {
             QueueManager::shuffle_deck_sync_cursor(&mut self.shuffle_deck, index);
         }
@@ -476,15 +505,31 @@ impl PlaybackSlice {
     }
 
     pub fn set_volume(&mut self, volume: f32) {
-        self.player.volume = volume.clamp(0.0, 1.0);
+        self.player.volume = volume.clamp(0.0, self.max_volume);
+        if self.player.volume > 0.01 {
+            self.last_volume = self.player.volume;
+        }
     }
 
     pub fn adjust_volume(&mut self, delta: f32) {
-        self.player.volume = (self.player.volume + delta).clamp(0.0, 1.0);
+        self.player.volume = (self.player.volume + delta).clamp(0.0, self.max_volume);
+        if self.player.volume > 0.01 {
+            self.last_volume = self.player.volume;
+        }
     }
 
     pub fn toggle_mute(&mut self) {
-        self.player.volume = if self.player.volume > 0.01 { 0.0 } else { 1.0 };
+        if self.player.volume > 0.01 {
+            self.last_volume = self.player.volume;
+            self.player.volume = 0.0;
+        } else {
+            // Unmute must restore the level the user had before muting.
+            self.player.volume = if self.last_volume > 0.01 {
+                self.last_volume
+            } else {
+                1.0
+            };
+        }
     }
 
     pub fn total_queue_duration_ms(&self) -> u64 {
@@ -623,12 +668,34 @@ mod tests {
     }
 
     #[test]
-    fn volume_is_clamped_to_unit_interval() {
+    fn volume_supports_boost_up_to_the_backend_ceiling() {
         let mut slice = PlaybackSlice::new(true, fixture_tracks(), mock_proxy);
         slice.set_volume(1.6);
-        assert_eq!(slice.player.volume, 1.0);
+        assert_eq!(slice.player.volume, 1.6);
+        slice.set_volume(f32::MAX);
+        assert_eq!(slice.player.volume, MAX_VOLUME);
         slice.adjust_volume(-2.0);
         assert_eq!(slice.player.volume, 0.0);
+    }
+
+    #[test]
+    fn backend_without_dsp_caps_volume_at_100_percent() {
+        let mut slice = PlaybackSlice::new(true, fixture_tracks(), mock_proxy);
+        slice.set_volume(1.5);
+        slice.set_max_volume(1.0);
+        assert_eq!(slice.player.volume, 1.0);
+        slice.set_volume(1.5);
+        assert_eq!(slice.player.volume, 1.0);
+    }
+
+    #[test]
+    fn muting_preserves_and_restores_a_boosted_volume() {
+        let mut slice = PlaybackSlice::new(true, fixture_tracks(), mock_proxy);
+        slice.set_volume(1.4);
+        slice.toggle_mute();
+        assert_eq!(slice.player.volume, 0.0);
+        slice.toggle_mute();
+        assert!((slice.player.volume - 1.4).abs() < f32::EPSILON);
     }
 
     #[test]

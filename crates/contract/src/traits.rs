@@ -39,6 +39,8 @@ pub trait AudioBackend: Send + Sync {
     async fn pause(&self) -> CoreResult<()>;
     async fn stop(&self) -> CoreResult<()>;
     async fn seek_ms(&self, position_ms: u64) -> CoreResult<()>;
+    /// Sets the user volume in `0.0..=MAX_VOLUME`. Backends split the range with
+    /// `split_volume` and must ignore the boost half if they cannot render it.
     async fn set_volume(&self, volume: f32) -> CoreResult<()>;
     async fn position_ms(&self) -> u64;
     async fn update_now_playing(&self, meta: NowPlayingMetadata, playing: bool, position_ms: u64);

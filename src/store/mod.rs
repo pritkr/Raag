@@ -33,7 +33,9 @@ use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use resonance_contract::{CastDevice, CastSessionState, LocalFolderRoot, UpdateChannel};
+use resonance_contract::{
+    CastDevice, CastSessionState, LocalFolderRoot, MAX_VOLUME, UpdateChannel,
+};
 
 use crate::live_engine::{self, EngineCommand, LiveUpdate};
 
@@ -113,6 +115,18 @@ pub fn proxy_stream_url(video_id: &str) -> String {
 /// Normalizes a remote artwork URL and, when the live `LoopbackProxy` is running,
 /// routes it through `/artwork?url=...` for L1/L2 caching, connection pooling, and retries.
 pub fn resolve_artwork_url(raw: Option<String>) -> Option<String> {
+    resolve_artwork_url_sized(raw, None)
+}
+
+/// Like resolve_artwork_url, but rewrites Google CDN / ytimg URLs to a
+/// size bucket matched to the display slot (CSS px x2 for retina) so rows
+/// never download 544px art for a 44px tile. Buckets snap to
+/// 96/160/226/320/544 to maximise proxy-cache hits across similar slots.
+pub fn resolve_artwork_url_for_size(raw: Option<String>, size_px: f32) -> Option<String> {
+    resolve_artwork_url_sized(raw, Some(size_px))
+}
+
+fn resolve_artwork_url_sized(raw: Option<String>, size_px: Option<f32>) -> Option<String> {
     let url = raw?;
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -129,10 +143,21 @@ pub fn resolve_artwork_url(raw: Option<String>) -> Option<String> {
         trimmed.to_owned()
     };
 
+    let normalized = match size_px {
+        Some(px) => sized_artwork_url(&normalized, px),
+        None => normalized,
+    };
+
     if is_fixture_mode() || !normalized.starts_with("http") {
         return Some(normalized);
     }
     if normalized.starts_with("http://127.0.0.1") || normalized.starts_with("http://localhost") {
+        return Some(normalized);
+    }
+    // Android forbids cleartext for the platform (Java) image loader, so a
+    // loopback `http://127.0.0.1/artwork` URL never loads there. Thumbnails are
+    // public https assets; fetch them directly instead.
+    if cfg!(target_os = "android") {
         return Some(normalized);
     }
 
@@ -158,6 +183,150 @@ pub fn resolve_artwork_url(raw: Option<String>) -> Option<String> {
         return Some(format!("{base}/artwork?url={encoded}"));
     }
     Some(normalized)
+}
+
+/// Longest-edge bucket for a display slot of size_px CSS pixels (x2 retina).
+fn artwork_size_bucket(size_px: f32) -> u32 {
+    let target = (size_px * 2.0).ceil();
+    if target <= 96.0 {
+        96
+    } else if target <= 160.0 {
+        160
+    } else if target <= 226.0 {
+        226
+    } else if target <= 320.0 {
+        320
+    } else {
+        544
+    }
+}
+
+/// Rewrites a remote artwork URL to the bucket for size_px. Google CDN
+/// =wW-hH... suffixes keep aspect ratio and trailing flags; =sN... suffixes
+/// keep their flags; ytimg default thumbs upgrade to mq/hq. Non-remote,
+/// loopback-proxy, and unknown URLs pass through unchanged.
+fn sized_artwork_url(url: &str, size_px: f32) -> String {
+    if !url.starts_with("http")
+        || url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://localhost")
+    {
+        return url.to_owned();
+    }
+    let target = artwork_size_bucket(size_px);
+    if url.contains("ytimg.com") {
+        if url.contains("/default.jpg") {
+            let name = if target >= 320 {
+                "hqdefault.jpg"
+            } else {
+                "mqdefault.jpg"
+            };
+            return url.replace("/default.jpg", &format!("/{name}"));
+        }
+        if target >= 480 && url.contains("/mqdefault.jpg") {
+            return url.replace("/mqdefault.jpg", "/hqdefault.jpg");
+        }
+        return url.to_owned();
+    }
+    if !(url.contains("googleusercontent.com") || url.contains("ggpht.com")) {
+        return url.to_owned();
+    }
+    let Some((prefix, suffix)) = url.rsplit_once('=') else {
+        return url.to_owned();
+    };
+    if let Some(rest) = suffix.strip_prefix('w') {
+        let w_digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let Some(after_w) = rest.strip_prefix(&w_digits) else {
+            return url.to_owned();
+        };
+        let Some(after_h_prefix) = after_w.strip_prefix("-h") else {
+            return url.to_owned();
+        };
+        let h_digits: String = after_h_prefix
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        let Ok(w) = w_digits.parse::<u32>() else {
+            return url.to_owned();
+        };
+        let Ok(h) = h_digits.parse::<u32>() else {
+            return url.to_owned();
+        };
+        if w == 0 || h == 0 {
+            return url.to_owned();
+        }
+        let tail = &after_h_prefix[h_digits.len()..];
+        let scale = target as f32 / (w.max(h) as f32);
+        let new_w = ((w as f32 * scale).round() as u32).max(1);
+        let new_h = ((h as f32 * scale).round() as u32).max(1);
+        return format!("{prefix}=w{new_w}-h{new_h}{tail}");
+    }
+    if let Some(rest) = suffix.strip_prefix('s') {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return url.to_owned();
+        }
+        return format!("{prefix}=s{target}{}", &rest[digits.len()..]);
+    }
+    url.to_owned()
+}
+
+#[cfg(test)]
+mod artwork_url_tests {
+    use super::{resolve_artwork_url_for_size, sized_artwork_url};
+
+    #[test]
+    fn google_wh_suffix_rewritten_to_bucket() {
+        assert_eq!(
+            sized_artwork_url("https://lh3.googleusercontent.com/abc=w60-h60-l90-rj", 44.0),
+            "https://lh3.googleusercontent.com/abc=w96-h96-l90-rj"
+        );
+    }
+
+    #[test]
+    fn google_s_suffix_preserves_flags() {
+        assert_eq!(
+            sized_artwork_url("https://lh3.googleusercontent.com/abc=s176-c-k-no", 44.0),
+            "https://lh3.googleusercontent.com/abc=s96-c-k-no"
+        );
+    }
+
+    #[test]
+    fn wide_suffix_keeps_aspect_ratio() {
+        assert_eq!(
+            sized_artwork_url(
+                "https://lh3.googleusercontent.com/abc=w320-h180-l90-rj",
+                400.0
+            ),
+            "https://lh3.googleusercontent.com/abc=w544-h306-l90-rj"
+        );
+    }
+
+    #[test]
+    fn ytimg_default_thumb_upgraded_by_slot() {
+        assert_eq!(
+            sized_artwork_url("https://i.ytimg.com/vi/x/default.jpg", 44.0),
+            "https://i.ytimg.com/vi/x/mqdefault.jpg"
+        );
+        assert_eq!(
+            sized_artwork_url("https://i.ytimg.com/vi/x/default.jpg", 220.0),
+            "https://i.ytimg.com/vi/x/hqdefault.jpg"
+        );
+    }
+
+    #[test]
+    fn non_remote_and_loopback_urls_unchanged() {
+        let data = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=".to_owned();
+        assert_eq!(sized_artwork_url(&data, 44.0), data);
+        let proxy =
+            "http://127.0.0.1:9/artwork?url=https%3A%2F%2Fih3.googleusercontent.com%2Fx%3Dw60";
+        assert_eq!(sized_artwork_url(proxy, 44.0), proxy);
+    }
+
+    #[test]
+    fn resolve_for_size_keeps_data_uri() {
+        let raw = Some("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=".to_owned());
+        assert_eq!(resolve_artwork_url_for_size(raw.clone(), 44.0), raw);
+    }
 }
 
 pub fn enable_fixture_mode(enabled: bool) {
@@ -275,11 +444,26 @@ fn apply_live_update(update: LiveUpdate) {
             dsp_capability,
         } => {
             set_proxy_base_url(proxy_base_url);
+            // Only a backend that owns PCM can render the >100% limiter half.
+            let max_volume = if dsp_capability.is_active() {
+                MAX_VOLUME
+            } else {
+                1.0
+            };
+            let mut clamped_volume = None;
             playback_signal().update(|p| {
                 if p.player.current_track.is_none() && snapshot.current_track.is_some() {
                     p.player = snapshot;
                 }
+                let before = p.player.volume;
+                p.set_max_volume(max_volume);
+                if (p.player.volume - before).abs() > 1e-6 {
+                    clamped_volume = Some(p.player.volume);
+                }
             });
+            if let Some(volume) = clamped_volume {
+                live_engine::dispatch(EngineCommand::SetVolume(volume));
+            }
             library_signal().update(|l| l.cache_stats = cache_stats);
             settings_signal().update(|s| {
                 s.signed_in = signed_in;
@@ -722,6 +906,14 @@ fn apply_live_update(update: LiveUpdate) {
                 .map(|d| d.as_millis() as u64)
                 .unwrap_or(0);
             video_signal().update(|v| {
+                // A slower extraction for a video the user already left must
+                // not replace the video they are watching now.
+                if v.player.video_id.as_deref() != Some(detail.summary.id.as_str()) {
+                    return;
+                }
+                // If the user paused while the video was loading, the load must
+                // not re-assert playback when its detail finally arrives.
+                let paused_while_loading = !v.player.is_playing;
                 v.player.open_video(
                     detail.summary.id.clone(),
                     detail.summary.duration_secs,
@@ -729,6 +921,9 @@ fn apply_live_update(update: LiveUpdate) {
                     now_ms,
                 );
                 v.player.set_buffering(false, now_ms);
+                if paused_while_loading {
+                    v.player.is_playing = false;
+                }
                 // The optimistic caption choice may name a language this video
                 // doesn't ship; clear it so the menu reflects reality.
                 let caption_available = v.player.active_caption_lang.as_ref().is_some_and(|lang| {
@@ -746,6 +941,7 @@ fn apply_live_update(update: LiveUpdate) {
                 v.active_video_disliked =
                     v.disliked_video_ids.iter().any(|x| x == &detail.summary.id);
                 v.active_video = Some(*detail);
+                v.watch_opened = true;
                 v.loading_watch = false;
                 v.video_error = None;
                 v.watch_error = None;
@@ -796,6 +992,16 @@ fn apply_live_update(update: LiveUpdate) {
             video_signal().update(|v| {
                 v.backend_status = snap.backend_name;
                 v.hwdec_active = snap.hwdec_active;
+            });
+        }
+        LiveUpdate::VideoPausedForMusic => {
+            // An OS media key is starting music, and the engine paused the
+            // video backend. Apply it to the local FSM so the card/controls
+            // show paused and the next tap dispatches Play.
+            video_signal().update(|v| {
+                v.player.is_playing = false;
+                v.player.is_holding_2x = false;
+                v.player.hold_2x_pressed_at_ms = None;
             });
         }
         LiveUpdate::VideoWatchError { video_id, message } => {

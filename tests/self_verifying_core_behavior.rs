@@ -124,6 +124,7 @@ struct DeterministicAudio {
     loaded_urls: Mutex<Vec<String>>,
     stop_count: AtomicUsize,
     fail_next_load: AtomicBool,
+    fail_loads_remaining: AtomicUsize,
 }
 
 impl DeterministicAudio {
@@ -135,6 +136,7 @@ impl DeterministicAudio {
             loaded_urls: Mutex::new(Vec::new()),
             stop_count: AtomicUsize::new(0),
             fail_next_load: AtomicBool::new(false),
+            fail_loads_remaining: AtomicUsize::new(0),
         }
     }
 }
@@ -142,7 +144,12 @@ impl DeterministicAudio {
 #[async_trait]
 impl AudioBackend for DeterministicAudio {
     async fn load_and_play(&self, url: &str, _meta: NowPlayingMetadata) -> CoreResult<()> {
-        if self.fail_next_load.swap(false, Ordering::SeqCst) {
+        let fail_once = self.fail_next_load.swap(false, Ordering::SeqCst);
+        let fail_forced = self
+            .fail_loads_remaining
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if fail_once || fail_forced {
             return Err(CoreError::Playback(PlaybackError::Decode(
                 "injected decode failure".to_owned(),
             )));
@@ -511,8 +518,13 @@ async fn playback_controller_lifecycle_events_generation_fencing_and_error_recov
         Some("trk_2")
     );
 
-    // Audio backend failure -> Error state, then clean recovery on next play
+    // A one-shot native load failure self-heals with a single transparent retry.
     audio.fail_next_load.store(true, Ordering::SeqCst);
+    ctrl.play_track(t1.clone()).await.unwrap();
+    assert_eq!(ctrl.snapshot().await.state, PlayerState::Playing);
+
+    // Two consecutive failures (load + retry) surface an error, then recover on next play.
+    audio.fail_loads_remaining.store(2, Ordering::SeqCst);
     let err = ctrl.play_track(t1.clone()).await.unwrap_err();
     assert!(matches!(err, CoreError::Playback(PlaybackError::Decode(_))));
     assert!(matches!(ctrl.snapshot().await.state, PlayerState::Error(_)));

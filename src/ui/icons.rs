@@ -86,6 +86,7 @@ pub enum IconKind {
     Repeat,
     RepeatOne,
     VolumeHigh,
+    VolumeBoost,
     VolumeMute,
     Cast,
     Miniplayer,
@@ -227,6 +228,9 @@ fn svg_markup_for(kind: IconKind, hex: &str, size_px: f32) -> String {
         IconKind::VolumeHigh => format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{hex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>"#
         ),
+        IconKind::VolumeBoost => format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{hex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 10.5a5 5 0 0 1 0 5"/><line x1="19" x2="19" y1="2" y2="7"/><line x1="16.5" x2="21.5" y1="4.5" y2="4.5"/></svg>"#
+        ),
         IconKind::VolumeMute => format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{hex}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>"#
         ),
@@ -362,6 +366,17 @@ pub fn icon(
     .w(px(size_px))
     .h(px(size_px))
     .object_fit(ResizeMode::Contain)
+}
+
+/// Speaker glyph for a level: muted at 0, boosted above 100%, normal in between.
+pub fn volume_icon_kind(volume: f32) -> IconKind {
+    if volume <= 0.01 {
+        IconKind::VolumeMute
+    } else if volume > 1.0 {
+        IconKind::VolumeBoost
+    } else {
+        IconKind::VolumeHigh
+    }
 }
 
 /// Renders a reactive SVG icon whose `IconKind` itself is reactive (e.g., Play/Pause, Heart/HeartFilled).

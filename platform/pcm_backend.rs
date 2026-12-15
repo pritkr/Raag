@@ -113,6 +113,8 @@ enum PcmWorkerCmd {
     SeekMs(u64),
     Stop,
     UpdateDsp(DspConfig),
+    /// The part of the user volume above 100%, rendered by `DspPipeline`'s limiter.
+    SetVolumeBoost(f32),
     SetSpeed {
         speed: f32,
         preserve_pitch: bool,
@@ -494,9 +496,23 @@ impl AudioBackend for PcmAudioBackend {
     }
 
     async fn set_volume(&self, volume: f32) -> CoreResult<()> {
-        let clamped = volume.clamp(0.0, 1.0);
+        // Up to 100% rides the RT gain ramp on the decoded stream; above 100% is
+        // pre-gain into the DSP limiter, so the two multiply back to `volume`.
+        let (player_gain, boost) = resonance_contract::split_volume(volume);
         self.target_gain_bits
-            .store(clamped.to_bits() as u64, Ordering::SeqCst);
+            .store(player_gain.to_bits() as u64, Ordering::SeqCst);
+        #[cfg(all(
+            feature = "desktop-pcm",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        ))]
+        if let Some(ref tx) = self.worker_tx {
+            let _ignored = tx.send(PcmWorkerCmd::SetVolumeBoost(boost)).is_ok();
+        }
+        #[cfg(not(all(
+            feature = "desktop-pcm",
+            any(target_os = "linux", target_os = "macos", target_os = "windows")
+        )))]
+        let _ = boost;
         Ok(())
     }
 
@@ -700,6 +716,7 @@ fn run_cpal_worker(
                     track_generation = generation;
                     cursor_frame = 0;
                     ended_emitted = false;
+                    engine.reset_boost_tail();
                     frames_played.store(0, Ordering::SeqCst);
                     let _ignored = telemetry_tx
                         .send(AudioTelemetry::Buffering {
@@ -732,14 +749,19 @@ fn run_cpal_worker(
                         cursor_frame = target_frame.min(total_frames);
                         ended_emitted = false;
                     }
+                    engine.reset_boost_tail();
                 }
                 PcmWorkerCmd::Stop => {
                     active_track = None;
                     cursor_frame = 0;
                     ended_emitted = false;
+                    engine.reset_boost_tail();
                 }
                 PcmWorkerCmd::UpdateDsp(cfg) => {
                     engine.apply_command(PcmEngineCommand::UpdateDsp(cfg));
+                }
+                PcmWorkerCmd::SetVolumeBoost(boost) => {
+                    engine.apply_command(PcmEngineCommand::SetVolumeBoost(boost));
                 }
                 PcmWorkerCmd::SetSpeed {
                     speed,
@@ -775,6 +797,8 @@ fn run_cpal_worker(
 
             if cursor_frame >= total_frames && !ended_emitted {
                 ended_emitted = true;
+                // The limiter holds the last few milliseconds; render them now.
+                engine.flush_boost_tail();
                 let _ignored = telemetry_tx
                     .send(AudioTelemetry::Ended {
                         generation: track_generation,

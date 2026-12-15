@@ -283,7 +283,7 @@ impl SettingsSlice {
 
         playback.player.sponsorblock_enabled = persisted.sponsorblock_enabled;
         playback.player.offline_mode = persisted.offline_mode;
-        playback.player.volume = persisted.volume.clamp(0.0, 1.0);
+        playback.player.volume = persisted.volume.clamp(0.0, playback.max_volume);
         playback.player.queue.autoplay_radio = persisted.autoplay_radio;
     }
 
@@ -314,7 +314,10 @@ impl SettingsSlice {
         settings.wifi_only_downloads = self.wifi_only_downloads;
         settings.offline_quality = self.offline_quality;
         settings.keep_liked_songs_offline = self.keep_liked_songs_offline;
-        settings.volume = playback.player.volume.clamp(0.0, 1.0);
+        settings.volume = playback
+            .player
+            .volume
+            .clamp(0.0, resonance_contract::MAX_VOLUME);
         settings.autoplay_radio = playback.player.queue.autoplay_radio;
         settings.atr_watchtime_sync = self.atr_watchtime_sync;
         settings.offline_quota_bytes = self.offline_quota_bytes;

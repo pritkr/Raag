@@ -532,6 +532,16 @@ struct AndroidJniHost {
 #[cfg(target_os = "android")]
 static ANDROID_JNI_HOST: OnceLock<AndroidJniHost> = OnceLock::new();
 
+/// `true` once the Kotlin host has installed its JNI bridge.
+///
+/// `nsh package` APKs run NSH's generic `AppActivity` without the optional
+/// Gradle host, so Android falls back to NSH's native audio player instead of
+/// failing every playback attempt with `AndroidJniHost not initialized`.
+#[cfg(target_os = "android")]
+pub fn android_jni_host_available() -> bool {
+    ANDROID_JNI_HOST.get().is_some()
+}
+
 #[cfg(target_os = "android")]
 pub struct JniBridgeInvoker;
 
@@ -1271,7 +1281,10 @@ impl AudioBackend for AndroidMediaBridge {
     }
 
     async fn set_volume(&self, volume: f32) -> CoreResult<()> {
-        self.invoker.audio_set_volume(volume)
+        // Kotlin splits this into ExoPlayer's 0..=1 gain and the Media3 DSP
+        // processor's boost, so `ResonanceDspAudioProcessor` owns the upper range.
+        self.invoker
+            .audio_set_volume(volume.clamp(0.0, resonance_contract::MAX_VOLUME))
     }
 
     async fn position_ms(&self) -> u64 {
@@ -1958,6 +1971,13 @@ impl AndroidDspHandle {
         }
     }
 
+    /// Applies the `100%..=160%` part of the user volume to this pipeline.
+    pub fn set_volume_boost(&self, boost: f32) {
+        if let Ok(mut pipeline) = self.pipeline.lock() {
+            pipeline.set_volume_boost(boost);
+        }
+    }
+
     /// Processes little-endian PCM-16 or PCM-F32 bytes from `input` into `output`.
     /// Returns `true` to keep the processed audio block, or `false` if skipped as silence.
     pub fn process_pcm_bytes(&self, input: &[u8], output: &mut [u8], is_float: bool) -> bool {
@@ -2235,6 +2255,21 @@ pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nat
         Ok(())
     })
     .resolve::<jni::errors::LogErrorAndDefault>();
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_resonance_ytmusic_ResonanceDspAudioProcessor_nativeSetVolumeBoost(
+    _env: jni::EnvUnowned<'_>,
+    _class: jni::objects::JClass<'_>,
+    handle: jni::sys::jlong,
+    boost: jni::sys::jfloat,
+) {
+    let _ = std::panic::catch_unwind(|| {
+        if let Some(dsp) = get_dsp_handle(handle) {
+            dsp.set_volume_boost(boost);
+        }
+    });
 }
 
 #[cfg(target_os = "android")]

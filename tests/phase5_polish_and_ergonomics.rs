@@ -69,7 +69,8 @@ fn phase5_mini_player_now_playing_volume_lyrics_queue_and_offline_toast() -> Res
     app.press("label:Mute")?;
     app.wait_for("Volume 0%")?;
     app.press("label:Unmute")?;
-    app.wait_for("Volume 100%")?;
+    // Unmute restores the level the user had before muting, not 100%.
+    app.wait_for("Volume 90%")?;
 
     // 3. Open Synced Lyrics -> verify Synced badge + Line counter + -5s / +5s micro-seek
     app.press("Open Lyrics")?;

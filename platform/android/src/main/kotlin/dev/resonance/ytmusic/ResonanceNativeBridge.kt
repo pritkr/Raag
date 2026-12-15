@@ -65,6 +65,10 @@ object ResonanceNativeBridge {
     @Volatile
     private var serviceRef: WeakReference<PlaybackForegroundService>? = null
 
+    /** Last music volume, replayed when the service is (re)bound after a cold start. */
+    @Volatile
+    private var lastAudioVolume: Float = 1.0f
+
     @Volatile
     private var activityRef: WeakReference<MainActivity>? = null
 
@@ -96,6 +100,9 @@ object ResonanceNativeBridge {
     fun registerService(service: PlaybackForegroundService) {
         appContext = service.applicationContext
         serviceRef = WeakReference(service)
+        // The Rust engine dispatches the persisted volume before Android binds the
+        // service; replay it so a cold start does not fall back to 100%.
+        mainHandler.post { service.setVolume(lastAudioVolume) }
         val (pendingAudio, pendingVideo) = synchronized(pendingLock) {
             val audioItem = pendingLoad
             val videoItem = pendingVideoLoad
@@ -230,6 +237,7 @@ object ResonanceNativeBridge {
 
     @JvmStatic
     fun audioSetVolume(volume: Float) {
+        lastAudioVolume = volume
         mainHandler.post { serviceRef?.get()?.setVolume(volume) }
     }
 
@@ -422,7 +430,7 @@ object ResonanceNativeBridge {
 
     @JvmStatic
     fun videoSetVolume(volume: Float) {
-        mainHandler.post { serviceRef?.get()?.setVolume(volume) }
+        mainHandler.post { serviceRef?.get()?.setVideoVolume(volume) }
     }
 
     @JvmStatic
@@ -490,6 +498,7 @@ object ResonanceNativeBridge {
     external fun nativeOnLocalFolderPicked(treeUri: String)
 
     init {
+        runCatching { System.loadLibrary("nsh") }
         runCatching { System.loadLibrary("resonance") }
     }
 }

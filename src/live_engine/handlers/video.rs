@@ -91,6 +91,8 @@ impl AppEngine {
         let cache = self.cache.clone();
         let artwork = self.artwork.clone();
         let data_dir = self.data_dir.clone();
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        let native_stage_dir = self.native_stage_dir.clone();
         let tx = self.tx.clone();
 
         match cmd {
@@ -151,7 +153,17 @@ impl AppEngine {
                 volume,
                 rate_centi,
             } => {
+                // Opening a video is an intent to play. Bump synchronously so
+                // older, slower opens can tell they have been superseded.
+                let open_gen = self.video_open_generation.fetch_add(1, Ordering::SeqCst) + 1;
+                self.video_desired_playing.store(true, Ordering::SeqCst);
+                let latest_open = self.video_open_generation.clone();
+                let desired_playing = self.video_desired_playing.clone();
+                let load_lock = self.video_load_lock.clone();
                 self.rt.spawn(async move {
+                    if latest_open.load(Ordering::SeqCst) != open_gen {
+                        return;
+                    }
                     let saved_db = cache
                         .video_state()
                         .get_resume_position_secs(&video_id)
@@ -170,6 +182,61 @@ impl AppEngine {
                         .await
                     {
                         Ok(detail) => {
+                            // Android's host opens media through
+                            // `MediaPlayer.setDataSource(Context, Uri)`, which rejects
+                            // http(s) sources ("No content provider") and cannot parse
+                            // a `file://` HLS master. Linux's GTK element attaches
+                            // neither an https master nor a streams-aware playlist
+                            // (`Adaptive demuxer is not streams-aware`). Stage the
+                            // HLS segments remuxed to a local TS (below); the
+                            // platform decoder plays it from disk.
+                            #[cfg(any(target_os = "android", target_os = "linux"))]
+                            let detail = {
+                                let mut detail = detail;
+                                // The platform elements cannot open the
+                                // remote HLS master (Android MediaPlayer
+                                // rejects it through its Context data
+                                // source; GTK fails to preroll it), and
+                                // googlevideo caps progressive downloads
+                                // at ~3 MiB without a PO token. Download
+                                // the HLS segment slices instead and
+                                // remux audio+video into one local TS.
+                                let video_dir = native_stage_dir.join("videos");
+                                let master_url = detail.native_hls_url.clone();
+                                match master_url {
+                                    Some(master_url) => {
+                                        match resonance_core::media_stage::stage_hls_ts(
+                                            &video_dir,
+                                            &detail.summary.id,
+                                            &master_url,
+                                            resonance_core::media_stage::MAX_VIDEO_BYTES,
+                                        )
+                                        .await
+                                        {
+                                            Ok(path) => {
+                                                log::info!(
+                                                    "staged remuxed HLS video for {} at {}",
+                                                    detail.summary.id,
+                                                    path.display()
+                                                );
+                                                detail.native_hls_url =
+                                                    Some(format!("file://{}", path.display()));
+                                            }
+                                            Err(err) => {
+                                                log::warn!(
+                                                    "HLS video staging failed for {}: {err}",
+                                                    detail.summary.id
+                                                );
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        log::warn!("no HLS master for {}", detail.summary.id);
+                                    }
+                                }
+                                detail
+                            };
+
                             let resume_secs = VideoPlayerFsm::compute_resume_position_secs(
                                 saved_secs,
                                 detail.summary.duration_secs,
@@ -267,7 +334,19 @@ impl AppEngine {
                                 rate_centi: rate_centi.clamp(25, 250),
                             };
                             let video_id_for_error = detail.summary.id.clone();
+                            // Only the newest open may touch the backend (a
+                            // slower older open must not replace it), and the
+                            // load serialization makes the newest one land last.
+                            let _load_guard = load_lock.lock().await;
+                            if latest_open.load(Ordering::SeqCst) != open_gen {
+                                return;
+                            }
                             let load_result = backend.load_video(req).await;
+                            // A pause that arrived while extracting/downstaging
+                            // must win over the backend's autoplay-on-load.
+                            if load_result.is_ok() && !desired_playing.load(Ordering::SeqCst) {
+                                let _ignored = backend.pause().await.is_ok();
+                            }
                             let snap = backend.snapshot().await;
                             let _ignored = tx
                                 .send(LiveUpdate::VideoDetailLoaded {
@@ -456,7 +535,9 @@ impl AppEngine {
                             .iter()
                             .filter(|s| s.has_audio && !s.is_audio_only)
                             .max_by_key(|s| (s.height, s.bitrate_bps))
-                            .or_else(|| detail.select_video_stream(&preferred_quality))
+                            // Never fall back to a video-only rung: a download
+                            // has to be a single muxed file.
+                            .or_else(|| detail.native_muxed_stream(&preferred_quality))
                             .cloned(),
                     };
 
@@ -738,11 +819,35 @@ impl AppEngine {
                 });
             }
             EngineCommand::VideoPlayer(player_cmd) => {
+                // Record the intent before spawning so it is ordered with the
+                // commands as they were dispatched, not as tasks get scheduled.
+                match &player_cmd {
+                    VideoPlayerCmd::Play => {
+                        self.video_desired_playing.store(true, Ordering::SeqCst);
+                    }
+                    VideoPlayerCmd::Pause | VideoPlayerCmd::Stop => {
+                        self.video_desired_playing.store(false, Ordering::SeqCst);
+                    }
+                    _ => {}
+                }
+                let desired_playing = self.video_desired_playing.clone();
+                let load_lock = self.video_load_lock.clone();
                 self.rt.spawn(async move {
+                    // Video commands must reach the backend in dispatch order.
+                    // One lock serializes Load/Play/Pause/Seek so a rapid
+                    // Pause→Play double tap cannot execute out of order and leave
+                    // the video stuck paused while the store says playing.
+                    let _cmd_guard = load_lock.lock().await;
                     match player_cmd {
                         VideoPlayerCmd::Load(req) => {
                             let video_id = req.video_id.clone();
-                            if let Err(err) = backend.load_video(req).await {
+                            // Reloads (quality changes) autoplay in the backend,
+                            // so re-apply a pause that was already requested.
+                            let result = backend.load_video(req).await;
+                            if result.is_ok() && !desired_playing.load(Ordering::SeqCst) {
+                                let _ignored = backend.pause().await.is_ok();
+                            }
+                            if let Err(err) = result {
                                 let _ignored = tx
                                     .send(LiveUpdate::VideoWatchError {
                                         video_id,

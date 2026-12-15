@@ -244,6 +244,7 @@ pub fn pending_video_detail(video_id: &str) -> VideoDetail {
         storyboards: Vec::new(),
         video_streams: Vec::new(),
         audio_streams: Vec::new(),
+        native_hls_url: None,
         captions: Vec::new(),
         related_videos: Vec::new(),
         sponsor_segments: Vec::new(),
@@ -403,6 +404,7 @@ pub fn fixture_video_detail(video_id: &str) -> VideoDetail {
                 has_audio: true,
             },
         ],
+        native_hls_url: None,
         captions: vec![
             CaptionTrack {
                 lang_code: "en".into(),

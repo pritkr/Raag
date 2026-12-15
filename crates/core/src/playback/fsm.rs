@@ -58,7 +58,24 @@ pub struct PlaybackFsm {
 }
 
 impl PlaybackFsm {
-    pub fn from_restored_queue(restored_queue: QueueState) -> Self {
+    pub fn from_restored_queue(mut restored_queue: QueueState) -> Self {
+        // A persisted cursor/position can be stale or corrupted. Normalize it
+        // before exposing the queue, otherwise Play is dead on an out-of-range
+        // cursor and a resume can start past the end of the track.
+        if restored_queue.items.is_empty() {
+            restored_queue.current_index = None;
+        } else if restored_queue
+            .current_index
+            .map_or(true, |i| i >= restored_queue.items.len())
+        {
+            restored_queue.current_index = Some(0);
+        }
+        if let Some(track) = restored_queue.current_track() {
+            if track.duration_ms > 0 {
+                restored_queue.resume_position_ms =
+                    restored_queue.resume_position_ms.min(track.duration_ms);
+            }
+        }
         let current_track = restored_queue.current_track().cloned();
         let resume_pos = restored_queue.resume_position_ms;
         let duration_ms = current_track.as_ref().map_or(0, |t| t.duration_ms);
@@ -137,6 +154,16 @@ impl PlaybackFsm {
         self.snapshot.queue.resume_position_ms = self.snapshot.position_ms;
     }
 
+    /// Re-asserts a pause that a late load outcome must not undo. Unlike a
+    /// user pause, this keeps the "resume when audio focus returns" intent.
+    pub fn reassert_paused(&mut self) {
+        let paused_by_focus = self.paused_by_focus;
+        if self.snapshot.state != PlayerState::Paused {
+            self.enter_paused();
+            self.paused_by_focus = paused_by_focus;
+        }
+    }
+
     pub fn enter_error(&mut self, message: impl Into<String>) {
         self.transition_state(PlayerState::Error(message.into()));
     }
@@ -152,6 +179,7 @@ impl PlaybackFsm {
         self.sponsor_segments.clear();
         self.skipped_segments.clear();
         self.codec_badge = None;
+        self.ended_triggered = false;
         self.transition_state(PlayerState::Idle);
     }
 
@@ -227,30 +255,31 @@ impl PlaybackFsm {
         };
 
         let dur_secs = dur_ms as f64 / 1000.0;
-        let sponsor_skip = if self.snapshot.sponsorblock_enabled {
-            self.sponsor_segments
-                .iter()
-                .enumerate()
-                .find(|(idx, seg)| {
-                    !self.skipped_segments.contains(idx)
-                        && seg.fits_duration(dur_secs)
-                        && seg.contains_ms(clamped_pos)
-                })
-                .map(|(idx, seg)| (idx, (seg.end_secs * 1000.0) as u64))
-        } else {
-            None
-        }
-        .map(|(idx, target_ms)| {
-            self.skipped_segments.insert(idx);
-            (
-                self.snapshot
-                    .current_track
-                    .as_ref()
-                    .map(|t| t.id.clone())
-                    .unwrap_or_default(),
-                target_ms,
-            )
-        });
+        let sponsor_skip =
+            if self.snapshot.sponsorblock_enabled && self.snapshot.state == PlayerState::Playing {
+                self.sponsor_segments
+                    .iter()
+                    .enumerate()
+                    .find(|(idx, seg)| {
+                        !self.skipped_segments.contains(idx)
+                            && seg.fits_duration(dur_secs)
+                            && seg.contains_ms(clamped_pos)
+                    })
+                    .map(|(idx, seg)| (idx, (seg.end_secs * 1000.0) as u64))
+            } else {
+                None
+            }
+            .map(|(idx, target_ms)| {
+                self.skipped_segments.insert(idx);
+                (
+                    self.snapshot
+                        .current_track
+                        .as_ref()
+                        .map(|t| t.id.clone())
+                        .unwrap_or_default(),
+                    target_ms,
+                )
+            });
 
         let upcoming = QueueManager::peek_upcoming_track_id(&self.snapshot.queue);
         let prefetch = PrefetchThresholds::evaluate(
@@ -357,6 +386,8 @@ mod tests {
         QueueManager::replace(&mut q, vec![sample_track("t1", 200_000)], 0).unwrap();
         let mut fsm = PlaybackFsm::from_restored_queue(q);
         fsm.begin_loading(0).unwrap();
+        // Sponsor skips only fire while Playing (paused progress must not seek).
+        fsm.enter_playing();
         fsm.sponsor_segments.push(SponsorSegment {
             start_secs: 10.0,
             end_secs: 25.0,

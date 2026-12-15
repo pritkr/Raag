@@ -9,8 +9,8 @@ import java.nio.ByteBuffer
 
 /**
  * Zero-copy Media3 [BaseAudioProcessor] routing decoded PCM direct [ByteBuffer]s
- * straight into Raag's Rust `DspPipeline` (10-band EQ, ReplayGain, Silence Skip)
- * without JVM byte-array copies.
+ * straight into Raag's Rust `DspPipeline` (10-band EQ, ReplayGain, Silence Skip,
+ * >100% volume boost) without JVM byte-array copies.
  */
 @OptIn(UnstableApi::class)
 class ResonanceDspAudioProcessor : BaseAudioProcessor() {
@@ -18,6 +18,9 @@ class ResonanceDspAudioProcessor : BaseAudioProcessor() {
     private val handleLock = Any()
     private var dspHandle: Long = 0L
     private var isFloatPcm: Boolean = false
+
+    /** The part of the user volume above 100% (1.0..=1.6), applied by the Rust limiter. */
+    private var volumeBoost: Float = 1.0f
 
     override fun onConfigure(
         inputAudioFormat: AudioProcessor.AudioFormat
@@ -36,8 +39,22 @@ class ResonanceDspAudioProcessor : BaseAudioProcessor() {
                 inputAudioFormat.sampleRate,
                 inputAudioFormat.channelCount
             )
+            if (dspHandle != 0L) {
+                nativeSetVolumeBoost(dspHandle, volumeBoost)
+            }
         }
         return inputAudioFormat
+    }
+
+    /** Applies >100% volume boost; remembered until the next handle is configured. */
+    fun setVolumeBoost(boost: Float) {
+        synchronized(handleLock) {
+            volumeBoost = boost.coerceIn(1.0f, 1.6f)
+            val handle = dspHandle
+            if (handle != 0L) {
+                nativeSetVolumeBoost(handle, volumeBoost)
+            }
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -114,6 +131,9 @@ class ResonanceDspAudioProcessor : BaseAudioProcessor() {
             outputBuffer: ByteBuffer,
             isFloat: Boolean
         ): Boolean
+
+        @JvmStatic
+        external fun nativeSetVolumeBoost(handle: Long, boost: Float)
 
         @JvmStatic
         external fun nativeUpdateDspConfig(

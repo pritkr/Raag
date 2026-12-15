@@ -76,6 +76,9 @@ impl PrefetchCoordinator {
                     return;
                 }
                 tokio::spawn(async move {
+                    if proxy.registered_stream(&video_id).is_some() {
+                        return;
+                    }
                     if let Ok(stream_info) = provider.resolve_stream(&video_id).await {
                         proxy.register_next_stream(stream_info);
                     }
@@ -86,10 +89,18 @@ impl PrefetchCoordinator {
                     return;
                 }
                 tokio::spawn(async move {
-                    if let Ok(stream_info) = provider.resolve_stream(&video_id).await
-                        && let Err(err) = proxy
-                            .warm_next_track(stream_info, NEXT_TRACK_PREWARM_CHUNKS)
-                            .await
+                    // The 50% threshold already resolved this stream; reuse it rather
+                    // than resolving the same video twice before warm-up.
+                    let stream_info = match proxy.registered_stream(&video_id) {
+                        Some(info) => info,
+                        None => match provider.resolve_stream(&video_id).await {
+                            Ok(info) => info,
+                            Err(_) => return,
+                        },
+                    };
+                    if let Err(err) = proxy
+                        .warm_next_track(stream_info, NEXT_TRACK_PREWARM_CHUNKS)
+                        .await
                     {
                         log::debug!("prefetch warm_next_track failed for {video_id}: {err}");
                     }
