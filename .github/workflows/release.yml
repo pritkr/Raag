@@ -198,7 +198,9 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
             rm -f "$CERT_PATH"
           else
-            echo "Apple signing secrets not configured; producing ad-hoc unsigned bundle"
+            echo "Apple signing secrets not configured; ad-hoc signing the bundle"
+            codesign --force --deep --sign - "$APP_BUNDLE"
+            codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
           fi
 
           ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "dist-macos/${{ env.APP_NAME }}-macos-universal.zip"
@@ -404,7 +406,7 @@ jobs:
           mkdir -p "$PKG_ROOT/DEBIAN" "$PKG_ROOT/opt/${{ env.APP_NAME }}" "$PKG_ROOT/usr/share/applications" "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps"
 
           nsh package --target linux
-          cp .nsh/out/*.tar.gz dist-linux/
+          cp .nsh/out/${{ env.APP_NAME }}-*.tar.gz dist-linux/
           cp -r .nsh/out/${{ env.APP_NAME }}/* "$PKG_ROOT/opt/${{ env.APP_NAME }}/"
 
           cp assets/icon.png "$PKG_ROOT/usr/share/icons/hicolor/512x512/apps/raag.png"
@@ -428,7 +430,7 @@ jobs:
           Maintainer: Raag Contributors
           Description: Pure Rust YouTube Music client built on Native Shell (NSH)
           CONTROL
-          dpkg-deb --build "$PKG_ROOT" "dist-linux/${{ env.APP_NAME }}-linux-amd64.deb"
+          dpkg-deb -Zxz --build "$PKG_ROOT" "dist-linux/${{ env.APP_NAME }}-linux-amd64.deb"
 
       - uses: actions/upload-artifact@v7
         with:
