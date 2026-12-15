@@ -4,7 +4,7 @@
 [![Rust Edition](https://img.shields.io/badge/Rust-2024-orange.svg)](Cargo.toml)
 [![NSH](https://img.shields.io/badge/NSH-0.9.0-informational.svg)](https://nsh.dev)
 
-**Raag** is a Pure Rust YouTube Music client built on [Native Shell (`nsh.dev`)](https://nsh.dev), targeting **Desktop** (macOS, Linux, Windows) and **Android** (API 26+, `arm64-v8a`).
+**Raag** is a Pure Rust YouTube Music client built on [Native Shell (`nsh.dev`)](https://nsh.dev), targeting **Desktop** (macOS, Linux, Windows) and **Android** (API 26+, `arm64-v8a` + `armeabi-v7a`).
 
 ## Features
 
@@ -74,7 +74,7 @@ nsh check
 nsh run
 ```
 
-### Android Build (`arm64-v8a`)
+### Android Build (`arm64-v8a` + `armeabi-v7a`)
 
 ```sh
 cargo build --target aarch64-linux-android --release --lib
@@ -88,7 +88,7 @@ gradle -p platform/android assembleDebug
 Or package directly with NSH:
 
 ```sh
-nsh package --target android --abi arm64-v8a
+nsh package --target android --abi arm64-v8a --abi armeabi-v7a
 ```
 
 ### Web Preview Harness (Development Only)

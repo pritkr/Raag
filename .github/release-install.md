@@ -37,8 +37,8 @@ tar -xzf /tmp/raag/Raag-*-linux-x86_64.tar.gz -C /tmp/raag
 /tmp/raag/Raag/Raag
 ```
 
-### Android (arm64-v8a, API 26+)
-Sideload `Raag.apk` (allow installs from your file manager) or:
+### Android (arm64-v8a + armeabi-v7a, API 26+)
+One universal `Raag.apk`: 64-bit ARM devices use `arm64-v8a`, 32-bit ARM devices use `armeabi-v7a`. Sideload it (allow installs from your file manager) or:
 
 ```sh
 gh release download --repo pritkr/Raag -p 'Raag.apk' -D /tmp/raag
